@@ -643,6 +643,22 @@ add_test(
 )
 set_tests_properties(late_start_test PROPERTIES TIMEOUT 300)
 
+# The running total after a fast channel empties (issue #150): every draw is
+# taken against total_propensity, which each propensity write updates by its
+# change and the main loop used to re-sum only every 4,096 events or at 0 or
+# less.  A + B -> C at kf (1000 of each) beside 0 -> D at 1e-6, run to 2e7:
+# the fast channel's rounding at 1e10 became the whole total once it emptied,
+# so D fired 1.9x fast at kf = 1e4 and never at kf = 123456.7.  Checks D's
+# mean against the closed form ks*t at both samples, for those two kf and
+# for the two that were already right.
+add_executable(propensity_drift_test cpp/propensity_drift_test.cpp)
+target_link_libraries(propensity_drift_test PRIVATE rulemonkey)
+
+add_test(
+    NAME propensity_drift_test
+    COMMAND propensity_drift_test ${_rulemonkey_test_dir}/cpp/propensity_drift_model.xml
+)
+
 # N-ary reactant rules (issues #24, #26): a rule such as `A + A + A -> P` used
 # to collapse its 2nd and 3rd patterns into the engine's single slot-B tail,
 # score zero embeddings, and never fire — with mass still conserved and

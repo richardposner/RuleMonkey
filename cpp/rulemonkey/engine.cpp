@@ -4660,6 +4660,36 @@ struct Engine::Impl {
   static constexpr int64_t kPropensityRebaselineInterval = 4096;
   int64_t events_since_propensity_rebaseline = 0;
 
+  // The periodic re-sum is not enough on its own (issue #150).  A write that
+  // changes a propensity rounds twice, once in `new - old` and once adding
+  // that to the total.  Each time it is off by at most half a spacing of
+  // doubles at a value no larger than the largest total held since the last
+  // re-sum.  So W such writes leave the total off by at most
+  // epsilon * W * high_water, which scales with the high water, not with the
+  // total now.  When a fast channel empties within one interval, that drift
+  // becomes the whole of what a slow survivor is drawn against.  In #150,
+  // `0 -> D` at 1e-6 beside an `A + B -> C` at 1e10 fired at 1.9e-6, one
+  // spacing of doubles at 1e10.  At kf = 123456.7 it drew against a
+  // leftover of 7e-11 and never fired.  The few events left in the run never
+  // reached the next re-sum.
+  //
+  // So the main loop also re-sums whenever that bound exceeds this fraction
+  // of the total.  While the total stays near its high water, the bound
+  // reaches that only after about 450,000 writes, more than most models make
+  // in one interval.  So the periodic re-sum mostly comes first, and the
+  // guard fires when the total falls far below its high water.  Where it
+  // fires often, it costs one pass over the rules per many events.  The
+  // selection scan already makes one such pass every event.
+  static constexpr double kPropensityDriftTolerance = 1e-10;
+  double propensity_high_water = 0;
+  int64_t propensity_writes_since_rebaseline = 0;
+
+  bool propensity_drift_may_exceed_tolerance() const {
+    return std::numeric_limits<double>::epsilon() *
+               static_cast<double>(propensity_writes_since_rebaseline) * propensity_high_water >
+           kPropensityDriftTolerance * total_propensity;
+  }
+
   void set_rule_propensity(RuleState& rs, double new_value) {
     // A rule whose products can never be what it writes holds zero, so it
     // is never drawn (issue #105).  Every write comes through here.
@@ -4705,8 +4735,17 @@ struct Engine::Impl {
     }
     if (!(new_value >= 0))
       new_value = 0;
-    total_propensity += new_value - rs.propensity;
+    double const old_value = rs.propensity;
+    total_propensity += new_value - old_value;
     rs.propensity = new_value;
+    // The drift bound (issue #150) counts every write that can round, and
+    // every value the running total passes through, mid-event ones included.
+    // A write that leaves the propensity as it was adds an exact 0, and is
+    // most writes: 75-80% on AN and egfr_nf_iter5p12h10.
+    if (new_value != old_value) {
+      ++propensity_writes_since_rebaseline;
+      propensity_high_water = std::max(propensity_high_water, total_propensity);
+    }
   }
   void set_rule_propensity(int ri, double new_value) {
     set_rule_propensity(rule_states[ri], new_value);
@@ -4717,6 +4756,8 @@ struct Engine::Impl {
     for (auto& rs : rule_states)
       s += rs.propensity;
     total_propensity = s;
+    propensity_high_water = s;
+    propensity_writes_since_rebaseline = 0;
     events_since_propensity_rebaseline = 0;
   }
 
@@ -11938,8 +11979,12 @@ struct Engine::Impl {
       // total_propensity is delta-updated by set_rule_propensity at every
       // rs.propensity write; periodically re-baseline to flush accumulated
       // FP drift (per-event delta sums + and - cancelations slowly bias the
-      // running total relative to a fresh sum).
-      if (++events_since_propensity_rebaseline >= kPropensityRebaselineInterval)
+      // running total relative to a fresh sum), and sooner if the drift that
+      // has accumulated could be more than a sliver of the total, which
+      // happens when the total falls far below what it held since the last
+      // re-baseline (issue #150).
+      if (++events_since_propensity_rebaseline >= kPropensityRebaselineInterval ||
+          propensity_drift_may_exceed_tolerance())
         recompute_total_propensity();
 
       // Zero total propensity is absorbing only when nothing can move
