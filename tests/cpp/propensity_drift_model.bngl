@@ -1,0 +1,31 @@
+# Fixture for propensity_drift_test (issue #150): a fast A + B -> C that
+# empties in about 1,000 events, beside a zero-order birth of D that nothing
+# else touches.  D(t) is Poisson with mean ks*t at every kf, so the slow
+# channel's count is known exactly however fast the other one runs.  The test
+# moves kf with set_param; the loaded value is the one #150 reported at 1.9x.
+begin model
+begin parameters
+  kf 1e4
+  ks 1e-6
+end parameters
+begin molecule types
+  A()
+  B()
+  C()
+  D()
+end molecule types
+begin seed species
+  A() 1000
+  B() 1000
+end seed species
+begin observables
+  Molecules D D()
+end observables
+begin reaction rules
+  A() + B() -> C() kf
+  0 -> D() ks
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

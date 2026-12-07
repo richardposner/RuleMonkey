@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A slow channel fired at the running total's rounding error once a fast
+  channel emptied (issue #150, from lanl/bngsim#1667).** Every waiting
+  time and selection is drawn against `total_propensity`, a running sum
+  that each propensity write updates by its change. The main loop re-summed
+  it from scratch only every 4,096 events, or when it read 0 or less. Each
+  write rounds at the magnitude of the totals it passes through, so a fast
+  channel that emptied inside one interval left its rounding as the whole
+  of what the survivors were drawn against. When the draw landed past the
+  true cumulative sum, the fallthrough gave the event to the last rule with
+  positive propensity. `0 -> D` at 1e-6 beside `A + B -> C` at kf, with
+  1000 A and 1000 B, should give D(2e7) a mean of 20 at every kf. Over 100
+  seeds it read 38.14 at kf = 1e4, where the leftover was 1.907e-6, one
+  spacing of doubles at 1e10. It read 0 at kf = 123456.7, where the
+  leftover was a positive 7.3e-11. At kf = 1e5 the leftover was exactly 0,
+  the `<= 0` test re-summed, and the run was right. The engine now also
+  counts the writes that changed a propensity since the last re-sum, and
+  keeps the largest total held since then. Each such write rounds twice,
+  each time by at most half a spacing of doubles at that high water, so
+  the drift is at most epsilon · writes · high water. The main loop
+  re-sums whenever that bound exceeds 1e-10 of the total. While the total
+  stays near its high water, the bound reaches that only after about
+  450,000 writes, so the periodic re-sum mostly comes first. A write that
+  leaves a propensity unchanged adds an exact 0 and is not counted; that
+  is 75–80% of writes on AN and egfr_nf_iter5p12h10. At seed 1 the guard
+  fires in 49 of the 204 models in the four suites, most of them a few
+  times a run. egfr_nf_iter5p12h10 has it most often, once per 186 events.
+  All 204 are byte-identical to `main` at seeds 1 and 2, the 49 included:
+  a fresh sum differs from the running one in bits too low to change a
+  draw on those trajectories. Wall time, min of 3 alternating reps against
+  `main`, is within noise: 0.98–1.01× on the five models where the guard
+  fires most (egfr_nf_iter5p12h10, AN, PushPull,
+  bench_blbr_heterogeneity_goldstein1980, r02 at 5 reps) and on lat and
+  tcr, where it never fires. New test
+  `propensity_drift_test` runs #150's model at all four kf against the
+  closed form ks·t, at both samples; it fails on `main` at kf = 1e4 and
+  123456.7.
+
 ## [3.13.0] — 2026-11-12
 
 ### Deprecated
