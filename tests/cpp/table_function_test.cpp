@@ -15,6 +15,10 @@
 //       (BNG itself mislabels it the same way).  Implementation matches
 //       BNG exactly; we test that and lock it down.
 //
+//   Issue #146: a NaN index gives NaN for both methods, where step returned
+//       the last y and linear read one past the end.  An infinite index
+//       takes the boundary clamp, and a NaN x is refused at construction.
+//
 // Boundary clamp behavior is also pinned (RM matches BNG Network3:
 // `if (x <= xs.front()) return ys.front();`, similarly at the upper
 // boundary), distinct from NFsim's TFUN cursor which returns 0 before
@@ -25,6 +29,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -155,6 +160,69 @@ void test_constructor_validation() {
   // Sanity: the minimal valid table.
   rulemonkey::TableFunction const ok("ok", {0.0, 1.0}, {0.0, 1.0}, "t");
   check(eq(ok.evaluate(0.5), 0.5), "minimal 2-point linear table interpolates");
+
+  // A NaN x is refused wherever it sits (issue #146).  Every comparison
+  // with NaN is false, so the `xs[i] <= xs[i-1]` test let it through, and
+  // the binary search in evaluate() then ran on a table that was not
+  // sorted.  With NaN last, a finite x inside the table passes both
+  // endpoint tests, the search runs off the end, and the linear method
+  // reads xs[n] and ys[n].  `.tfun` files and inline xData are both read
+  // with strtod, which accepts "nan".
+  double const nan = std::numeric_limits<double>::quiet_NaN();
+  check(throws([nan] {
+          rulemonkey::TableFunction("nan_first", {nan, 1.0, 2.0}, {5, 6, 7}, "t");
+        }),
+        "ctor: a NaN first x is refused");
+  check(throws([nan] {
+          rulemonkey::TableFunction("nan_mid", {0.0, nan, 2.0}, {5, 6, 7}, "t");
+        }),
+        "ctor: a NaN middle x is refused");
+  check(throws([nan] {
+          rulemonkey::TableFunction("nan_last", {0.0, 1.0, nan}, {5, 6, 7}, "t");
+        }),
+        "ctor: a NaN last x is refused");
+}
+
+// ---------------------------------------------------------------------------
+// A NaN index has no table value (issue #146).  Both endpoint tests are
+// false for NaN, so evaluate() fell through to the binary search, which put
+// NaN past the last breakpoint.  The step method then returned the table's
+// last value, and the run went on at that rate.  The linear method read
+// xs[n] and ys[n], one past the end.  A NaN index now gives NaN for either
+// method, and the rate law carries it as a NaN rate.
+//
+// Only ASan sees the linear read.  In a release build its result was NaN
+// already, by arithmetic on whatever lay past the end.
+// ---------------------------------------------------------------------------
+void test_nan_index() {
+  double const nan = std::numeric_limits<double>::quiet_NaN();
+  rulemonkey::TableFunction const step("step_nan", {0.0, 1.0, 2.0}, {5.0, 6.0, 7.0}, "d",
+                                       rulemonkey::TfunMethod::Step);
+  rulemonkey::TableFunction const lin("lin_nan", {0.0, 1.0, 2.0}, {5.0, 6.0, 7.0}, "d",
+                                      rulemonkey::TfunMethod::Linear);
+
+  check(std::isnan(step.evaluate(nan)), "step: f(NaN) is NaN, not ys.back() = 7");
+  check(std::isnan(step.evaluate(-nan)), "step: f(-NaN) is NaN");
+  check(std::isnan(lin.evaluate(nan)), "linear: f(NaN) is NaN");
+  check(std::isnan(lin.evaluate(-nan)), "linear: f(-NaN) is NaN");
+}
+
+// ---------------------------------------------------------------------------
+// An infinite index is ordered, so it takes the boundary clamp like any
+// other index outside the table.  Pinned beside the NaN case so a NaN guard
+// written as `!std::isfinite(x)` would fail here.
+// ---------------------------------------------------------------------------
+void test_infinite_index() {
+  double const inf = std::numeric_limits<double>::infinity();
+  rulemonkey::TableFunction const step("step_inf", {0.0, 1.0, 2.0}, {5.0, 6.0, 7.0}, "d",
+                                       rulemonkey::TfunMethod::Step);
+  rulemonkey::TableFunction const lin("lin_inf", {0.0, 1.0, 2.0}, {5.0, 6.0, 7.0}, "d",
+                                      rulemonkey::TfunMethod::Linear);
+
+  check(eq(step.evaluate(inf), 7.0), "step: f(+inf) clamps to ys.back()");
+  check(eq(step.evaluate(-inf), 5.0), "step: f(-inf) clamps to ys.front()");
+  check(eq(lin.evaluate(inf), 7.0), "linear: f(+inf) clamps to ys.back()");
+  check(eq(lin.evaluate(-inf), 5.0), "linear: f(-inf) clamps to ys.front()");
 }
 
 } // namespace
@@ -165,6 +233,8 @@ int main() {
     test_linear_interpolation();
     test_boundary_clamp();
     test_constructor_validation();
+    test_nan_index();
+    test_infinite_index();
   } catch (const std::exception& e) {
     std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
     return 2;
@@ -175,6 +245,6 @@ int main() {
     return 1;
   }
   std::fprintf(stderr, "OK: table_function semantics (step right-continuous, linear interp, "
-                       "boundary clamp, ctor validation) all pass\n");
+                       "boundary clamp, ctor validation, NaN and infinite index) all pass\n");
   return 0;
 }

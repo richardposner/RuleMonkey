@@ -477,7 +477,9 @@ The runtime severity model is two-level:
   derived parameters (`concentration="LT"`, `LT = f(AT_nM, …)`).
 - Amounts are real-valued in the XML and **truncated toward zero** when
   the engine instantiates molecules — NFsim parity, and several corpus
-  models depend on it (`NL = 421.5498` seeds 421, not 422).
+  models depend on it (`NL = 421.5498` seeds 421, not 422). A NaN amount, from
+  a NaN parameter, seeds no copies, and an amount past 2,147,483,647 is
+  refused.
 - `set_initial_amount(key, amount)` pins a seed amount directly, for the
   case no parameter drives it (a bare `concentration="1000"`) or where
   the caller would rather state the molecule count outright. Keyed by

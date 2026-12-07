@@ -1,6 +1,10 @@
 #pragma once
 
+#include <array>
+#include <cstdio>
+#include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -606,6 +610,26 @@ struct SpeciesInit {
   std::vector<SpeciesInitMol> molecules;
   std::vector<SpeciesInitBond> bonds;
 };
+
+// The copies a seed amount instantiates: truncated toward zero, as NFsim's
+// `(int)` cast does (NFinput.cpp), and none for an amount below 1.  A
+// NaN amount, which a NaN parameter gives (issue #146), seeds none.  The
+// bare cast was undefined behaviour there, and seeded none in practice
+// (0 on arm64, INT_MIN on x86-64).  An amount past INT_MAX is refused: the
+// cast saturated to INT_MAX on arm64 and gave INT_MIN on x86-64, so the
+// same model ran at about 2^31 copies on one and none on the other.
+inline int seed_copies(double amount, const std::string& species_name) {
+  if (!(amount >= 1.0))
+    return 0;
+  if (amount >= 2147483648.0) {
+    std::array<char, 32> num{};
+    std::snprintf(num.data(), num.size(), "%g", amount);
+    throw std::runtime_error("seed species '" + species_name + "': amount " + num.data() +
+                             " is more copies than can be seeded (" +
+                             std::to_string(std::numeric_limits<int>::max()) + " at most)");
+  }
+  return static_cast<int>(amount);
+}
 
 // A seed species marked `Fixed="1"` in XML (BNGL `$` prefix).  Per
 // BNG2 ODE semantics, such a species has d/dt = 0: its population is

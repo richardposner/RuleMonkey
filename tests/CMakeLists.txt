@@ -659,6 +659,26 @@ add_test(
     COMMAND propensity_drift_test ${_rulemonkey_test_dir}/cpp/propensity_drift_model.xml
 )
 
+# A table function at a NaN index, and NaN parameters (issue #146).  The
+# step method ran at the table's last value, the linear method read one past
+# the end of the table, a NaN parameter was reported as a dependency cycle,
+# BNG2's value="NaN" loaded as 0, and a NaN seed amount was cast to int.
+# Pins that F() reads NaN for both methods, from set_param and from load;
+# that each NaN parameter is reported once, as NaN; that NaN and Inf
+# literals load as those numbers; and that a NaN seed amount seeds no copies
+# while one past INT_MAX is refused.  The unit-level NaN and infinite-index
+# checks are in table_function_test.
+add_executable(tfun_nan_index_test cpp/tfun_nan_index_test.cpp)
+target_link_libraries(tfun_nan_index_test PRIVATE rulemonkey)
+
+add_test(
+    NAME tfun_nan_index_test
+    COMMAND tfun_nan_index_test
+        ${_rulemonkey_test_dir}/cpp/tfun_nan_index_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/tfun_nan_index_linear_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/tfun_nan_index_stderr.txt
+)
+
 # N-ary reactant rules (issues #24, #26): a rule such as `A + A + A -> P` used
 # to collapse its 2nd and 3rd patterns into the engine's single slot-B tail,
 # score zero embeddings, and never fire — with mass still conserved and

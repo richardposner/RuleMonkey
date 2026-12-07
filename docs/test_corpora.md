@@ -187,6 +187,7 @@ model-configuration surface:
 | `smoke_test` | Engine loads `A_plus_A.xml` and steps a short simulation without crashing |
 | `set_param_test` | Parameter overrides reach the engine for Ele / MM / initial-conc / eBNGL-energy paths; derived-parameter cascades work in declaration and reverse-dependency order; BNG2 `expr=` derivations re-derive seed amounts; clearing an override un-bakes a prior run; unknown names throw; mid-session add_molecules conserves mass |
 | `param_expr_gate_test` | Corpus-wide: a no-op `set_param` switches the cascade onto `<Parameter expr=>`, and no model's parameters may drift off their loaded `<Parameter value=>` when it does (issue #23) |
+| `tfun_nan_index_test` | A table function at a NaN index reads NaN for both step and linear methods (issue #146); a NaN parameter is reported once per simulator with its expression, not as a dependency cycle; BNG2's `value="NaN"` / `"Inf"` load as those numbers; a NaN seed amount seeds no copies, and one past INT_MAX is refused |
 | `initial_amount_test` | Seed-species introspection and pin/release; pins outrank parameter derivations, reach the engine, cover literal `concentration=` and `Fixed="1"` clamp targets, and un-bake on clear |
 | `save_load_test` | A save/load continuation matches the same session continued in process, sample for sample; XML mismatch is refused via the schema fingerprint; pre-V2 state files are refused |
 

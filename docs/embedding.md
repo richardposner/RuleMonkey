@@ -305,6 +305,9 @@ thrown, because the run can go on. Examples:
   it.
 - **Unsettled parameters.** A parameter whose derivations do not settle, which
   usually means a dependency cycle.
+- **A NaN parameter.** A parameter that evaluates to NaN (`sqrt(k)` or `k^0.5`
+  at k < 0) is reported once per simulator, with the expression that
+  produced it, or as `overridden` when `set_param` passed the NaN.
 
 ## Deprecated
 

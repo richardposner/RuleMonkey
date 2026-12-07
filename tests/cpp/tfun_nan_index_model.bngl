@@ -1,0 +1,27 @@
+# A table function at a NaN index (issue #146).  A -> 0 at F(), where F() is
+# the step table tfun([0,1,2],[5,6,7], c) indexed by the function
+# c() = sqrt(k), which is NaN at k < 0.  BioNetGen 2.9.3 cannot parse an
+# inline tfun, so F() stands in as c() here and the XML's F is replaced by
+# the TFUN by hand; see the .xml's header.
+begin model
+begin parameters
+  k  1
+end parameters
+begin molecule types
+  A()
+end molecule types
+begin seed species
+  A() 100
+end seed species
+begin observables
+  Molecules A A()
+end observables
+begin functions
+  c() sqrt(k)
+  F() c()
+end functions
+begin reaction rules
+  A() -> 0 F()
+end reaction rules
+end model
+writeXML()

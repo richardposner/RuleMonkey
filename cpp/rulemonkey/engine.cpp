@@ -5183,9 +5183,9 @@ struct Engine::Impl {
       // becomes 422 under round but 421 under truncate; the reference
       // ensemble was generated with NFsim's 421, and the new #29
       // hard-fail catches the 1-molecule degenerate-observable
-      // mismatch).  Keep the cast explicit and the truncation intent
-      // documented rather than masking the FP edge case with rounding.
-      int const count = static_cast<int>(si.concentration); // truncate toward zero (NFsim parity)
+      // mismatch).  seed_copies keeps the truncation; don't mask the FP
+      // edge case with rounding.
+      int const count = seed_copies(si.concentration, si.name); // truncates (NFsim parity)
       if (count <= 0)
         continue;
       templates.push_back(resolve_seed_template(si, count));

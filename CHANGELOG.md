@@ -45,6 +45,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `propensity_drift_test` runs #150's model at all four kf against the
   closed form ks·t, at both samples; it fails on `main` at kf = 1e4 and
   123456.7.
+- **A table function at a NaN index ran at the table's last value, or read
+  past the end of the table (issue #146, from lanl/bngsim#1789).** Both
+  endpoint tests in `TableFunction::evaluate` are false for NaN, so a NaN
+  index fell through to the binary search, which placed it past the last
+  breakpoint. The step method returned the last y, and the run went on at
+  that rate: #146's model, `A -> 0` at a step table x = 0,1,2 → y = 5,6,7
+  indexed by `d = sqrt(k)`, ran at 7 at k = -1, the same as at d = 2.5. The
+  linear method read `xs[n]` and `ys[n]`, one past the end (an ASan
+  container-overflow at `table_function.cpp:96`). A NaN index now gives NaN
+  for both methods, and an infinite index still takes the boundary clamp.
+  The rate law carries the NaN as a NaN rate, which the engine still clamps
+  to 0 with one warning; #147 asks whether it should refuse instead. A
+  table with a NaN x is now refused at load: the ordering check let NaN
+  through, and with NaN last a finite index could run the search off the
+  end. BioNetGen 2.9.3 defines no table value at a NaN index:
+  `run_network` refuses a TFUN outright.
+- **A parameter that evaluates to NaN was reported as a dependency cycle
+  (issue #146).** Load-time parameter resolution and the cascade that
+  `set_param` and every `run()` go through tested convergence with `!=`.
+  NaN never equals itself, so a parameter that resolved to NaN ran both
+  loops to their cap and printed "did not converge … a dependency cycle is
+  likely". Both loops now count NaN to NaN as settled, and each parameter
+  that evaluates to NaN is reported once per simulator, with the expression
+  that produced it: `Warning: parameter 'd' (sqrt(k)) evaluates to NaN.`,
+  or `(overridden)` for a NaN passed to `set_param`. It is not refused.
+  BNG2.pl has no single rule to match: it refuses `d sqrt(k)` at k = -1
+  ("Can't take sqrt of -1") and a division by zero when it reads the model,
+  but accepts `d k^0.5` there, and `run_network` then runs with d = NaN.
+- **BNG2's NaN and infinite parameter values were loaded as 0 (issue
+  #146).** Where BNG2.pl accepts a parameter that evaluates to NaN or
+  overflows, it writes the value as Perl prints it: `h k^0.5` at k = -1 as
+  `value="NaN"`, `big 10^400` as `value="Inf"`. ExprTk read those as
+  undefined symbols, so RuleMonkey warned that the parameter "could not be
+  resolved" and used 0. They now load as NaN, +inf and -inf, unless a
+  parameter carries that name; case is ignored, for older Perls' `nan` and
+  `inf`. `run_network` takes such a model; NFsim 1.14.3 refuses it ("I
+  couldn't understand your parameter").
+- **A NaN seed amount was cast to `int` (issue #146).** A seed species
+  whose amount is a NaN parameter went through a bare `static_cast<int>`,
+  which is undefined behaviour (a UBSan report under the asan preset) and
+  in practice seeded no copies. It now seeds none by definition, both
+  where the engine seeds and for a `Fixed` species' clamp target; the NaN
+  parameter itself is reported as above. BNG2's `run_network` hangs on a
+  NaN seed amount under SSA: it prints t = 0 and makes no progress. The
+  same cast took an amount past INT_MAX to INT_MAX on arm64, where a seed
+  of 3e9 grew past 8 GB in 20 s, and to INT_MIN, so no copies, on x86-64.
+  Such an amount is now refused ("seed species 'A()': amount 3e+09 is more
+  copies than can be seeded (2147483647 at most)"); `rm_driver` exits 1.
+  New test `tfun_nan_index_test` covers these four entries on #146's
+  table indexed by `c() = sqrt(k)`, and `table_function_test` adds the
+  NaN-index, infinite-index and NaN-x cases. Both fail on `main`. The
+  linear read and the NaN seed cast fail only under the asan preset, and
+  the 3e9 seed runs away on `main`, so that check was confirmed apart.
 
 ## [3.13.0] — 2026-11-12
 

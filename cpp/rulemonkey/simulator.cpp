@@ -24,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -383,6 +384,70 @@ double resolve_cached(const std::string& s, bngsim::ExprTkEvaluator& ev,
     id_cache.emplace(s, id);
   }
   return ev.evaluate(id);
+}
+
+// Whether a parameter resolution pass left a value where it was.  NaN never
+// equals itself, so with `!=` a parameter that resolves to NaN (`sqrt(k)` at
+// k < 0) counted as moved on every pass: the fixed-point loops ran to their
+// cap and reported a dependency cycle that wasn't there (issue #146).
+bool same_parameter_value(double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); }
+
+// The value of a `<Parameter value=>` that spells NaN or an infinity, or
+// nullopt.  BNG2.pl writes a parameter that evaluates to one as Perl prints
+// it: `k^0.5` at k = -1 as value="NaN", `10^400` as value="Inf".  ExprTk
+// reads those as undefined symbols, so RuleMonkey loaded them as 0 with a
+// "could not be resolved" warning (issue #146).  Older Perls print "nan"
+// and "inf", so case is ignored.
+std::optional<double> nonfinite_literal(std::string_view s) {
+  bool negative = false;
+  if (!s.empty() && (s.front() == '-' || s.front() == '+')) {
+    negative = s.front() == '-';
+    s.remove_prefix(1);
+  }
+  auto const is = [&](std::string_view word) {
+    return s.size() == word.size() &&
+           std::equal(s.begin(), s.end(), word.begin(), [](char a, char b) {
+             return std::tolower(static_cast<unsigned char>(a)) == b;
+           });
+  };
+  if (is("nan"))
+    return std::numeric_limits<double>::quiet_NaN();
+  if (is("inf") || is("infinity"))
+    return negative ? -std::numeric_limits<double>::infinity()
+                    : std::numeric_limits<double>::infinity();
+  return std::nullopt;
+}
+
+// Warn once about each parameter that evaluates to NaN, naming it; `warned`
+// holds the names already reported.  The parameter loops used to report a
+// NaN parameter as "a dependency cycle is likely" (issue #146), and after
+// they stopped, nothing would.  It is not refused: BNG2.pl refuses some
+// (`d sqrt(k)` at k = -1, a division by zero) and accepts others (`k^0.5`
+// at k = -1, written as value="NaN"), so there is no one BNG2 behaviour to
+// match.  The message quotes what produced the NaN: "overridden" for an
+// override, else the `expr` attribute where there is one (the model's own
+// expression; BNG2 writes `value` as the number it collapses to), and the
+// `value` attribute otherwise.
+void warn_nan_parameters(const Model& model,
+                         const std::unordered_map<std::string, double>& overrides,
+                         std::unordered_set<std::string>& warned) {
+  for (const auto& name : model.parameter_names_ordered) {
+    auto const pit = model.parameters.find(name);
+    if (pit == model.parameters.end() || !std::isnan(pit->second) || warned.count(name) != 0)
+      continue;
+    warned.insert(name);
+    std::string source = "overridden";
+    if (overrides.count(name) == 0) {
+      auto const eit = model.parameter_expr_attrs.find(name);
+      auto const vit = model.parameter_value_attrs.find(name);
+      if (eit != model.parameter_expr_attrs.end())
+        source = eit->second;
+      else if (vit != model.parameter_value_attrs.end())
+        source = vit->second;
+    }
+    std::fprintf(stderr, "Warning: parameter '%s' (%s) evaluates to NaN.\n", name.c_str(),
+                 source.c_str());
+  }
 }
 
 // Parse a pattern (reactant, product, or observable) from XML.
@@ -1639,14 +1704,22 @@ Model load_model(const std::string& xml_path,
     // every value is stable or the cap is hit (cap > parameter count
     // means the dependency graph has a cycle, which we can't resolve).
     const int kMaxResolvePasses = static_cast<int>(model.parameter_names_ordered.size()) + 4;
+    // A value BNG2 wrote as "NaN" or "Inf" is that number, unless a
+    // parameter carries the name.
+    auto const resolve_value = [&](const std::string& val_str) {
+      if (model.parameters.count(val_str) == 0)
+        if (auto const literal = nonfinite_literal(val_str))
+          return *literal;
+      return resolve_cached(val_str, load_eval, load_eval_ids);
+    };
     bool hit_cap = false;
     for (int pass = 0; pass < kMaxResolvePasses; ++pass) {
       bool changed = false;
       for (auto& name : model.parameter_names_ordered) {
         const auto& val_str = model.parameter_value_attrs[name];
         try {
-          double const resolved = resolve_cached(val_str, load_eval, load_eval_ids);
-          if (resolved != model.parameters[name]) {
+          double const resolved = resolve_value(val_str);
+          if (!same_parameter_value(resolved, model.parameters[name])) {
             model.parameters[name] = resolved;
             changed = true;
           }
@@ -1677,7 +1750,7 @@ Model load_model(const std::string& xml_path,
     for (auto& name : model.parameter_names_ordered) {
       const auto& val_str = model.parameter_value_attrs[name];
       try {
-        (void)resolve_cached(val_str, load_eval, load_eval_ids);
+        (void)resolve_value(val_str);
       } catch (const std::exception& e) {
         std::fprintf(stderr,
                      "Warning: parameter '%s' could not be resolved (expression "
@@ -1690,6 +1763,8 @@ Model load_model(const std::string& xml_path,
                      name.c_str(), val_str.c_str(), model.parameters[name]);
       }
     }
+    std::unordered_set<std::string> nan_warned;
+    warn_nan_parameters(model, {}, nan_warned);
   }
 
   // ---- 2. MoleculeTypes ----
@@ -1860,7 +1935,7 @@ Model load_model(const std::string& xml_path,
           FixedSpecies fs;
           fs.source_init_idx = init_idx;
           fs.mol_type_idx = mt_idx;
-          fs.target_count = static_cast<int>(si.concentration);
+          fs.target_count = seed_copies(si.concentration, si.name);
           const auto& mtype = model.molecule_types[mt_idx];
           fs.required_comp_state.assign(mtype.components.size(), -1);
           // Resolve component states declared in the seed pattern into
@@ -3869,6 +3944,9 @@ struct RuleMonkeySimulator::Impl {
   Method method = Method::NfExact;
   std::string xml_path_str;
   std::unordered_map<std::string, double> param_overrides;
+  // Parameters already reported as NaN (warn_nan_parameters), so the
+  // cascade, which runs on every set_param and run(), reports each once.
+  std::unordered_set<std::string> nan_parameters_warned;
   // Direct seed-species amount overrides, keyed by index into
   // `model.initial_species` (issue #23).  Applied by apply_overrides
   // after the concentration-expression walk, so they take precedence
@@ -4019,7 +4097,7 @@ struct RuleMonkeySimulator::Impl {
               continue;
             resolved = resolve_cached(eit->second, param_eval_, param_eval_ids_);
           }
-          if (resolved != model.parameters[name]) {
+          if (!same_parameter_value(resolved, model.parameters[name])) {
             model.parameters[name] = resolved;
             changed = true;
           }
@@ -4042,6 +4120,7 @@ struct RuleMonkeySimulator::Impl {
                    max_passes, model.parameter_names_ordered.size());
     }
 
+    warn_nan_parameters(model, param_overrides, nan_parameters_warned);
     sync_initial_amounts();
   }
 
@@ -4152,7 +4231,8 @@ struct RuleMonkeySimulator::Impl {
     for (auto& fs : model.fixed_species) {
       if (fs.source_init_idx >= 0 &&
           fs.source_init_idx < static_cast<int>(model.initial_species.size())) {
-        fs.target_count = static_cast<int>(model.initial_species[fs.source_init_idx].concentration);
+        const auto& si = model.initial_species[fs.source_init_idx];
+        fs.target_count = seed_copies(si.concentration, si.name);
       }
     }
   }
@@ -4281,6 +4361,10 @@ RuleMonkeySimulator::RuleMonkeySimulator(const std::string& xml_path, Method met
   // set_param re-resolution (sync_parameters / apply_overrides).
   impl_->build_param_evaluator();
   impl_->base_parameters = impl_->model.parameters;
+  // load_model has reported the parameters that are NaN as loaded.
+  for (const auto& [name, value] : impl_->base_parameters)
+    if (std::isnan(value))
+      impl_->nan_parameters_warned.insert(name);
   impl_->obs_names = impl_->model.observable_names_ordered;
   impl_->param_names = impl_->model.parameter_names_ordered;
   // Global (non-local) functions only, and not the `reactant_N()`
