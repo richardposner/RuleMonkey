@@ -35,7 +35,7 @@ Usage:
 Environment:
   NFSIM_BIN  Path to a local NFsim build (must be set; the binary needs
              the UTL+1 fix — see tests/reference/basicmodels/PROVENANCE.md).
-  BNG2       BNG2.pl path (default: ~/Simulations/BioNetGen-2.9.3/BNG2.pl)
+  BNG2       BNG2.pl path (default: ~/Simulations/BioNetGen-2.9.5/BNG2.pl)
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ PARAMS_TSV = os.path.join(REF_DIR, "sim_params.tsv")
 PROVENANCE = os.path.join(REF_DIR, "PROVENANCE.md")
 
 NFSIM = os.environ.get("NFSIM_BIN", "")
-BNG2 = os.environ.get("BNG2", os.path.expanduser("~/Simulations/BioNetGen-2.9.3/BNG2.pl"))
+BNG2 = os.environ.get("BNG2", os.path.expanduser("~/Simulations/BioNetGen-2.9.5/BNG2.pl"))
 N_REPS = 100
 
 # Output-only or -utl override flags to strip from NFsim invocation.
