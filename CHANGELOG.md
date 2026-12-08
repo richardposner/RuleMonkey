@@ -178,6 +178,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`{MatchOnce}` on a Molecules observable was ignored, and a local
+  function counted a Species observable per match (issue #165).** BNG2
+  writes `Molecules M {MatchOnce}A(b!+)` as `matchOnce="1"` on the
+  observable's pattern, and counts that pattern at most once per species.
+  RuleMonkey never read the attribute on an observable and counted every
+  match, with no warning: on 50 `A(b!1,b!2).B(a!1).B(a!2)`, 30
+  `A(b!1,b).B(a!1)`, 20 `A(b,b)` and 10 `A(b!1,b).C(a!1,a!2).A(b!2,b)`,
+  `M` read 150 for BNG2's 90. A local function reads an observable on the
+  tagged molecule or complex, and there BNG2 counts a Species pattern, as
+  it does a MatchOnce one, once where it matches. RuleMonkey's local count
+  added every match whatever the observable's type, so `k*SpQ(x)` with
+  `SpQ` a Species observable matching twice on each complex ran at 2k.
+  RuleMonkey now counts each pattern as BNG2 does, globally and in a local
+  function. A Molecules observable made only of MatchOnce patterns is
+  tracked as a Species observable is. One that mixes them with plain
+  patterns is recounted by a walk of the pool, after every event when a
+  rate law reads it, which costs more on a large pool but is exact.
+  NFsim 2.0.1 counts every match too, so the new BNG2-oracle model
+  `observable_match_once` pins the counts against BNG2's network. It
+  fails on 3.13.0's engine, where a local arm's MatchOnce count reads 200
+  for BNG2's 100. The trajectories of
+  every other model in the test tree are byte-identical at seed 1.
 - **A model that declares compartments ran with no error, its transport
   dropped.** RuleMonkey does not implement compartments and refuses such a
   model at load (`ListOfCompartments`, a `Severity::Error`), but it looked
