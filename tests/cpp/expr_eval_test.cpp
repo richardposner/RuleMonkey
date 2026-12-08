@@ -137,6 +137,20 @@ void test_strip_and_reads_clock() {
         "clock: `t` / `time` inside a longer name");
   check(!reads_clock("2.5e3*k", true, true), "clock: an exponent is not an identifier");
   check(reads_clock("2t", true, true), "clock: `2t` is the implicit product 2*t");
+  // A literal is read whole, so a name glued to its exponent is that name.
+  check(reads_clock("k1*1e0t", true, true), "clock: `1e0t` is 1e0*t");
+  check(reads_clock("k1*1E+2t", true, true), "clock: `1E+2t` is 1E+2*t");
+  check(reads_clock("k1*1e-5time", true, false), "clock: `1e-5time` beside a symbol `time`");
+  check(reads_clock("k1*.5e-1time()", true, false), "clock: `.5e-1time()`");
+  check(reads_clock("k1*1e0time", false, true), "clock: `1e0time`, no symbol `time`");
+  check(!reads_clock("k1*1e0t", false, true), "clock: `1e0t` with a symbol `t`");
+  // The evaluator does not rename a name glued to a digit, so there a
+  // `time` is the built-in even beside a symbol of that name; spaced or
+  // starred, it is the symbol.
+  check(reads_clock("k1*2time", true, false), "clock: `2time` beside a symbol `time`");
+  check(!reads_clock("k1*2*time", true, false), "clock: `2*time` beside a symbol `time`");
+  check(!reads_clock("k1*2 time", true, false), "clock: `2 time` beside a symbol `time`");
+  check(!reads_clock("x2time", true, false), "clock: `x2time` is one name");
 }
 
 // ---------------------------------------------------------------------------

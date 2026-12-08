@@ -178,15 +178,42 @@ std::string strip_slot_call_args(const std::string& expr,
 }
 
 bool reads_clock(const std::string& compiled, bool bare_t_is_clock, bool bare_time_is_clock) {
+  auto const digit = [&compiled](size_t k) {
+    return std::isdigit(static_cast<unsigned char>(compiled[k])) != 0;
+  };
   const size_t n = compiled.size();
   size_t i = 0;
+  // A name written directly after a numeric literal is ExprTk's implicit
+  // product: `2t` is 2*t, and `1e0t` is 1e0*t, not a name `e0t`.  bngsim's
+  // renaming of model symbols (remap_expression) skips a name glued to a
+  // digit, as strip_slot_call_args does, so a `time` there is the built-in
+  // clock even beside a symbol named `time`.  BNG2 never writes the form.
+  bool after_literal = false;
   while (i < n) {
     auto const c = static_cast<unsigned char>(compiled[i]);
 
-    // Anything else a character at a time, as classify_by_tag_application
-    // scans.  A numeric literal can leak only its exponent marker, `e3` of
-    // `2.5e3`, which is neither name.
+    // A numeric literal, as ExprTk scans one: digits, a fraction, an
+    // exponent.  A signed exponent needs no case of its own: the scan
+    // resumes at its digits, a literal again, so `1e-5t` reads as `5t`.
+    if (digit(i) || (c == '.' && i + 1 < n && digit(i + 1))) {
+      while (i < n && digit(i))
+        ++i;
+      if (i < n && compiled[i] == '.') {
+        ++i;
+        while (i < n && digit(i))
+          ++i;
+      }
+      if (i + 1 < n && (compiled[i] == 'e' || compiled[i] == 'E') && digit(i + 1)) {
+        i += 2;
+        while (i < n && digit(i))
+          ++i;
+      }
+      after_literal = true;
+      continue;
+    }
+    // Anything else but a name, a character at a time.
     if (std::isalpha(c) == 0 && c != '_') {
+      after_literal = false;
       ++i;
       continue;
     }
@@ -198,7 +225,7 @@ bool reads_clock(const std::string& compiled, bool bare_t_is_clock, bool bare_ti
     if (ident == "t" && bare_t_is_clock)
       return true;
     if (ident == "time") {
-      if (bare_time_is_clock)
+      if (bare_time_is_clock || after_literal)
         return true;
       size_t j = i;
       while (j < n && std::isspace(static_cast<unsigned char>(compiled[j])))

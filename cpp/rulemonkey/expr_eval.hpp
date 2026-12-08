@@ -101,7 +101,13 @@ std::string strip_slot_call_args(const std::string& expr,
 //   - a bare `time`, when `bare_time_is_clock`: with no model symbol of
 //     that name, `time` is ExprTk's zero-argument built-in, which ExprTk
 //     calls without parentheses as well.  BNG2 refuses that form, but a
-//     hand-written XML reaches the evaluator with it.
+//     hand-written XML reaches the evaluator with it.  So, beside a symbol
+//     of that name too, does a `time` written directly after a number,
+//     ExprTk's implicit product `2time`: the evaluator's renaming of model
+//     symbols skips a name glued to a digit.
+//
+// Numeric literals are read whole, as ExprTk reads them, so `1e0t` is the
+// product of `1e0` and `t`, not a name `e0t`.
 //
 // An identifier inside an argument list strip_slot_call_args dropped is
 // not read at all: the tag `t` in a local function `f(t) = k*Obs(t)`
