@@ -130,6 +130,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   NaN-index, infinite-index and NaN-x cases. Both fail on `main`. The
   linear read fails only under the asan preset, and the 3e9 seed runs away
   on `main`, so that check was confirmed apart.
+- **A local-rate rule went on pricing molecules another rule had deleted.**
+  A molecule an event deletes keeps its row in every rule's per-molecule
+  tables until `incremental_update`'s per-molecule pass takes it to zero.
+  For a rule with a local rate law that pass walks a set of its own, the
+  event's molecules widened to their whole complexes, since a local
+  observable is read over the complex. The set was built from live
+  molecules only, and a deleted molecule has no complex, so it dropped out:
+  its count and local propensity stayed in the rule's total until a new
+  molecule took its slot. New test `deleted_local_rate_test` deletes every
+  A at kdel = 5 while a local rate flips it at k1 = 1. Over its 100 seeds
+  `main` read A(s~1) 100.8 at t = 0.25 and 58.9 at t = 0.5, for the closed
+  form's 63.4 and 32.3. A deleted molecule now stays in that set. BNG2
+  writes a rule whose tag is on the reactant side only, `A(m~0)%x ->
+  A(m~1)`, as a whole-molecule `Delete` and `Add`, so
+  `ft_local_fcn_mixed_scope` deletes a molecule at every event. It is the
+  one model in the four suites whose output changes at seeds 1 and 2, and
+  `main` was wrong on it: over 2000 seeds Aoff(50) read
+  120.60 ± 0.15 for the closed form 200·e^-0.5 = 121.31 (z = -4.7), and
+  now reads 121.28 ± 0.15.
 
 ## [3.13.0] — 2026-11-12
 

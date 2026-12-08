@@ -683,6 +683,20 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/nan_refusal_stderr.txt
 )
 
+# A local-rate rule over molecules another rule deletes.  The per-molecule
+# pass that takes a deleted molecule's counts out of a rule's totals walks,
+# for a local-rate rule, the event's molecules widened to whole complexes,
+# and that set dropped the deleted ones: their local propensity stayed in the
+# rule's total, and A(s~1) read 58 for the closed form's 32.  Binomial means
+# against their closed forms, within four standard errors.
+add_executable(deleted_local_rate_test cpp/deleted_local_rate_test.cpp)
+target_link_libraries(deleted_local_rate_test PRIVATE rulemonkey)
+
+add_test(
+    NAME deleted_local_rate_test
+    COMMAND deleted_local_rate_test ${_rulemonkey_test_dir}/cpp/deleted_local_rate_model.xml
+)
+
 # N-ary reactant rules (issues #24, #26): a rule such as `A + A + A -> P` used
 # to collapse its 2nd and 3rd patterns into the engine's single slot-B tail,
 # score zero embeddings, and never fire — with mass still conserved and

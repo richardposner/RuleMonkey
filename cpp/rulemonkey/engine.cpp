@@ -9058,8 +9058,16 @@ struct Engine::Impl {
         incr_profile_.have_local_calls++;
       std::unordered_set<int> seen_cx;
       for (int const mid : affected_mols) {
-        if (mid < 0 || mid >= pool.molecule_count() || !pool.molecule(mid).active)
+        if (mid < 0 || mid >= pool.molecule_count())
           continue;
+        // A molecule the event deleted has no complex to expand, but it
+        // stays in the set: the per-molecule pass below is what takes its
+        // counts and local propensity out of the rule's totals.  Dropping it
+        // left a local-rate rule pricing molecules that no longer exist.
+        if (!pool.molecule(mid).active) {
+          expanded.insert(mid);
+          continue;
+        }
         int const cx = pool.complex_of(mid);
         if (!seen_cx.insert(cx).second)
           continue;
