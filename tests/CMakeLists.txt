@@ -824,8 +824,8 @@ add_test(
 # wherever one complex can hold two placements of its reaction center (or of
 # a molecule its rate law tags), read where NFsim reads it, and guarded at
 # run time against a species or state that would let a complex hold two.
-# The shapes RM runs are pinned against BNG2 by the match_once and
-# match_once_tag models in the BNG2-oracle suite.
+# The shapes RM runs are pinned against BNG2 by the match_once model in the
+# BNG2-oracle suite.
 add_executable(match_once_test cpp/match_once_test.cpp)
 target_link_libraries(match_once_test PRIVATE rulemonkey)
 

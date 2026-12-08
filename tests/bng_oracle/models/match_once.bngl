@@ -39,10 +39,11 @@
 #              one placement of the center, Ya(p)
 #   Off        `Lu(r!1).Ru(l!1) -> Lu(r) + Ru(l)`: the center is on both, and
 #              a complex holds one of each
-# The same receptor pattern with its rate law tagged per molecule is in
-# match_once_tag.bngl, a model of its own: a rule tagged per molecule makes
-# every event of the model it is in slow in RuleMonkey, and in this one it
-# took a run from 0.07 s to 11 s.
+#   Tag        `Rt(l!1,Y~0).Lt(r!1)%x`, a local rate law tagged on Lt: RM
+#              counts one instance per tagged Lt, and a complex holds one.
+#              The tag is x rather than t: RuleMonkey has been reading a
+#              local function's argument t as the clock, repricing the rule
+#              at every event (12.9 s a run here, against 0.06 s)
 #
 # MatchOnce changes nothing in BNG2's network for any of these shapes, which
 # is why RM may run them: the network is the one the same rules give without
@@ -83,6 +84,8 @@ begin molecule types
   Ya(x,x,p~0~1)
   Lu(r)
   Ru(l)
+  Rt(l,Y~0~P)
+  Lt(r)
 end molecule types
 begin seed species
   A(b,s~0)                       N
@@ -107,6 +110,7 @@ begin seed species
   Lc(r!1).Rk(l!1,Y~0)            N
   Ya(x!1,x!2,p~0).Xa(y!1).Xa(y!2)  N
   Lu(r!1).Ru(l!1)                N
+  Rt(l!1,Y~0).Lt(r!1)            N
 end seed species
 begin observables
   Molecules Lone    A(b,s~1)
@@ -130,7 +134,12 @@ begin observables
   Molecules LR      Rk(Y~P)
   Molecules XY      Ya(p~1)
   Molecules Off     Ru(l)
+  Molecules Tag     Rt(Y~P)
+  Molecules Lts     Lt()
 end observables
+begin functions
+  ft(x) = k*Lts(x)
+end functions
 begin reaction rules
   Lone:    {MatchOnce}A(b,s~0) -> A(b,s~1)                  k
   Cat:     {MatchOnce}Ac(b!+) + T(s~0) -> Ac(b!+) + T(s~1)  kcat
@@ -151,6 +160,7 @@ begin reaction rules
   LR:      {MatchOnce}Lc(r!1).Rk(l!1,Y~0) -> Lc(r!1).Rk(l!1,Y~P)  k
   XY:      {MatchOnce}Xa(y!1).Ya(x!1,p~0) -> Xa(y!1).Ya(x!1,p~1)  k
   Off:     {MatchOnce}Lu(r!1).Ru(l!1) -> Lu(r) + Ru(l)      k
+  Tag:     {MatchOnce}Rt(l!1,Y~0).Lt(r!1)%x -> Rt(l!1,Y~P).Lt(r!1)%x  ft(x)
 end reaction rules
 end model
 begin actions

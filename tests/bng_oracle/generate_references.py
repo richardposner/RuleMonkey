@@ -100,7 +100,6 @@ MODELS = {
     "include_or": {"kind": "ode", "t_end": 2, "n_steps": 2},
     "product_constraints": {"kind": "ode", "t_end": 2, "n_steps": 2},
     "match_once": {"kind": "ode", "t_end": 500, "n_steps": 2},
-    "match_once_tag": {"kind": "ode", "t_end": 500, "n_steps": 2},
 }
 
 

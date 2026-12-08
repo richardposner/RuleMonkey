@@ -210,18 +210,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MatchOnce reactant the load ran. Against BNG2.pl 2.9.5's network,
   RuleMonkey was off by 83 to 122 standard errors on each of eleven shapes
   now refused (40 runs of 1000 complexes), and within 2.3 on each of
-  eighteen shapes it runs (new BNG2-oracle models `match_once` and
-  `match_once_tag`). On one of the eleven, a rate law tagged per molecule on
-  a context molecule a complex holds twice, the two differ without MatchOnce
-  too: BioNetGen makes one reaction there, and RuleMonkey one per tagged
-  molecule. No model in the test tree put MatchOnce on a reactant before:
-  all 279 XMLs there, the 210 models of the four suites among them, run
-  byte-identical to `main` at seeds 1 and 2. New test `match_once_test` pins
-  the refused set, the attribute's forms and the run-time refusals; it fails
-  on `main`. bngsim refuses most of these models itself, in Python, but not
-  a flip of a component the type declares twice or a bond made to one of two
-  sites of the same name; once it vendors this, RuleMonkey's refusal reaches
-  it for every shape.
+  eighteen shapes it runs (new BNG2-oracle model `match_once`). On one of
+  the eleven, a rate law tagged per molecule on a context molecule a complex
+  holds twice, the two differ without MatchOnce too: BioNetGen makes one
+  reaction there, and RuleMonkey one per tagged molecule. No model in the
+  test tree put MatchOnce on a reactant before: all 279 XMLs there, the 210
+  models of the four suites among them, run byte-identical to `main` at
+  seeds 1 and 2. New test `match_once_test` pins the refused set, the
+  attribute's forms and the run-time refusals; it fails on `main`. bngsim
+  refuses most of these models itself, in Python, but not a flip of a
+  component the type declares twice or a bond made to one of two sites of
+  the same name; once it vendors this, RuleMonkey's refusal reaches it for
+  every shape.
 - **A model that declares compartments ran with no error, its transport
   dropped.** RuleMonkey does not implement compartments and refuses such a
   model at load (`ListOfCompartments`, a `Severity::Error`), but it looked
