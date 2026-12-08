@@ -426,9 +426,9 @@ def generate_xml(model):
 
 
 # Models whose ODE reference BNG2 has to integrate on a finer output grid
-# than the model samples, keeping every k-th row.  BNG2 2.9.3's run_network
-# refreshes a function of time() only at output steps, so between two of
-# them the rate is held at its value at the earlier one.  On
+# than the model samples, keeping every k-th row.  BNG2's run_network, in
+# 2.9.3 and 2.9.5 alike, refreshes a function of time() only at output steps,
+# so between two of them the rate is held at its value at the earlier one.  On
 # edg_time_dependent_rate (k0*exp(-k_decay*time()), A degraded at k_death)
 # that put A(50) at 6.2135 on the model's own 100-step grid, against the
 # analytic 80*(exp(-2.5) - exp(-5)) = 6.0278: 3% high, and 17.70 on a

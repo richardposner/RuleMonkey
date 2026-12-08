@@ -557,9 +557,9 @@ add_test(
 set_tests_properties(locale_number_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # Function settle order (issue #111): RM settled its function table in
-# declaration order, and BNG2 2.9.3 writes a chain declared top down out of
-# dependency order, so a function read another's stale value -- a plain
-# chain never fired, and a local chain started about 50 times too fast.
+# declaration order, and BNG2 (2.9.3 and 2.9.5 alike) writes a chain declared
+# top down out of dependency order, so a function read another's stale value:
+# a plain chain never fired, and a local chain started about 50 times too fast.
 # Each fixture is BNG2's own XML with a closed-form trajectory; also pins
 # that a cycle, including a function reading itself, is refused.
 add_executable(function_settle_order_test cpp/function_settle_order_test.cpp)

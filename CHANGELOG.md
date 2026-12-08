@@ -55,6 +55,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Test infrastructure only: no engine, API or build-system behaviour
   changes for a consumer of the library.
 
+- **The BNG2 references are BioNetGen 2.9.5's, except where 2.9.5 is
+  wrong.** The ODE references, and the XML BNG2 writes, of
+  `feature_coverage` and `bng_oracle` are regenerated with BioNetGen 2.9.5.
+  No verdict moves. Wherever both versions run a model, 2.9.5's ODE output
+  is byte-identical to 2.9.3's, so of the 74 ODE references regenerated
+  only three files change. `context_dor_price`'s last row moves in the
+  tenth digit (2426.122653 to 2426.122652), and 2.9.3 run today gives the
+  new value too. `ft_match_once`'s and `ft_total_rate`'s ODE references
+  were stale under either version: their columns were those of older
+  versions of the models. The XML changes only by two attributes
+  RuleMonkey does not read, `output` on `<Observable>` and `automorphisms`
+  on an observable's `<Pattern>`, and RuleMonkey's trajectories are
+  byte-identical on the old and the new XML of all 110 models.
+
+  Two defects in 2.9.5 keep references on 2.9.3. In its network SSA, runs
+  started from different seeds are not independent: for `0 -> A()` at rate
+  1, ten of seeds 1-20 put the first event at t = 0.89, and at rate 50 the
+  mean of seeds 1-100 at t = 2.5 is 116.05 against an exact 125 (2.9.3:
+  123.27). So no SSA reference is 2.9.5's, and
+  `tests/bng_oracle/generate_references.py` takes the SSA install as
+  `BNG2_SSA` and refuses 2.9.5 for it. And 2.9.5's `run_network` refuses a
+  Michaelis-Menten reaction with other than two products, so
+  `ft_mm_ratelaw_sym`'s ODE reference stays 2.9.3's; BNG2.pl 2.9.5 writes
+  the same network, byte for byte. The XML of the C++ tests and the NFsim
+  corpora stays as 2.9.3 wrote it. `docs/test_corpora.md` ("Which
+  BioNetGen") has the details.
+
+  The scripts that run BNG2 now set `BNGPATH` to the directory of the
+  BNG2.pl they run. BNG2.pl loads its modules and `run_network` from
+  `$BNGPATH` when that is set, so with `BNGPATH` at a 2.9.3 tree the
+  harness's 2.9.5 default ran 2.9.3. Comments that described 2.9.3's
+  `writeXML` order and its time() refresh now say that 2.9.5 does the same,
+  which it does, and the TFUN sentinel comment names 2.9.5 as the release
+  that writes `__TFUN_VAL__`.
+
+  Test infrastructure only: no engine, API or build-system behaviour
+  changes for a consumer of the library.
+
 ### Fixed
 
 - **A slow channel fired at the running total's rounding error once a fast
