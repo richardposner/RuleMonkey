@@ -56,6 +56,7 @@ MODELS = {
     "delete_split": {"t_end": 0.5, "n_steps": 2, "seeds": 24, "z": 4.0},
     "delete_gone": {"t_end": 0.5, "n_steps": 2, "seeds": 24, "z": 4.0},
     "reactant_constraints": {"t_end": 2, "n_steps": 2, "seeds": 24, "z": 4.0},
+    "constraint_embedding": {"t_end": 2, "n_steps": 2, "seeds": 24, "z": 4.0},
 }
 
 Z_THRESHOLD = 6.0

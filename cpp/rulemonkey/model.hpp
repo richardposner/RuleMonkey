@@ -403,7 +403,7 @@ struct Rule {
   //   include: reject if molecule matches NONE of the inclusion patterns
   struct Constraint {
     int pattern_idx{}; // which reactant/product pattern (0-based)
-    Pattern pattern;   // the constraint pattern (single-molecule)
+    Pattern pattern;   // the constraint pattern, one embedding in the species
     bool is_exclude{}; // true = exclude, false = include
     bool is_product{}; // true = product constraint, false = reactant
   };

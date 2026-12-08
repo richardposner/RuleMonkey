@@ -209,6 +209,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where every event is a reactant-constrained state flip, simulation time
   went from 0.17 to 0.18 s on chains of 100 and to 0.22 s on chains of
   1000.
+- **A constraint pattern of several molecules was not tested as one
+  pattern.** BNG2 embeds the whole constraint pattern in the species
+  (`isomorphicToSubgraph`), so `include_reactants(1,B(e!1).E(b!1))` asks
+  for a B bound to an E. RuleMonkey lost the pattern twice over. The loader
+  parsed a constraint pattern without the map that resolves its bonds, so
+  every bond in it was dropped, without the warning a dropped bond gets
+  elsewhere. And the engine tried each molecule of the pattern on its own
+  and took any one match as a match of the pattern. On `main`, which
+  tested only the reactant molecule, `include_reactants(1,B(e!1).E(b!1))`
+  never fired on A.B.E (BondBE(2) 0 at seeds 1–3, for BNG2's 865), and
+  `exclude_reactants(1,B2(t~1).E2())` never excluded (DotBoth(2) 847, 855
+  and 863, for 0). With #149's fix alone, which looks across the species
+  molecule by molecule, the include fired on A.B.X.E, where B and E are
+  both bound but to an X between them (BondBXE(2) 861, 867 and 864, for
+  0), and the exclude blocked A2.B2(t~1) and A2.B2(t~0).E2 (DotNoE(2) and
+  DotT0(2) 0, for 865). Constraint patterns now keep their bonds, and each
+  is matched as one embedding in the species, through the same multi-
+  molecule matcher observables use. `parse_pattern`'s id map is now a
+  required argument, so no pattern can be parsed without its bonds again.
+  New BNG2-oracle model `constraint_embedding`. No corpus model's output
+  changes at seeds 1 and 2.
 
 ## [3.13.0] — 2026-11-12
 

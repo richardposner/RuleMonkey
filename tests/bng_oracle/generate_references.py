@@ -68,6 +68,7 @@ MODELS = {
     "delete_split": {"kind": "ode", "t_end": 0.5, "n_steps": 2},
     "delete_gone": {"kind": "ode", "t_end": 0.5, "n_steps": 2},
     "reactant_constraints": {"kind": "ode", "t_end": 2, "n_steps": 2},
+    "constraint_embedding": {"kind": "ode", "t_end": 2, "n_steps": 2},
 }
 
 

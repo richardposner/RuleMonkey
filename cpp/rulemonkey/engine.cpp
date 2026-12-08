@@ -1409,6 +1409,26 @@ int count_multi_molecule_embeddings(const AgentPool& pool, int seed_mol_id, cons
   return total_count;
 }
 
+// Whether `pat` embeds anywhere in complex `cx`: BNG2's isomorphicToSubgraph
+// of a pattern into a species graph, which is how it tests include/exclude
+// constraints (RxnRule::find_embeddings, RxnRule::apply_rule).  The pattern
+// is one embedding -- its bonds, its `.` and every molecule of it -- not a
+// list of molecules any one of which may match.
+// count_multi_molecule_embeddings places pattern molecule 0 on a seed and
+// finds the rest from it, through the pattern's bonds and, for a molecule
+// joined only by `.`, over the seed's complex, so it is tried from every
+// molecule of the complex that molecule 0 could sit on.
+bool pattern_in_complex(const AgentPool& pool, int cx, const Pattern& pat, const Model& model) {
+  if (pat.molecules.empty())
+    return true; // the empty graph embeds in every species
+  int const t0 = pat.molecules[0].type_index;
+  const auto& members = pool.molecules_in_complex(cx);
+  return std::any_of(members.begin(), members.end(), [&](int m) {
+    return pool.molecule(m).type_index == t0 &&
+           count_multi_molecule_embeddings(pool, m, pat, model) > 0;
+  });
+}
+
 // Pre-computed bond adjacency for multi-molecule pattern matching.
 struct PatternAdj {
   struct Entry {
@@ -10275,21 +10295,9 @@ struct Engine::Impl {
 
       // The constraint is on the reactant SPECIES, as BNG2 tests it
       // (RxnRule::find_embeddings): the whole complex the reactant pattern
-      // matched, not only its first molecule (issue #149).
-      // `include_reactants(1,B)` on an A bound to a B looked for a B in the
-      // A and never found one.  Each molecule of the constraint pattern is
-      // still tried on its own here.
-      bool matches = false;
-      for (int const m : pool.molecules_in_complex(pool.complex_of(mol_id))) {
-        for (const auto& cpm : c.pattern.molecules) {
-          if (count_embeddings_single(pool, m, cpm, model) > 0) {
-            matches = true;
-            break;
-          }
-        }
-        if (matches)
-          break;
-      }
+      // matched, not only its first molecule (issue #149), and the whole
+      // constraint pattern as one embedding in it.
+      bool const matches = pattern_in_complex(pool, pool.complex_of(mol_id), c.pattern, model);
 
       if (c.is_exclude && matches)
         return false; // excluded pattern matched → reject
