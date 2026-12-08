@@ -366,6 +366,20 @@ The runtime severity model is two-level:
   quantifier applies to that pattern's own complex-wide count. This is
   what NFsim reports, and what the incremental tracker keeps per pattern
   rather than per observable (issue #81).
+- `{MatchOnce}` on a `Molecules` observable's pattern
+  (`Molecules M {MatchOnce}A(b!+)`, written `matchOnce="1"` in the XML)
+  makes that pattern add at most 1 per complex, however many ways it
+  matches there, as BNG2 counts it (issue #165). A complex holding two
+  matching molecules counts once. The other patterns of the observable
+  count as usual. BNG2 drops the keyword, with no warning, when a space
+  follows the braces (`{MatchOnce} A(b!+)`, RuleWorld/bionetgen#312), so
+  RM never sees it there. NFsim 2.0.1 counts every match.
+- An observable read inside a local function counts the same way on the
+  tagged molecule or complex (issue #165). A `Species` pattern, or a
+  `{MatchOnce}` one, adds 1 where it matches (a quantifier applied to the
+  matches it has there), and a plain `Molecules` pattern adds its
+  matches. With the tag on a molecule, the matches are those whose first
+  pattern molecule is the tagged one, as BNG2 evaluates them.
 
 ### Strict BNGL semantics
 

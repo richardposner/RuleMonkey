@@ -6,11 +6,12 @@
 #   the Species count to the Molecules (embedding) count.
 # Tier: base
 #
-# BNG2 2.9.3 NOTE: BNG2 auto-sets matchOnce="1" on every Species-type
-# observable pattern and does NOT propagate user-written `{MatchOnce}`
-# on Molecules-type observables to XML (RuleWorld/bionetgen#312).  The
-# Species-type multi-embedding case is therefore the only testable
-# form of MatchOnce through our toolchain; this model covers it.
+# BNG2 NOTE: BNG2 sets matchOnce="1" on every Species-type observable
+# pattern.  On a Molecules-type observable it writes a user's
+# `{MatchOnce}A(b!+)` as matchOnce="1" too, but silently drops
+# `{MatchOnce} A(b!+)`, with a space after the braces
+# (RuleWorld/bionetgen#312; 2.9.3 and 2.9.5 both).  This model covers
+# the Species-type form only.
 #
 # Expected at saturation:
 #   - A has two homotypic b-sites; at equilibrium all 50 A's have both

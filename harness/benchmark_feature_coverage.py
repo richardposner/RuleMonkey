@@ -173,8 +173,20 @@ def model_tier(name):
     return "unknown"
 
 
+# Base-tier models that only a network-free simulator runs as written.  BNG2's
+# network simulates a different model for these, so --full makes no ODE or SSA
+# reference from it, as for the nf_ and ss_ tiers.
+NETWORK_FREE_ONLY = {
+    # BioNetGen never implemented TotalRate for network simulations: its ODE
+    # and SSA run every TotalRate rule as mass action.  Its ODE has Aoff(48) =
+    # 2e-9 and Hoff(198) = 0.50, where TotalRate gives 60 - 0.5*48 = 36 and
+    # 200*exp(-kh*198) = 27.6.
+    "ft_total_rate",
+}
+
+
 def is_network_free_only(name):
-    return name.startswith("nf_") or name.startswith("ss_")
+    return name.startswith("nf_") or name.startswith("ss_") or name in NETWORK_FREE_ONLY
 
 
 # Per-tier wall-clock timeouts (seconds).  Stress models run longer
@@ -282,6 +294,8 @@ BNG2_SSA_UNUSABLE = {
     "ft_tfun",
 }
 assert BNG2_SSA_UNUSABLE <= NFSIM_UNRELIABLE
+# A model whose verdict is BNG2's network cannot be one BNG2's network gets wrong.
+assert not NETWORK_FREE_ONLY & NFSIM_UNRELIABLE
 
 # Models for which no third-party simulator produces a usable
 # reference, so the harness runs RM only and verifies the result
