@@ -15,6 +15,8 @@
 //   - A parameter that evaluates to NaN is refused at load, and from
 //     set_param, which then leaves the overrides as they were.  The two
 //     parameter loops used to report one as "a dependency cycle is likely".
+//     set_params takes several overrides as one change, so a valid point is
+//     not refused on the way there (issue #159).
 //   - BNG2.pl writes a NaN parameter it accepts as value="NaN" (and an
 //     overflow as value="Inf"), which RuleMonkey loaded as 0.  NaN is now
 //     refused as such, and Inf loads as infinity.
@@ -166,6 +168,64 @@ void test_nan_parameter_from_set_param(const std::string& xml, const std::string
   check(sim.get_parameter("k") == 4.0, "a NaN set_param leaves k at 4");
 }
 
+// Two overrides that feed one derived parameter, d = sqrt(b - a) (issue
+// #159).  a = 5, b = 10 is a valid point, d = sqrt(5), but set_param("a", 5)
+// is refused while b is still 2.  set_params takes both as one change, and a
+// refusal from it sets nothing.
+void test_params_set_together(const std::string& xml, const std::string& scratch) {
+  auto const path = with_params(
+      xml, scratch,
+      kParamK +
+          R"xml(<Parameter id="a" type="Constant" value="1" expr="1"/><Parameter id="b" type="Constant" value="2" expr="2"/><Parameter id="d" type="Constant" value="1" expr="sqrt(b-a)"/>)xml");
+  rulemonkey::RuleMonkeySimulator sim(path);
+  expect(refusal([&] { sim.set_param("a", 5.0); }), "parameter 'd' (sqrt(b-a)) evaluates to NaN",
+         "set_param a = 5 with b = 2");
+
+  expect(refusal([&] {
+           sim.set_params({{"a", 5.0}, {"b", 10.0}});
+         }),
+         "", "set_params a = 5, b = 10");
+  check(sim.get_parameter("a") == 5.0 && sim.get_parameter("b") == 10.0,
+        "set_params sets a = 5 and b = 10");
+  check(sim.get_parameter("d") == std::sqrt(5.0), "set_params re-derives d = sqrt(5)");
+  check(f_at_start(sim) == 6.0, "the model runs after set_params");
+
+  // Refusals: a NaN result, an unknown name and a NaN value.  None sets
+  // anything, including the parameters listed before the bad one.
+  expect(refusal([&] {
+           sim.set_params({{"b", 3.0}, {"a", 4.0}});
+         }),
+         "parameter 'd' (sqrt(b-a)) evaluates to NaN", "set_params a = 4, b = 3");
+  expect(refusal([&] {
+           sim.set_params({{"a", 6.0}, {"nope", 1.0}});
+         }),
+         "Unknown parameter 'nope' (set_params only accepts names declared in the loaded XML)",
+         "set_params with an unknown name");
+  expect(refusal([&] {
+           sim.set_params({{"a", 6.0}, {"b", std::numeric_limits<double>::quiet_NaN()}});
+         }),
+         "set_params: value for 'b' is NaN", "set_params b = NaN");
+  check(sim.get_parameter("a") == 5.0 && sim.get_parameter("b") == 10.0 &&
+            sim.get_parameter("d") == std::sqrt(5.0),
+        "a refused set_params leaves a = 5, b = 10 and d = sqrt(5)");
+
+  // A name given twice takes its last value; an empty list changes nothing.
+  sim.set_params({{"a", 7.0}, {"a", 1.0}});
+  check(sim.get_parameter("a") == 1.0 && sim.get_parameter("d") == 3.0,
+        "a name given twice takes its last value: a = 1, d = sqrt(9) = 3");
+  sim.set_params({});
+  check(sim.get_parameter("a") == 1.0 && sim.get_parameter("b") == 10.0,
+        "an empty set_params changes nothing");
+
+  sim.initialize(/*seed=*/1);
+  expect(refusal([&] {
+           sim.set_params({{"a", 2.0}});
+         }),
+         "Cannot set_params during active session", "set_params during a session");
+  sim.destroy_session();
+  check(sim.get_parameter("a") == 1.0, "a refused set_params during a session sets nothing");
+}
+
 // The same at load, from the model's own expression and from BNG2.pl's
 // value="NaN" (what it writes for `h k^0.5` at k = -1).
 void test_nan_parameter_at_load(const std::string& xml, const std::string& scratch) {
@@ -290,6 +350,7 @@ int main(int argc, char** argv) {
     test_step_table(xml);
     test_linear_table(xml, scratch);
     test_nan_parameter_from_set_param(xml, scratch);
+    test_params_set_together(xml, scratch);
     test_nan_parameter_at_load(xml, scratch);
     test_infinite_literals(xml, scratch);
     test_seed_amounts(xml, scratch);
