@@ -2111,8 +2111,8 @@ Model load_model(const std::string& xml_path,
           auto& et = gf.expression_text;
           // Two BNG2 emit conventions for the lookup-result sentinel:
           //   - BNG2 2.9.3 (uppercase TFUN()):   "__TFUN__VAL__" (13 chars)
-          //   - BNG2 dev / fix-tfun-has-tfuns-reset (lowercase tfun()):
-          //                                      "__TFUN_VAL__"  (12 chars)
+          //   - BNG2 2.9.5, and the dev branch fix-tfun-has-tfuns-reset it
+          //     came from (lowercase tfun()):    "__TFUN_VAL__"  (12 chars)
           // Try the longer form first so we don't half-substitute it.
           for (const auto& [sentinel, slen] :
                std::initializer_list<std::pair<const char*, std::size_t>>{
@@ -2218,8 +2218,8 @@ Model load_model(const std::string& xml_path,
       auto ep_id = opt_attr(epn, "id");
       auto ep_expr = opt_attr(epn, "expression");
       double const energy = resolve_cached(ep_expr, load_eval, load_eval_ids);
-      // The graph lives under a <Pattern> child (BNG 2.9.3) or, in older
-      // emit conventions, directly as <ListOfMolecules>/<ListOfBonds>.
+      // The graph lives under a <Pattern> child (BNG 2.9.3 and 2.9.5) or, in
+      // older emit conventions, directly as <ListOfMolecules>/<ListOfBonds>.
       auto* pat_node = find_child(epn, "Pattern");
       std::unordered_map<std::string, std::pair<int, int>> ep_id_map;
       const Pattern pat = parse_pattern(pat_node != nullptr ? *pat_node : epn, model, &ep_id_map);

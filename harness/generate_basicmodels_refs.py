@@ -149,6 +149,9 @@ def generate_xml(rid: str) -> str | None:
         shutil.copy(bngl, tmp)
         result = subprocess.run(
             ["perl", BNG2, "-outdir", tmp, "-log", "-xml", os.path.basename(bngl)],
+            # BNG2.pl loads its modules from $BNGPATH when that is set, so a
+            # BNGPATH pointing at another install would run that one.
+            env={**os.environ, "BNGPATH": os.path.dirname(os.path.abspath(BNG2))},
             capture_output=True,
             text=True,
             timeout=120,

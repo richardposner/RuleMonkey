@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Created by BioNetGen 2.9.3  -->
+<!-- Created by BioNetGen 2.9.5  -->
 <sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
   <model id="species_delete">
     <ListOfParameters>
@@ -873,117 +873,117 @@
       </ReactionRule>
     </ListOfReactionRules>
     <ListOfObservables>
-      <Observable id="O1" name="Dim_any" type="Molecules">
+      <Observable id="O1" name="Dim_any" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O1_P1">
+          <Pattern id="O1_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O1_P1_M1" name="Ad"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O2" name="Dim_whole" type="Molecules">
+      <Observable id="O2" name="Dim_whole" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O2_P1">
+          <Pattern id="O2_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O2_P1_M1" name="Aw"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O3" name="Tri_A" type="Molecules">
+      <Observable id="O3" name="Tri_A" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O3_P1">
+          <Pattern id="O3_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O3_P1_M1" name="Bt"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O4" name="Tri_B" type="Molecules">
+      <Observable id="O4" name="Tri_B" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O4_P1">
+          <Pattern id="O4_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O4_P1_M1" name="Bb"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O5" name="Tri_AB" type="Molecules">
+      <Observable id="O5" name="Tri_AB" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O5_P1">
+          <Pattern id="O5_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O5_P1_M1" name="Bab"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O6" name="Tri_BA" type="Molecules">
+      <Observable id="O6" name="Tri_BA" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O6_P1">
+          <Pattern id="O6_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O6_P1_M1" name="Bba"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O7" name="Mixed" type="Molecules">
+      <Observable id="O7" name="Mixed" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O7_P1">
+          <Pattern id="O7_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O7_P1_M1" name="Am"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O8" name="Assembled" type="Molecules">
+      <Observable id="O8" name="Assembled" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O8_P1">
+          <Pattern id="O8_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O8_P1_M1" name="Ar"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O9" name="Keep_C" type="Molecules">
+      <Observable id="O9" name="Keep_C" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O9_P1">
+          <Pattern id="O9_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O9_P1_M1" name="Ck"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O10" name="Keep_D" type="Molecules">
+      <Observable id="O10" name="Keep_D" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O10_P1">
+          <Pattern id="O10_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O10_P1_M1" name="Dk"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O11" name="Strand_C" type="Molecules">
+      <Observable id="O11" name="Strand_C" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O11_P1">
+          <Pattern id="O11_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O11_P1_M1" name="Cs"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O12" name="Bridge_C" type="Molecules">
+      <Observable id="O12" name="Bridge_C" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O12_P1">
+          <Pattern id="O12_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O12_P1_M1" name="Cb"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O13" name="Bridge_XY" type="Molecules">
+      <Observable id="O13" name="Bridge_XY" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O13_P1">
+          <Pattern id="O13_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O13_P1_M1" name="Xb"/>
               <Molecule id="O13_P1_M2" name="Yb"/>
@@ -991,18 +991,18 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O14" name="Bridge_X" type="Molecules">
+      <Observable id="O14" name="Bridge_X" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O14_P1">
+          <Pattern id="O14_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O14_P1_M1" name="Xb"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O15" name="Ring_C" type="Molecules">
+      <Observable id="O15" name="Ring_C" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O15_P1">
+          <Pattern id="O15_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O15_P1_M1" name="Cr"/>
             </ListOfMolecules>

@@ -73,6 +73,19 @@ BNG2 = os.environ.get(
     os.path.expanduser("~/Simulations/BioNetGen-2.9.5/BNG2.pl"),
 )
 
+
+def _bng2_env():
+    """Environment for a BNG2 subprocess: BNGPATH pinned to BNG2's own tree.
+
+    BNG2.pl loads its Perl modules from $BNGPATH ahead of its own directory,
+    and run_network from $BNGPATH/bin.  A BNGPATH left over from another
+    install therefore runs that install's BioNetGen under this one's BNG2.pl
+    path: with BNGPATH set to a 2.9.3 tree, the 2.9.5 BNG2.pl prints
+    "BioNetGen version 2.9.3" and cannot parse tfun().
+    """
+    return {**os.environ, "BNGPATH": os.path.dirname(os.path.abspath(BNG2))}
+
+
 SUITE_DIR = os.path.join(REPO_ROOT, "tests", "models", "feature_coverage")
 XML_DIR = os.path.join(SUITE_DIR, "xml")
 REF_DIR = os.path.join(SUITE_DIR, "reference")
@@ -385,7 +398,12 @@ def generate_xml(model):
         shutil.copy(bngl_path, tmpdir)
         _copy_aux_files(SUITE_DIR, tmpdir)
         result = subprocess.run(
-            ["perl", BNG2, f"{model}.bngl"], cwd=tmpdir, capture_output=True, text=True, timeout=30
+            ["perl", BNG2, f"{model}.bngl"],
+            cwd=tmpdir,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=_bng2_env(),
         )
         # Find generated XML
         xml_files = glob.glob(os.path.join(tmpdir, "*.xml"))
@@ -408,9 +426,9 @@ def generate_xml(model):
 
 
 # Models whose ODE reference BNG2 has to integrate on a finer output grid
-# than the model samples, keeping every k-th row.  BNG2 2.9.3's run_network
-# refreshes a function of time() only at output steps, so between two of
-# them the rate is held at its value at the earlier one.  On
+# than the model samples, keeping every k-th row.  BNG2's run_network, in
+# 2.9.3 and 2.9.5 alike, refreshes a function of time() only at output steps,
+# so between two of them the rate is held at its value at the earlier one.  On
 # edg_time_dependent_rate (k0*exp(-k_decay*time()), A degraded at k_death)
 # that put A(50) at 6.2135 on the model's own 100-step grid, against the
 # analytic 80*(exp(-2.5) - exp(-5)) = 6.0278: 3% high, and 17.70 on a
@@ -457,6 +475,7 @@ def generate_ode_reference(model, t_end, n_steps):
                 capture_output=True,
                 text=True,
                 timeout=60,
+                env=_bng2_env(),
             )
             # Find .gdat file
             gdat_files = glob.glob(os.path.join(tmpdir, "*.gdat"))

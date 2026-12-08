@@ -7,10 +7,11 @@
 #         Verifies a real RM bug fixed 2026-04-29: the sentinel
 #         substitution mis-spelled the placeholder, so any TFUN-typed
 #         rule aborted with "unresolved variable '__TFUN__VAL__'".
-# Note:   needs the BNG dev branch (`fix-tfun-has-tfuns-reset` or its
-#         successor) — BNG 2.9.3 stable parses TFUN but cannot ODE-
-#         simulate it.  Set BNG2=$HOME/Code/bionetgen/bng2/BNG2.pl
-#         when generating the ODE reference.
+# Note:   needs BioNetGen 2.9.5 (or the dev branch it came from), which
+#         writes the XML and integrates the ODE reference.  BNG 2.9.3
+#         stable stops on the lowercase tfun() syntax ("Expecting
+#         operator argument in tfun(").  2.9.5's ODE reference is
+#         byte-identical to the one first made with the dev branch.
 # Tier:   base
 # Counter: A_n (Molecules observable counting A() instances).
 # Rate table (rates.tfun, in this directory):

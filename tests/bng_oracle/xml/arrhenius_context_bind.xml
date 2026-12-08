@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Created by BioNetGen 2.9.3  -->
+<!-- Created by BioNetGen 2.9.5  -->
 <sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
   <model id="arrhenius_context_bind">
     <ListOfParameters>
@@ -1840,9 +1840,9 @@
       </ReactionRule>
     </ListOfReactionRules>
     <ListOfObservables>
-      <Observable id="O1" name="AB" type="Molecules">
+      <Observable id="O1" name="AB" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O1_P1">
+          <Pattern id="O1_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O1_P1_M1" name="A">
                 <ListOfComponents>
@@ -1861,9 +1861,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O2" name="ABcd" type="Molecules">
+      <Observable id="O2" name="ABcd" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O2_P1">
+          <Pattern id="O2_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O2_P1_M1" name="A">
                 <ListOfComponents>
@@ -1884,9 +1884,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O3" name="PQ" type="Molecules">
+      <Observable id="O3" name="PQ" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O3_P1">
+          <Pattern id="O3_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O3_P1_M1" name="P">
                 <ListOfComponents>
@@ -1905,9 +1905,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O4" name="PQcd" type="Molecules">
+      <Observable id="O4" name="PQcd" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O4_P1">
+          <Pattern id="O4_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O4_P1_M1" name="P">
                 <ListOfComponents>
@@ -1928,9 +1928,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O5" name="LR" type="Molecules">
+      <Observable id="O5" name="LR" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O5_P1">
+          <Pattern id="O5_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O5_P1_M1" name="L">
                 <ListOfComponents>
@@ -1949,9 +1949,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O6" name="LRR" type="Species">
+      <Observable id="O6" name="LRR" type="Species" output="1">
         <ListOfPatterns>
-          <Pattern id="O6_P1" matchOnce="1">
+          <Pattern id="O6_P1" matchOnce="1" automorphisms="2">
             <ListOfMolecules>
               <Molecule id="O6_P1_M1" name="L">
                 <ListOfComponents>
@@ -1963,9 +1963,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O7" name="MN" type="Molecules">
+      <Observable id="O7" name="MN" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O7_P1">
+          <Pattern id="O7_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O7_P1_M1" name="M">
                 <ListOfComponents>
@@ -1984,9 +1984,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O8" name="ST1" type="Molecules">
+      <Observable id="O8" name="ST1" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O8_P1">
+          <Pattern id="O8_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O8_P1_M1" name="S">
                 <ListOfComponents>
@@ -2006,9 +2006,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O9" name="ST0" type="Molecules">
+      <Observable id="O9" name="ST0" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O9_P1">
+          <Pattern id="O9_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O9_P1_M1" name="S">
                 <ListOfComponents>
@@ -2028,9 +2028,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O10" name="UVfree" type="Molecules">
+      <Observable id="O10" name="UVfree" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O10_P1">
+          <Pattern id="O10_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O10_P1_M1" name="U">
                 <ListOfComponents>
@@ -2050,9 +2050,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O11" name="UVbound" type="Molecules">
+      <Observable id="O11" name="UVbound" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O11_P1">
+          <Pattern id="O11_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O11_P1_M1" name="U">
                 <ListOfComponents>
@@ -2072,9 +2072,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O12" name="WX1" type="Molecules">
+      <Observable id="O12" name="WX1" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O12_P1">
+          <Pattern id="O12_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O12_P1_M1" name="W">
                 <ListOfComponents>
@@ -2094,9 +2094,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O13" name="WX0" type="Molecules">
+      <Observable id="O13" name="WX0" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O13_P1">
+          <Pattern id="O13_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O13_P1_M1" name="W">
                 <ListOfComponents>
@@ -2116,9 +2116,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O14" name="YZ1" type="Molecules">
+      <Observable id="O14" name="YZ1" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O14_P1">
+          <Pattern id="O14_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O14_P1_M1" name="Y">
                 <ListOfComponents>
@@ -2138,9 +2138,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O15" name="YZ0" type="Molecules">
+      <Observable id="O15" name="YZ0" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O15_P1">
+          <Pattern id="O15_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O15_P1_M1" name="Y">
                 <ListOfComponents>
@@ -2160,9 +2160,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O16" name="GH1" type="Molecules">
+      <Observable id="O16" name="GH1" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O16_P1">
+          <Pattern id="O16_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O16_P1_M1" name="G1">
                 <ListOfComponents>
@@ -2182,9 +2182,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O17" name="GH0" type="Molecules">
+      <Observable id="O17" name="GH0" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O17_P1">
+          <Pattern id="O17_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O17_P1_M1" name="G1">
                 <ListOfComponents>
@@ -2204,9 +2204,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O18" name="IJ2" type="Molecules">
+      <Observable id="O18" name="IJ2" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O18_P1">
+          <Pattern id="O18_P1" automorphisms="2">
             <ListOfMolecules>
               <Molecule id="O18_P1_M1" name="I1">
                 <ListOfComponents>
@@ -2228,9 +2228,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O19" name="IJ1" type="Molecules">
+      <Observable id="O19" name="IJ1" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O19_P1">
+          <Pattern id="O19_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O19_P1_M1" name="I1">
                 <ListOfComponents>
@@ -2252,9 +2252,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O20" name="SP" type="Molecules">
+      <Observable id="O20" name="SP" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O20_P1">
+          <Pattern id="O20_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O20_P1_M1" name="A2">
                 <ListOfComponents>
@@ -2273,9 +2273,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O21" name="SU" type="Molecules">
+      <Observable id="O21" name="SU" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O21_P1">
+          <Pattern id="O21_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O21_P1_M1" name="A2">
                 <ListOfComponents>
@@ -2299,7 +2299,7 @@
     </ListOfFunctions>
     <ListOfEnergyPatterns>
       <EnergyPattern id="EP1" pattern="A(b!1).B(a!1)" expression="G">
-        <Pattern id="EP1_P1">
+        <Pattern id="EP1_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP1_P1_M1" name="A">
               <ListOfComponents>
@@ -2318,7 +2318,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP2" pattern="A(b!1,c!2).B(a!1,d!3).C(a!2).D(a!3)" expression="Gx">
-        <Pattern id="EP2_P1">
+        <Pattern id="EP2_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP2_P1_M1" name="A">
               <ListOfComponents>
@@ -2351,7 +2351,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP3" pattern="P(b!1).Q(a!1)" expression="G">
-        <Pattern id="EP3_P1">
+        <Pattern id="EP3_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP3_P1_M1" name="P">
               <ListOfComponents>
@@ -2370,7 +2370,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP4" pattern="P(b!1,c!2).Q(a!1,d!3).E(a!2).F(a!3)" expression="Gy">
-        <Pattern id="EP4_P1">
+        <Pattern id="EP4_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP4_P1_M1" name="P">
               <ListOfComponents>
@@ -2403,7 +2403,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP5" pattern="L(r!1).R(l!1)" expression="G">
-        <Pattern id="EP5_P1">
+        <Pattern id="EP5_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP5_P1_M1" name="L">
               <ListOfComponents>
@@ -2422,7 +2422,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP6" pattern="L(r!+,r!+)" expression="Gw">
-        <Pattern id="EP6_P1">
+        <Pattern id="EP6_P1" automorphisms="2">
           <ListOfMolecules>
             <Molecule id="EP6_P1_M1" name="L">
               <ListOfComponents>
@@ -2434,7 +2434,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP7" pattern="M(r!1).N(l!1)" expression="G">
-        <Pattern id="EP7_P1">
+        <Pattern id="EP7_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP7_P1_M1" name="M">
               <ListOfComponents>
@@ -2453,7 +2453,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP8" pattern="M(r!1,r!2).N(l!1).N(l!2)" expression="Gw">
-        <Pattern id="EP8_P1">
+        <Pattern id="EP8_P1" automorphisms="2">
           <ListOfMolecules>
             <Molecule id="EP8_P1_M1" name="M">
               <ListOfComponents>
@@ -2479,7 +2479,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP9" pattern="S(b!1).T(a!1)" expression="G">
-        <Pattern id="EP9_P1">
+        <Pattern id="EP9_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP9_P1_M1" name="S">
               <ListOfComponents>
@@ -2498,7 +2498,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP10" pattern="S(b!1,s~1).T(a!1)" expression="Gs">
-        <Pattern id="EP10_P1">
+        <Pattern id="EP10_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP10_P1_M1" name="S">
               <ListOfComponents>
@@ -2518,7 +2518,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP11" pattern="U(b!1).V(a!1)" expression="G">
-        <Pattern id="EP11_P1">
+        <Pattern id="EP11_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP11_P1_M1" name="U">
               <ListOfComponents>
@@ -2537,7 +2537,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP12" pattern="U(b!1,c).V(a!1)" expression="Gf">
-        <Pattern id="EP12_P1">
+        <Pattern id="EP12_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP12_P1_M1" name="U">
               <ListOfComponents>
@@ -2557,7 +2557,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP13" pattern="W(b!1).X(a!1)" expression="G">
-        <Pattern id="EP13_P1">
+        <Pattern id="EP13_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP13_P1_M1" name="W">
               <ListOfComponents>
@@ -2576,7 +2576,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP14" pattern="Y(b!1).Z(a!1)" expression="G">
-        <Pattern id="EP14_P1">
+        <Pattern id="EP14_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP14_P1_M1" name="Y">
               <ListOfComponents>
@@ -2595,7 +2595,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP15" pattern="G1(b!1).H1(a!1)" expression="G">
-        <Pattern id="EP15_P1">
+        <Pattern id="EP15_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP15_P1_M1" name="G1">
               <ListOfComponents>
@@ -2614,7 +2614,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP16" pattern="G1(b!1).H1(a!1,s~1)" expression="Gs">
-        <Pattern id="EP16_P1">
+        <Pattern id="EP16_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP16_P1_M1" name="G1">
               <ListOfComponents>
@@ -2634,7 +2634,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP17" pattern="I1(b!1).J1(a!1)" expression="G">
-        <Pattern id="EP17_P1">
+        <Pattern id="EP17_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP17_P1_M1" name="I1">
               <ListOfComponents>
@@ -2653,7 +2653,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP18" pattern="I1(b!1,c!2).J1(a!1,d!3).K1(a!2).K2(a!3)" expression="Gx">
-        <Pattern id="EP18_P1">
+        <Pattern id="EP18_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP18_P1_M1" name="I1">
               <ListOfComponents>
@@ -2686,7 +2686,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP19" pattern="A2(b!1).B2(a!1)" expression="G">
-        <Pattern id="EP19_P1">
+        <Pattern id="EP19_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP19_P1_M1" name="A2">
               <ListOfComponents>
@@ -2705,7 +2705,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP20" pattern="A2(b!1,c!2).C2(a!2).B2(a~P!1,d!3).D2(a!3)" expression="Gxs">
-        <Pattern id="EP20_P1">
+        <Pattern id="EP20_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP20_P1_M1" name="A2">
               <ListOfComponents>

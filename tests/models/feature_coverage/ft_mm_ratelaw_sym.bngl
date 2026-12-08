@@ -35,6 +35,12 @@
 #          vendored NFsim (lanl/bngsim#195, fixed in #278), whose MM patch
 #          puts the factor on the substrate count for the same reason.
 #
+#          The ODE reference is BioNetGen 2.9.3's.  2.9.5's run_network
+#          refuses an MM reaction with other than two products ("Incorrect
+#          number of reactants or products for reaction type"), and R has
+#          four.  BNG2.pl 2.9.5 writes the same network as 2.9.3, byte for
+#          byte, so 2.9.3's run_network integrates the network 2.9.5 writes.
+#
 #          Measured, Turn at t = 10/20/30 (RM and NFsim: mean of 20 reps):
 #            BNG2 ODE               245 / 491 / 736   <- oracle
 #            BNG2 SSA (10 reps)     244 / 484 / 731   <- ODE mean is sound here

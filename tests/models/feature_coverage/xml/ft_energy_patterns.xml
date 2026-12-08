@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Created by BioNetGen 2.9.3  -->
+<!-- Created by BioNetGen 2.9.5  -->
 <sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
   <model id="ft_energy_patterns">
     <ListOfParameters>
@@ -138,9 +138,9 @@
       </ReactionRule>
     </ListOfReactionRules>
     <ListOfObservables>
-      <Observable id="O1" name="M_on" type="Molecules">
+      <Observable id="O1" name="M_on" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O1_P1">
+          <Pattern id="O1_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O1_P1_M1" name="M">
                 <ListOfComponents>
@@ -151,9 +151,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O2" name="M_off" type="Molecules">
+      <Observable id="O2" name="M_off" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O2_P1">
+          <Pattern id="O2_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O2_P1_M1" name="M">
                 <ListOfComponents>
@@ -164,18 +164,18 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O3" name="M_total" type="Molecules">
+      <Observable id="O3" name="M_total" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O3_P1">
+          <Pattern id="O3_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O3_P1_M1" name="M"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O4" name="Mismatch" type="Molecules">
+      <Observable id="O4" name="Mismatch" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O4_P1">
+          <Pattern id="O4_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O4_P1_M1" name="M">
                 <ListOfComponents>
@@ -194,7 +194,7 @@
               <Bond id="O4_P1_B1" site1="O4_P1_M1_C1" site2="O4_P1_M2_C1"/>
             </ListOfBonds>
           </Pattern>
-          <Pattern id="O4_P2">
+          <Pattern id="O4_P2" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O4_P2_M1" name="M">
                 <ListOfComponents>
@@ -270,7 +270,7 @@
     </ListOfFunctions>
     <ListOfEnergyPatterns>
       <EnergyPattern id="EP1" pattern="M(st~on)" expression="Gf_active">
-        <Pattern id="EP1_P1">
+        <Pattern id="EP1_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP1_P1_M1" name="M">
               <ListOfComponents>
@@ -281,7 +281,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP2" pattern="M(r!1,st~on).M(l!1,st~off)" expression="Gf_mismatch">
-        <Pattern id="EP2_P1">
+        <Pattern id="EP2_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP2_P1_M1" name="M">
               <ListOfComponents>
@@ -302,7 +302,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP3" pattern="M(r!1,st~off).M(l!1,st~on)" expression="Gf_mismatch">
-        <Pattern id="EP3_P1">
+        <Pattern id="EP3_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP3_P1_M1" name="M">
               <ListOfComponents>
