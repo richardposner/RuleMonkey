@@ -612,22 +612,26 @@ struct SpeciesInit {
 };
 
 // The copies a seed amount instantiates: truncated toward zero, as NFsim's
-// `(int)` cast does (NFinput.cpp), and none for an amount below 1.  A
-// NaN amount, which a NaN parameter gives (issue #146), seeds none.  The
-// bare cast was undefined behaviour there, and seeded none in practice
-// (0 on arm64, INT_MIN on x86-64).  An amount past INT_MAX is refused: the
-// cast saturated to INT_MAX on arm64 and gave INT_MIN on x86-64, so the
-// same model ran at about 2^31 copies on one and none on the other.
+// `(int)` cast does (NFinput.cpp).  A NaN or negative amount is refused
+// (issue #146), as set_initial_amount already refuses one.  NFsim 2.0.1
+// refuses a negative amount ("I cannot, in good conscience, make a
+// negative number ... of species"), and run_network's SSA refuses it as a
+// negative rate; at a NaN amount that SSA never returns.  RuleMonkey seeded
+// none, through a cast that was undefined behaviour for NaN.  An amount
+// past INT_MAX is refused too: the cast saturated to INT_MAX on arm64 and
+// gave INT_MIN on x86-64, so the same model ran at about 2^31 copies on one
+// and none on the other.
 inline int seed_copies(double amount, const std::string& species_name) {
-  if (!(amount >= 1.0))
-    return 0;
-  if (amount >= 2147483648.0) {
-    std::array<char, 32> num{};
-    std::snprintf(num.data(), num.size(), "%g", amount);
+  std::array<char, 32> num{};
+  std::snprintf(num.data(), num.size(), "%g", amount);
+  if (!(amount >= 0.0))
+    throw std::runtime_error("seed species '" + species_name + "': amount " + num.data() +
+                             " is not a molecule count (it must be a finite, non-negative "
+                             "number)");
+  if (amount >= 2147483648.0)
     throw std::runtime_error("seed species '" + species_name + "': amount " + num.data() +
                              " is more copies than can be seeded (" +
                              std::to_string(std::numeric_limits<int>::max()) + " at most)");
-  }
   return static_cast<int>(amount);
 }
 

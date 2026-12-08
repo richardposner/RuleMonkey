@@ -498,21 +498,22 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/error_paths_malformed.xml
 )
 
-# Negative-propensity clamp diagnostic regression: pins down that
-# function rate laws evaluating to a negative number (a) get clamped
-# to zero rather than aborting the run, and (b) emit exactly one WARN
-# line per rule on first occurrence — the diagnostic surface NFsim
-# refuses the model entirely on.  Without the per-rule latch a noisy
-# oscillator would spam the log; without the WARN at all the author
-# would have no signal that the BNGL is mis-authored for SSA.
-add_executable(negative_rate_clamp_test cpp/negative_rate_clamp_test.cpp)
-target_link_libraries(negative_rate_clamp_test PRIVATE rulemonkey)
+# A rate law that evaluates negative, NaN or infinite is refused (issue
+# #147), as BioNetGen's stochastic simulators refuse a negative rate; it used
+# to be clamped to 0 with one warning.  Pins the refusal from run(),
+# run_ensemble() and a session (which then ends), for a function rate, a rate
+# constant and a local rate law, and that rounding in a local-rate running
+# sum (isingspin_localfcn) is not refused.
+add_executable(negative_rate_test cpp/negative_rate_test.cpp)
+target_link_libraries(negative_rate_test PRIVATE rulemonkey)
 
 add_test(
-    NAME negative_rate_clamp_test
-    COMMAND negative_rate_clamp_test
-        ${_rulemonkey_test_dir}/cpp/negative_rate_clamp_model.xml
-        ${CMAKE_CURRENT_BINARY_DIR}/negative_rate_clamp_stderr.txt
+    NAME negative_rate_test
+    COMMAND negative_rate_test
+        ${_rulemonkey_test_dir}/cpp/negative_rate_model.xml
+        ${_rulemonkey_test_dir}/reference/nfsim/xml/isingspin_localfcn.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/negative_rate_scratch.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/negative_rate_stderr.txt
 )
 
 # Rate laws that read the clock (issue #86): between events the pool is
@@ -659,24 +660,24 @@ add_test(
     COMMAND propensity_drift_test ${_rulemonkey_test_dir}/cpp/propensity_drift_model.xml
 )
 
-# A table function at a NaN index, and NaN parameters (issue #146).  The
-# step method ran at the table's last value, the linear method read one past
-# the end of the table, a NaN parameter was reported as a dependency cycle,
-# BNG2's value="NaN" loaded as 0, and a NaN seed amount was cast to int.
-# Pins that F() reads NaN for both methods, from set_param and from load;
-# that each NaN parameter is reported once, as NaN; that NaN and Inf
-# literals load as those numbers; and that a NaN seed amount seeds no copies
-# while one past INT_MAX is refused.  The unit-level NaN and infinite-index
-# checks are in table_function_test.
-add_executable(tfun_nan_index_test cpp/tfun_nan_index_test.cpp)
-target_link_libraries(tfun_nan_index_test PRIVATE rulemonkey)
+# NaN inputs are refused (issues #146, #147).  A table function at a NaN
+# index ran at the table's last value (step) or read one past the end
+# (linear); a NaN parameter was reported as a dependency cycle; BNG2's
+# value="NaN" loaded as 0; a NaN seed amount was cast to int.  Pins that a
+# NaN table index is refused as a NaN rate; that a NaN parameter is refused
+# at load and from set_param, which leaves the overrides as they were; that
+# Inf literals load as infinity; and that a NaN, negative or oversized seed
+# amount is refused.  The unit-level NaN and infinite-index checks are in
+# table_function_test.
+add_executable(nan_refusal_test cpp/nan_refusal_test.cpp)
+target_link_libraries(nan_refusal_test PRIVATE rulemonkey)
 
 add_test(
-    NAME tfun_nan_index_test
-    COMMAND tfun_nan_index_test
+    NAME nan_refusal_test
+    COMMAND nan_refusal_test
         ${_rulemonkey_test_dir}/cpp/tfun_nan_index_model.xml
-        ${CMAKE_CURRENT_BINARY_DIR}/tfun_nan_index_linear_model.xml
-        ${CMAKE_CURRENT_BINARY_DIR}/tfun_nan_index_stderr.txt
+        ${CMAKE_CURRENT_BINARY_DIR}/nan_refusal_scratch.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/nan_refusal_stderr.txt
 )
 
 # N-ary reactant rules (issues #24, #26): a rule such as `A + A + A -> P` used

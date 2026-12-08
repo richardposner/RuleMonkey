@@ -418,25 +418,22 @@ std::optional<double> nonfinite_literal(std::string_view s) {
   return std::nullopt;
 }
 
-// Warn once about each parameter that evaluates to NaN, naming it; `warned`
-// holds the names already reported.  The parameter loops used to report a
-// NaN parameter as "a dependency cycle is likely" (issue #146), and after
-// they stopped, nothing would.  It is not refused: BNG2.pl refuses some
-// (`d sqrt(k)` at k = -1, a division by zero) and accepts others (`k^0.5`
-// at k = -1, written as value="NaN"), so there is no one BNG2 behaviour to
-// match.  The message quotes what produced the NaN: "overridden" for an
+// Refuse a model whose parameters include one that evaluates to NaN (issue
+// #146), naming the first and what produced it: "set to NaN" for an
 // override, else the `expr` attribute where there is one (the model's own
 // expression; BNG2 writes `value` as the number it collapses to), and the
-// `value` attribute otherwise.
-void warn_nan_parameters(const Model& model,
-                         const std::unordered_map<std::string, double>& overrides,
-                         std::unordered_set<std::string>& warned) {
+// `value` attribute otherwise.  A NaN parameter is a malformed model.
+// BNG2.pl refuses one it can catch (`d sqrt(k)` at k = -1: "Can't take
+// sqrt of -1"; a division by zero), and NFsim 2.0.1 refuses the XML BNG2.pl
+// writes for the rest (`k^0.5` at k = -1, written value="NaN").  The
+// parameter loops used to report one as "a dependency cycle is likely".
+void refuse_nan_parameters(const Model& model,
+                           const std::unordered_map<std::string, double>& overrides) {
   for (const auto& name : model.parameter_names_ordered) {
     auto const pit = model.parameters.find(name);
-    if (pit == model.parameters.end() || !std::isnan(pit->second) || warned.count(name) != 0)
+    if (pit == model.parameters.end() || !std::isnan(pit->second))
       continue;
-    warned.insert(name);
-    std::string source = "overridden";
+    std::string source = "set to NaN";
     if (overrides.count(name) == 0) {
       auto const eit = model.parameter_expr_attrs.find(name);
       auto const vit = model.parameter_value_attrs.find(name);
@@ -445,8 +442,12 @@ void warn_nan_parameters(const Model& model,
       else if (vit != model.parameter_value_attrs.end())
         source = vit->second;
     }
-    std::fprintf(stderr, "Warning: parameter '%s' (%s) evaluates to NaN.\n", name.c_str(),
-                 source.c_str());
+    std::string msg = "parameter '";
+    msg += name;
+    msg += "' (";
+    msg += source;
+    msg += ") evaluates to NaN";
+    throw std::runtime_error(msg);
   }
 }
 
@@ -1763,8 +1764,7 @@ Model load_model(const std::string& xml_path,
                      name.c_str(), val_str.c_str(), model.parameters[name]);
       }
     }
-    std::unordered_set<std::string> nan_warned;
-    warn_nan_parameters(model, {}, nan_warned);
+    refuse_nan_parameters(model, {});
   }
 
   // ---- 2. MoleculeTypes ----
@@ -3944,9 +3944,6 @@ struct RuleMonkeySimulator::Impl {
   Method method = Method::NfExact;
   std::string xml_path_str;
   std::unordered_map<std::string, double> param_overrides;
-  // Parameters already reported as NaN (warn_nan_parameters), so the
-  // cascade, which runs on every set_param and run(), reports each once.
-  std::unordered_set<std::string> nan_parameters_warned;
   // Direct seed-species amount overrides, keyed by index into
   // `model.initial_species` (issue #23).  Applied by apply_overrides
   // after the concentration-expression walk, so they take precedence
@@ -4120,7 +4117,9 @@ struct RuleMonkeySimulator::Impl {
                    max_passes, model.parameter_names_ordered.size());
     }
 
-    warn_nan_parameters(model, param_overrides, nan_parameters_warned);
+    // Throws, leaving the parameters as resolved; set_param and the scan
+    // chain then restore the overrides and sync again.
+    refuse_nan_parameters(model, param_overrides);
     sync_initial_amounts();
   }
 
@@ -4166,6 +4165,20 @@ struct RuleMonkeySimulator::Impl {
     throw std::runtime_error(std::string(caller) + ": '" + key +
                              "' is not a seed species of the loaded XML (expected a <Species "
                              "name=> BNGL pattern or a <Species id=>)");
+  }
+
+  // One segment of the session.  A run refused mid-event (a rate that
+  // evaluates negative or NaN, issue #147) leaves the engine's state half
+  // updated, so the session ends with it: the caller must initialize again.
+  // Any other exception (a cancellation, a refused TimeSpec) leaves it live.
+  Result run_session(const TimeSpec& ts, const CancelCallback& should_continue) {
+    try {
+      return session->run(ts, should_continue);
+    } catch (...) {
+      if (session->refused())
+        session.reset();
+      throw;
+    }
   }
 
   // Full override application: parameter cascade + re-resolve every
@@ -4361,10 +4374,6 @@ RuleMonkeySimulator::RuleMonkeySimulator(const std::string& xml_path, Method met
   // set_param re-resolution (sync_parameters / apply_overrides).
   impl_->build_param_evaluator();
   impl_->base_parameters = impl_->model.parameters;
-  // load_model has reported the parameters that are NaN as loaded.
-  for (const auto& [name, value] : impl_->base_parameters)
-    if (std::isnan(value))
-      impl_->nan_parameters_warned.insert(name);
   impl_->obs_names = impl_->model.observable_names_ordered;
   impl_->param_names = impl_->model.parameter_names_ordered;
   // Global (non-local) functions only, and not the `reactant_N()`
@@ -4410,8 +4419,19 @@ void RuleMonkeySimulator::set_param(const std::string& name, double value) {
   if (!impl_->base_parameters.count(name))
     throw std::runtime_error("Unknown parameter '" + name +
                              "' (set_param only accepts names declared in the loaded XML)");
+  if (std::isnan(value))
+    throw std::runtime_error("set_param: value for '" + name + "' is NaN");
+  // A value that makes a derived parameter NaN is refused, and leaves the
+  // overrides as they were (issue #146).
+  auto prior = impl_->param_overrides;
   impl_->param_overrides[name] = value;
-  impl_->sync_parameters();
+  try {
+    impl_->sync_parameters();
+  } catch (...) {
+    impl_->param_overrides = std::move(prior);
+    impl_->sync_parameters();
+    throw;
+  }
 }
 
 void RuleMonkeySimulator::clear_param_overrides() {
@@ -4575,15 +4595,10 @@ EnsembleResult RuleMonkeySimulator::run_ensemble(const TimeSpec& ts, const Ensem
   WelfordBlock fn_stats;
   int folded = 0;
 
-  // One warn-once flag per rule for the whole ensemble, so a rule whose
-  // propensity clamps to 0 warns once rather than once per replicate.
-  std::vector<std::atomic<bool>> clamp_latch(model.rules.size());
-
   detail::run_replicates(
       n_reps, spec.n_threads, should_continue,
       [&](int i, const CancelCallback& poll) {
         Engine engine(model, base_seed + static_cast<std::uint64_t>(i), molecule_limit);
-        engine.share_clamp_warnings(clamp_latch.data());
         return engine.run(ts, poll);
       },
       [&](Result&& r) {
@@ -4687,7 +4702,7 @@ void RuleMonkeySimulator::step_to(double time, const CancelCallback& should_cont
   ts.t_end = time;
   ts.n_points = 0;
   // step_to advances without sampling output — just run the SSA
-  impl_->session->run(ts, should_continue);
+  (void)impl_->run_session(ts, should_continue);
 }
 
 Result RuleMonkeySimulator::simulate(double t_start, double t_end, int n_points,
@@ -4722,7 +4737,7 @@ Result RuleMonkeySimulator::simulate(double t_start, double t_end, int n_points,
   ts.t_start = t_start;
   ts.t_end = t_end;
   ts.n_points = n_points;
-  return impl_->session->run(ts, should_continue);
+  return impl_->run_session(ts, should_continue);
 }
 
 Result RuleMonkeySimulator::simulate(const TimeSpec& ts, const CancelCallback& should_continue) {
@@ -4760,7 +4775,7 @@ Result RuleMonkeySimulator::simulate(const TimeSpec& ts, const CancelCallback& s
                              ") is earlier than current session time (" +
                              std::to_string(session_t) + ")");
 
-  return impl_->session->run(ts, should_continue);
+  return impl_->run_session(ts, should_continue);
 }
 
 void RuleMonkeySimulator::save_state(const std::string& path) const {
@@ -4771,9 +4786,13 @@ void RuleMonkeySimulator::save_state(const std::string& path) const {
 
 void RuleMonkeySimulator::load_state(const std::string& path) {
   impl_->apply_overrides();
-  // Create engine with seed=0 (will be overwritten by loaded RNG state)
-  impl_->session = std::make_unique<Engine>(impl_->model, 0, impl_->molecule_limit);
-  impl_->session->load_state(path);
+  // Create engine with seed=0 (will be overwritten by loaded RNG state).
+  // It becomes the session only once loaded: a refused rate (issue #147)
+  // throws from load_state.
+  impl_->session.reset();
+  auto session = std::make_unique<Engine>(impl_->model, 0, impl_->molecule_limit);
+  session->load_state(path);
+  impl_->session = std::move(session);
 }
 
 bool RuleMonkeySimulator::has_session() const { return impl_->session != nullptr; }
