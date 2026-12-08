@@ -23,8 +23,15 @@ Two reference kinds, chosen per model and recorded in MODELS below:
        and a catalyst population that fluctuates, so the ODE of the means is
        not the mean either.
 
+BNG2 writes the XML and the ODE references.  BNG2_SSA, if set, runs the SSA
+ensembles instead; it defaults to BNG2.  The SSA references are made with
+BioNetGen 2.9.3, because the network SSA in 2.9.5 is biased (see
+BIASED_SSA_VERSIONS below), and this script refuses to make one with it.
+
 Usage:
-    BNG2=~/path/to/BNG2.pl python3 tests/bng_oracle/generate_references.py
+    BNG2=~/Simulations/BioNetGen-2.9.5/BNG2.pl \
+    BNG2_SSA=~/Simulations/BioNetGen-2.9.3/BNG2.pl \
+        python3 tests/bng_oracle/generate_references.py
     ... --model context_sampler      # just one
 """
 
@@ -48,6 +55,24 @@ XML_DIR = os.path.join(SUITE_DIR, "xml")
 REF_DIR = os.path.join(SUITE_DIR, "reference")
 
 BNG2 = os.environ.get("BNG2", "")
+BNG2_SSA = os.environ.get("BNG2_SSA", "") or BNG2
+
+# BioNetGen releases whose network SSA (run_network -p ssa) gives the wrong
+# distribution, so an SSA reference made with one would be wrong.  In 2.9.5 no
+# reaction is ever recorded in the first output interval, and events are lost:
+# `0 -> A` at k = 50, sampled once at t = 2.5, averages 116.05 over seeds
+# 1-100 against an exact 125 (2.9.3: 123.27).
+BIASED_SSA_VERSIONS = {"2.9.5"}
+
+
+def bng_version(bng2: str) -> str:
+    """The release a BNG2.pl belongs to, from the VERSION file beside it."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(bng2)), "VERSION")) as f:
+            return f.read().strip()
+    except OSError:
+        return "unknown"
+
 
 # t_end / n_steps here are the same values check.py drives RuleMonkey with.
 MODELS = {
@@ -87,15 +112,19 @@ def with_actions(text: str, body: str) -> str:
     )
 
 
-def run_bng2(bngl_text: str, model: str, timeout: int = 300):
+def run_bng2(bngl_text: str, model: str, timeout: int = 300, bng2: str | None = None):
     """Run BNG2 on `bngl_text` in a scratch dir; return (tmpdir contents dir)."""
+    bng2 = bng2 or BNG2
     tmpdir = tempfile.mkdtemp()
     path = os.path.join(tmpdir, f"{model}.bngl")
     with open(path, "w") as f:
         f.write(bngl_text)
     proc = subprocess.run(
-        ["perl", BNG2, f"{model}.bngl"],
+        ["perl", bng2, f"{model}.bngl"],
         cwd=tmpdir,
+        # BNG2.pl loads its modules and run_network from $BNGPATH when that is
+        # set, so a BNGPATH pointing at another install would run that one.
+        env={**os.environ, "BNGPATH": os.path.dirname(os.path.abspath(bng2))},
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -160,13 +189,13 @@ def emit_ode(model: str, text: str, spec: dict):
 
 
 def _ssa_rep(args):
-    model, text, t_end, n_steps, seed = args
+    model, text, t_end, n_steps, seed, bng2 = args
     body = (
         "generate_network({overwrite=>1})\n"
         f'simulate({{method=>"ssa",t_end=>{t_end},n_steps=>{n_steps},seed=>{seed}}})\n'
     )
     try:
-        tmpdir = run_bng2(with_actions(text, body), model, timeout=120)
+        tmpdir = run_bng2(with_actions(text, body), model, timeout=120, bng2=bng2)
     except Exception:
         return None
     try:
@@ -180,7 +209,9 @@ def _ssa_rep(args):
 
 def emit_ssa(model: str, text: str, spec: dict):
     reps = spec["reps"]
-    jobs = [(model, text, spec["t_end"], spec["n_steps"], seed) for seed in range(1, reps + 1)]
+    jobs = [
+        (model, text, spec["t_end"], spec["n_steps"], seed, BNG2_SSA) for seed in range(1, reps + 1)
+    ]
     header, runs = None, []
     n_workers = max(1, (os.cpu_count() or 4) - 1)
     with concurrent.futures.ProcessPoolExecutor(max_workers=n_workers) as ex:
@@ -213,7 +244,8 @@ def emit_ssa(model: str, text: str, spec: dict):
     os.makedirs(REF_DIR, exist_ok=True)
     write_tsv(os.path.join(REF_DIR, f"{model}.mean.tsv"), header, mean_rows)
     write_tsv(os.path.join(REF_DIR, f"{model}.sem.tsv"), header, std_rows)
-    print(f"  reference/{model}.mean.tsv  (ssa, {len(runs)} reps)")
+    version = bng_version(BNG2_SSA)
+    print(f"  reference/{model}.mean.tsv  (ssa, {len(runs)} reps, BioNetGen {version})")
 
 
 def main() -> int:
@@ -226,6 +258,18 @@ def main() -> int:
         return 2
 
     wanted = args.model or sorted(MODELS)
+    if any(MODELS[m]["kind"] == "ssa" for m in wanted):
+        if not os.path.exists(BNG2_SSA):
+            sys.stderr.write("BNG2_SSA does not exist: " + BNG2_SSA + "\n")
+            return 2
+        if bng_version(BNG2_SSA) in BIASED_SSA_VERSIONS:
+            sys.stderr.write(
+                f"{BNG2_SSA} is BioNetGen {bng_version(BNG2_SSA)}, whose network SSA is "
+                "biased, so an SSA reference made with it would be wrong.  Set BNG2_SSA "
+                "to a BioNetGen 2.9.3 BNG2.pl.\n"
+            )
+            return 2
+    print(f"BNG2 (XML, ODE): BioNetGen {bng_version(BNG2)}  {BNG2}")
     for model in wanted:
         spec = MODELS[model]
         print(f"{model}:")
@@ -241,4 +285,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     BNG2 = os.path.expanduser(BNG2)
+    BNG2_SSA = os.path.expanduser(BNG2_SSA)
     sys.exit(main())
