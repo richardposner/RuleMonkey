@@ -38,6 +38,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for a local rate law and for a FunctionProduct rule's second factor, and
   pins that `isingspin_localfcn`'s rounding is not refused.
 
+- **CI runs against BioNetGen 2.9.5.** The `feature_coverage` and
+  `perf_diff` jobs downloaded BioNetGen 2.9.3. They now download 2.9.5
+  (NFsim 2.0.1), and the harness scripts default to
+  `~/Simulations/BioNetGen-2.9.5`. Every vendored reference is used as
+  before; the harness calls BNG2 and NFsim only for a reference that is
+  missing. One reference was missing: 2.9.3's NFsim refused `ft_tfun`, and
+  NFsim 2.0.1 runs it. So `ft_tfun`'s NFsim reference, made with NFsim 2.0.1,
+  is vendored and listed in `MANIFEST.tsv`. It agrees with the ODE, which
+  stays the verdict. Otherwise a run would write that reference into the
+  tree, and the next run in the same checkout would refuse to start, since
+  the manifest does not list it. `perf_diff` runs twice in one checkout, so
+  it now also deletes the untracked files under
+  `tests/models/feature_coverage` before checking out the PR head.
+
+  Test infrastructure only: no engine, API or build-system behaviour
+  changes for a consumer of the library.
+
 ### Fixed
 
 - **A slow channel fired at the running total's rounding error once a fast

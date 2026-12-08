@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      BNG_VERSION: "2.9.3"
+      BNG_VERSION: "2.9.5"
 
     # Ninja comes from the runner image (1.13.2, preinstalled), not from an
     # install step — see the note in ci.yml's build job (issue #30).
@@ -66,6 +66,12 @@ jobs:
       - name: Benchmark PR HEAD
         run: |
           set -euo pipefail
+          # The base run writes any reference or XML file that the base is
+          # missing into the tree (ft_tfun's NFsim reference, before it was
+          # vendored).  Remove what it wrote: git will not check out over an
+          # untracked file, and the harness refuses to run on a reference
+          # file its MANIFEST.tsv does not list.
+          git clean -fdq -- tests/models/feature_coverage
           git checkout "${{ github.event.pull_request.head.sha }}"
           rm -rf build/release
           cmake --preset release

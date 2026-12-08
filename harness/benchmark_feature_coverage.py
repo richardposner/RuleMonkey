@@ -70,7 +70,7 @@ RM_DRIVER = os.environ.get(
 NFSIM = os.environ.get("NFSIM_BIN", "")
 BNG2 = os.environ.get(
     "BNG2",
-    os.path.expanduser("~/Simulations/BioNetGen-2.9.3/BNG2.pl"),
+    os.path.expanduser("~/Simulations/BioNetGen-2.9.5/BNG2.pl"),
 )
 
 SUITE_DIR = os.path.join(REPO_ROOT, "tests", "models", "feature_coverage")
@@ -147,11 +147,11 @@ NFSIM_UNRELIABLE = {
     # ("Undefined token 'time'" at runtime).  BNG2 ODE evaluates time()
     # natively.
     "edg_time_dependent_rate",
-    # NFsim's TFUN handler (parseFuncXML.cpp) accepts the type but the
-    # rate evaluates to zero throughout the run on observable-counter
-    # inputs.  BNG dev branch fix-tfun-has-tfuns-reset evaluates the
-    # new lowercase tfun() syntax correctly under ODE/SSA — we use ODE
-    # as the verdict reference (set BNG2 to ~/Code/bionetgen/bng2/BNG2.pl).
+    # The NFsim bundled with BioNetGen 2.9.3 accepted the TFUN type, but
+    # its rate evaluated to zero throughout the run on observable-counter
+    # inputs, so ODE became the verdict reference.  NFsim 2.0.1 (bundled
+    # with 2.9.5) reads the table and agrees with the ODE; its reference
+    # is vendored too, but ODE stays the verdict.
     "ft_tfun",
     # NFsim (pinned release) silently ignores Fixed species; fix landed
     # upstream in NFsim PR #60 (not in our pinned release).  BNG2 ODE
@@ -594,8 +594,8 @@ def generate_nfsim_reference(model, t_end, n_steps, nfsim_flags, n_reps=DEFAULT_
 
     # No NFsim to regenerate with.  Reached on a checkout without NFSIM_BIN
     # for the models that carry an ODE reference only (NFsim refuses them):
-    # ft_tfun, ft_nested_functions, edg_time_dependent_rate,
-    # edg_deep_param_chain.  Without this guard subprocess.run runs an empty
+    # ft_nested_functions, edg_time_dependent_rate and edg_deep_param_chain.
+    # Without this guard subprocess.run runs an empty
     # argv[0] and the whole suite dies on PermissionError mid-model.
     if not NFSIM:
         return None, None

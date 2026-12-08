@@ -53,7 +53,9 @@ XML_DIR = TEST_DIR / "xml"
 RESULTS_DIR = TEST_DIR / "results"
 
 RM_DRIVER = Path(os.environ.get("RM_DRIVER", REPO_ROOT / "build" / "release" / "rm_driver"))
-NFSIM_BIN = Path(os.environ.get("NFSIM_BIN", "/Users/wish/Simulations/BioNetGen-2.9.3/bin/NFsim"))
+NFSIM_BIN = Path(
+    os.environ.get("NFSIM_BIN", os.path.expanduser("~/Simulations/BioNetGen-2.9.5/bin/NFsim"))
+)
 
 # (model_stem, ladder of t_end values).  Ladders chosen per-model to keep
 # the longest rep ~30-120s wall while spanning >= 3 decades of t_end.

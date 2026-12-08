@@ -27,7 +27,7 @@
 | FunctionProduct (DOR2) | RateLaw/@type="FunctionProduct" | nf_function_product | PASS |
 | Conditional if() | Expression with if() | ft_conditional_rate | PASS |
 | Rate law that reads the clock | Expression calling time() | edg_time_dependent_rate; zero-start, step, pulse and local shapes in tests/cpp/time_dependent_rate_model, local_time_rate_model | PASS (ODE verdict, integrated on a 100x grid because BNG2 2.9.3 refreshes time() only at output steps; NFsim rejects time()) |
-| Table functions (TFUN) | Function/@type="TFUN" | ft_tfun (observable counter); tests/cpp/tfun_time_rate_model (time counter) | PASS (ODE verdict; NFsim's TFUN rate reads zero. Stock BNG2 2.9.3 cannot parse the lowercase tfun() syntax: ft_tfun's XML was written by the BNG dev branch, and the time-counter fixture is hand-edited) |
+| Table functions (TFUN) | Function/@type="TFUN" | ft_tfun (observable counter); tests/cpp/tfun_time_rate_model (time counter) | PASS (ODE verdict; the NFsim in BioNetGen 2.9.3 reads the TFUN rate as zero, while NFsim 2.0.1 in 2.9.5 agrees with the ODE. Stock BNG2 2.9.3 cannot parse the lowercase tfun() syntax: ft_tfun's XML was written by the BNG dev branch, and the time-counter fixture is hand-edited) |
 | Energy patterns | compiled to local functions | ft_energy_patterns | PASS |
 | eBNGL Arrhenius (binding) | RateLaw/@type="Arrhenius" + energy patterns | ft_energy_arrhenius | PASS |
 | eBNGL Arrhenius (context) | cooperative energy-pattern context conditions | ft_energy_arrhenius_coop | PASS |
