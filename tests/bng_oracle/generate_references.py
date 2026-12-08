@@ -70,6 +70,7 @@ MODELS = {
     "reactant_constraints": {"kind": "ode", "t_end": 2, "n_steps": 2},
     "constraint_embedding": {"kind": "ode", "t_end": 2, "n_steps": 2},
     "include_or": {"kind": "ode", "t_end": 2, "n_steps": 2},
+    "product_constraints": {"kind": "ode", "t_end": 2, "n_steps": 2},
 }
 
 

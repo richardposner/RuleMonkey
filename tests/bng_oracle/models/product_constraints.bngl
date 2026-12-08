@@ -1,0 +1,77 @@
+# include_products and exclude_products test the product SPECIES, after
+# the reaction.
+#
+# BNG2 applies a product constraint to the species each product pattern
+# ends up in, once the rule's operations have been applied
+# (RxnRule::build_reaction: isomorphicToSubgraph of the constraint into the
+# product graph).  RuleMonkey tested it against one reactant molecule, the
+# one mapped to the product pattern's first molecule, before the event:
+# blind to what the rule itself changes, and to everything bonded to it.
+#
+# Each channel is linear, so the BNG2 ODE is the mean of the SSA.  A pool the
+# rule acts on reads 1000*(1-exp(-k1*t)) or 1000*exp(-k1*t); a blocked one
+# keeps its seed value.
+#
+#   State  `A1(s~0) -> A1(s~1)` with include_products(1,A1(s~1)): the state
+#          the rule writes.  P1(2) read 0, for BNG2's 865.
+#   Split  `A2(b!1).B2(a!1) -> A2(b) + B2(a)` with exclude_products(1,C2()):
+#          blocked where the C2 stays on the A2 (S1), not where it leaves
+#          with the B2 (S2).  S1off(2) read 865 to 870, for BNG2's 0.
+#   Add    `A3(t) -> A3(t!1).T3(a!1)` with include_products(1,A3(t!+)):
+#          the molecule and the bond the rule adds.  T3(2) read 0, for 865.
+#   Ring   `A4(b).B4(a) -> A4(b!1).B4(a!1)` with
+#          include_products(1,A4(b!1).B4(a!1)): the bond the rule makes, as
+#          one embedding of a two-molecule pattern.  Ring4(2) read 0, for 865.
+#   Del    `X5(d!1).D5(x!1) -> X5(d)`, DeleteMolecules, with
+#          exclude_products(1,Y5()): blocked where a Y5 stays on the X5 (Dy),
+#          not where none does (Dn).  Dy(2) read 131, 152 and 139, for
+#          BNG2's 1000.
+#
+# The values quoted are RuleMonkey 3.13's at seeds 1-3.
+begin model
+begin parameters
+  k1 1
+end parameters
+begin molecule types
+  A1(s~0~1)
+  A2(b,c)
+  B2(a,c)
+  C2(x)
+  A3(t)
+  T3(a)
+  A4(h,b)
+  H4(a,b)
+  B4(h,a)
+  X5(d,y)
+  D5(x)
+  Y5(x)
+end molecule types
+begin seed species
+  A1(s~0) 1000
+  A2(b!1,c!2).B2(a!1,c).C2(x!2) 1000
+  A2(b!1,c).B2(a!1,c!2).C2(x!2) 1000
+  A3(t) 1000
+  A4(h!1,b).H4(a!1,b!2).B4(h!2,a) 1000
+  X5(d!1,y!2).D5(x!1).Y5(x!2) 1000
+  X5(d!1,y).D5(x!1) 1000
+end seed species
+begin observables
+  Molecules P1 A1(s~1)
+  Molecules S1off A2(b,c!+)
+  Molecules S2off A2(b,c)
+  Molecules T3 T3()
+  Molecules Ring4 A4(b!+)
+  Molecules Dy D5(x!1).X5(d!1,y!+)
+  Molecules Dn D5(x!1).X5(d!1,y)
+end observables
+begin reaction rules
+  Rstate: A1(s~0) -> A1(s~1) k1 include_products(1,A1(s~1))
+  Rsplit: A2(b!1).B2(a!1) -> A2(b) + B2(a) k1 exclude_products(1,C2())
+  Radd: A3(t) -> A3(t!1).T3(a!1) k1 include_products(1,A3(t!+))
+  Rring: A4(b).B4(a) -> A4(b!1).B4(a!1) k1 include_products(1,A4(b!1).B4(a!1))
+  Rdel: X5(d!1).D5(x!1) -> X5(d) k1 DeleteMolecules exclude_products(1,Y5())
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

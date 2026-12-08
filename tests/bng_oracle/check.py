@@ -58,6 +58,7 @@ MODELS = {
     "reactant_constraints": {"t_end": 2, "n_steps": 2, "seeds": 24, "z": 4.0},
     "constraint_embedding": {"t_end": 2, "n_steps": 2, "seeds": 24, "z": 4.0},
     "include_or": {"t_end": 2, "n_steps": 2, "seeds": 24, "z": 4.0},
+    "product_constraints": {"t_end": 2, "n_steps": 2, "seeds": 24, "z": 4.0},
 }
 
 Z_THRESHOLD = 6.0

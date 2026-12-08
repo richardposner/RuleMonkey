@@ -243,6 +243,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   New BNG2-oracle model `include_or`, with an exclude list as its control.
   No corpus model has an include list of two patterns, and none changes
   output at seeds 1 and 2.
+- **`include_products` and `exclude_products` tested a reactant molecule
+  before the event, not the product species after it.** BNG2 applies a
+  product constraint to the species each product pattern ends up in, once
+  the rule's operations have been applied (`RxnRule::build_reaction`).
+  RuleMonkey tested it against the one reactant molecule mapped to the
+  product pattern's first molecule, before the event: blind to what the
+  rule itself changes and to everything bonded to the molecule. New
+  BNG2-oracle model `product_constraints` has a channel for each: a state
+  the rule writes, `include_products(1,A1(s~1))` (P1(2) read 0 at seeds
+  1–3, for BNG2's 865); an unbinding that leaves an excluded C2 on the A2
+  (S1off(2) 865 to 870, for 0); a molecule and bond the rule adds (T3(2) 0,
+  for 865); a bond it makes inside a complex, under a two-molecule include
+  pattern (Ring4(2) 0, for 865); and a molecule it deletes, leaving an
+  excluded Y5 on the X5 (Dy(2) 131, 152 and 139, for 1000). The engine now
+  copies the complexes the drawn match touches into a flat scratch graph,
+  applies the rule's operations to the copy in the order `fire_rule`
+  applies them, and tests each constraint on the complex its product
+  pattern is part of. The embedding code is templated on the pool so the
+  same matcher reads the copy. Only a rule with a product constraint pays,
+  and only on an event already drawn; a failing draw is a null event, so
+  the rate stays exact. The four corpus models with a product constraint
+  run byte-identical at seeds 1 and 2. The copy costs time in proportion
+  to the complex. Simulation time on `ft_exclude_products` went from 9.3
+  to 10.4 ms (minimum of 11 alternating runs). On 10,000 molecules in
+  chains, where every event is a product-constrained state flip, it went
+  from 0.17 to 0.26 s on chains of 10, to 0.49 s on chains of 100, and to
+  2.83 s on chains of 1000.
 
 ## [3.13.0] — 2026-11-12
 
