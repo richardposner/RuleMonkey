@@ -198,6 +198,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A local rate tagged `t` repriced every instance of its rule at every
+  event.** The loader decides for each rate law whether it can move with
+  the clock alone, and for a local rate whether it reads anything global.
+  It decided both by matching names, and took every `t` and `time` for the
+  clock. In `f(t) = k1*As(t)` the tag `t` names the molecule `As` is read
+  at, and the evaluator never sees it: BNG2 writes the observable in call
+  form and the evaluator reads the slot, dropping the argument list. But
+  the rule went on the clock-driven path, which places each event by
+  integrating the hazard, repriced every instance at every integration
+  node, and then rescanned the rule in full after every event as well. On
+  1,000 dimers of `A(b,s~0~1)` the run to t = 0.5, 393 events, took 11.6 s
+  in the event loop, against about 1 ms at the constant rate `k1`; it now
+  takes about 1 ms. The loader now asks where the clock is read in the
+  text the evaluator compiles (`expr::strip_slot_call_args`, shared with
+  the engine): the call `time()`, or a bare `t` or `time` while no model
+  symbol takes the name (a bare `time` is ExprTk's zero-argument built-in
+  then, a form only a hand-written XML reaches, since BNG2 refuses it).
+  That also clears two cases that cost the same way: a local rate reading
+  a parameter named `t`, which is that parameter (issue #87), and one
+  reading an observable named `time` bare, which is that observable and is
+  now gated on its value as other observables are (issue #40). The
+  trajectory is unchanged: a rate that does not read the clock is held
+  exactly by the path that assumes it does not, and every XML in the test
+  tree runs byte-identical to `main` at seeds 1 and 2.
+
+  `RM_PRINT_TIMING` now reports, for each rule that prices its instances
+  one by one, how many per-instance local-rate evaluations it made
+  (`local_rate_evals=`). New test `local_fcn_clock_names_test` runs each
+  of the three names against a twin that only renames it and requires the
+  same trajectory and the same count, rule by rule; on `main` the tagged
+  rule makes 565,082 by t = 1 at seed 1, its twin 200. It also requires
+  a rate that reads the clock through the bare `t`, or through a bare
+  `time` no symbol takes, to run exactly as `time()`.
+
+- **A spaced `time( )` beside an observable named `time` read the
+  observable.** The argument stripper kept only the exact text `time()` as
+  the clock call, so beside an observable named `time` the spaced call was
+  taken for a call of the observable, its argument list dropped. BNG2
+  writes `time()`, so only a hand-written XML reached it. The call is now
+  the clock however it is spaced; `time_symbol_test` also runs a fixture
+  written that way.
+
 - **`{MatchOnce}` on a Molecules observable was ignored, and a local
   function counted a Species observable per match (issue #165).** BNG2
   writes `Molecules M {MatchOnce}A(b!+)` as `matchOnce="1"` on the

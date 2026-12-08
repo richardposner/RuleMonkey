@@ -7,7 +7,8 @@
 //
 //   1. expr::collect_variables — RM's own code: every genuine identifier
 //      is returned, numeric literals (incl. scientific notation) never
-//      leak a spurious variable.
+//      leak a spurious variable.  Likewise expr::strip_slot_call_args and
+//      expr::reads_clock, which tell the loader what the evaluator reads.
 //
 //   2. ExprTk semantics that the BNGL parity ladder only exercises
 //      indirectly.  These were the migration's feared landmines
@@ -87,6 +88,72 @@ void test_collect_variables() {
 }
 
 // ---------------------------------------------------------------------------
+// expr::strip_slot_call_args and expr::reads_clock — what the evaluator
+// compiles, and whether that text reads the clock.  The loader's dependency
+// walk asks both questions, so its verdict is the evaluator's.
+// ---------------------------------------------------------------------------
+std::string strip(const std::string& expr, const std::vector<std::string>& slots) {
+  return rulemonkey::expr::strip_slot_call_args(expr, [&slots](const std::string& ident) {
+    return std::find(slots.begin(), slots.end(), ident) != slots.end();
+  });
+}
+
+void test_strip_and_reads_clock() {
+  using rulemonkey::expr::reads_clock;
+
+  // A call of a slot name is the slot's value; the argument list goes.
+  check(strip("k1*As(t)", {"k1", "As"}) == "k1*As", "strip: observable read at a tag");
+  check(strip("f(t)", {"f"}) == "f", "strip: call of a function");
+  check(strip("g(h(x),y)+1", {"g", "h"}) == "g+1", "strip: nested argument lists go whole");
+  check(strip("frac_P()", {"frac_P"}) == "frac_P", "strip: empty argument list");
+  // A name that is not a slot is left as written, argument list and all.
+  check(strip("exp(-J*N(z))", {"J", "N"}) == "exp(-J*N)", "strip: builtin call kept");
+  // `time()` stays the clock call even beside a model symbol named `time`.
+  check(strip("k*(time()+time)", {"k", "time"}) == "k*(time()+time)", "strip: time() is kept");
+  check(strip("k*(time( )+time)", {"k", "time"}) == "k*(time( )+time)",
+        "strip: time( ) is kept however it is spaced");
+  check(strip("k*time(x)", {"k", "time"}) == "k*time", "strip: a call of a symbol `time` is not");
+  // An identifier only counts from its start, so `xAs(` is not `As(`.
+  check(strip("xAs(t)", {"As"}) == "xAs(t)", "strip: no match inside an identifier");
+
+  // The tag of a local function names a molecule, not the time.
+  check(!reads_clock(strip("k1*As(t)", {"k1", "As"}), true, true),
+        "clock: a tag `t` is not the time");
+  check(!reads_clock(strip("f(t)", {"f"}), true, true), "clock: nor is it passed on to a callee");
+  // The bare alias is the clock, unless a model symbol takes the name.
+  check(reads_clock("kl*t", true, true), "clock: bare `t`");
+  check(!reads_clock("kl*t", false, true), "clock: bare `t` that a symbol owns");
+  check(reads_clock(strip("(kl*t)*Aobs(t)", {"kl", "Aobs"}), true, true),
+        "clock: bare `t` beside a tag `t`");
+  // `time()` is the clock, and so is a bare `time` that no model symbol
+  // takes: ExprTk calls its zero-argument built-in without parentheses.
+  check(reads_clock("k*time()", true, false), "clock: time()");
+  check(reads_clock("k*time()", false, false), "clock: time() beside symbols named `t` and `time`");
+  check(reads_clock("k*time ( )", true, false), "clock: time with spaces before the parens");
+  check(!reads_clock("k*(time+1)", true, false), "clock: a bare `time` that a symbol owns");
+  check(reads_clock("k*(time+1)", false, true), "clock: a bare `time` that none owns");
+  // Only whole identifiers count, and a literal never yields one.
+  check(!reads_clock("tt*t1*time_x*timer()", true, true),
+        "clock: `t` / `time` inside a longer name");
+  check(!reads_clock("2.5e3*k", true, true), "clock: an exponent is not an identifier");
+  check(reads_clock("2t", true, true), "clock: `2t` is the implicit product 2*t");
+  // A literal is read whole, so a name glued to its exponent is that name.
+  check(reads_clock("k1*1e0t", true, true), "clock: `1e0t` is 1e0*t");
+  check(reads_clock("k1*1E+2t", true, true), "clock: `1E+2t` is 1E+2*t");
+  check(reads_clock("k1*1e-5time", true, false), "clock: `1e-5time` beside a symbol `time`");
+  check(reads_clock("k1*.5e-1time()", true, false), "clock: `.5e-1time()`");
+  check(reads_clock("k1*1e0time", false, true), "clock: `1e0time`, no symbol `time`");
+  check(!reads_clock("k1*1e0t", false, true), "clock: `1e0t` with a symbol `t`");
+  // The evaluator does not rename a name glued to a digit, so there a
+  // `time` is the built-in even beside a symbol of that name; spaced or
+  // starred, it is the symbol.
+  check(reads_clock("k1*2time", true, false), "clock: `2time` beside a symbol `time`");
+  check(!reads_clock("k1*2*time", true, false), "clock: `2*time` beside a symbol `time`");
+  check(!reads_clock("k1*2 time", true, false), "clock: `2 time` beside a symbol `time`");
+  check(!reads_clock("x2time", true, false), "clock: `x2time` is one name");
+}
+
+// ---------------------------------------------------------------------------
 // Unary minus vs. `^`, and `^` associativity.
 // ---------------------------------------------------------------------------
 void test_unary_minus_and_power() {
@@ -158,6 +225,7 @@ void test_builtins_and_variables() {
 int main() {
   try {
     test_collect_variables();
+    test_strip_and_reads_clock();
     test_unary_minus_and_power();
     test_double_equality_exact();
     test_if_lazy_ternary();
@@ -171,7 +239,8 @@ int main() {
     std::fprintf(stderr, "\n%d assertion(s) failed\n", g_failures);
     return 1;
   }
-  std::fprintf(stderr, "OK: expr layer (collect_variables, unary -, ^ assoc, "
-                       "bit-exact ==, lazy if, builtins, var binding) all pass\n");
+  std::fprintf(stderr,
+               "OK: expr layer (collect_variables, strip_slot_call_args, reads_clock, "
+               "unary -, ^ assoc, bit-exact ==, lazy if, builtins, var binding) all pass\n");
   return 0;
 }

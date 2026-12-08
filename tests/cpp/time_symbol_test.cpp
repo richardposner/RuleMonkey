@@ -94,15 +94,21 @@ void check_rates(const std::string& xml) {
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 2) {
-    std::fprintf(stderr, "usage: %s time_symbol_model.xml\n", argv[0]);
+  if (argc < 2) {
+    std::fprintf(stderr, "usage: %s time_symbol_model.xml [time_symbol_spaced_model.xml]\n",
+                 argv[0]);
     return 2;
   }
-  try {
-    check_functions(argv[1]);
-    check_rates(argv[1]);
-  } catch (const std::exception& e) {
-    check(false, std::string("threw: ") + e.what());
+  // Each fixture is held to the same closed forms; the second writes the
+  // clock call as `time( )`.
+  for (int i = 1; i < argc; ++i) {
+    std::fprintf(stderr, "%s\n", argv[i]);
+    try {
+      check_functions(argv[i]);
+      check_rates(argv[i]);
+    } catch (const std::exception& e) {
+      check(false, std::string(argv[i]) + " threw: " + e.what());
+    }
   }
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);

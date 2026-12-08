@@ -3145,6 +3145,29 @@ Model load_model(const std::string& xml_path,
     // verdict only chose a path and is not safe now that a missing
     // observable would suppress a rescan.  Nothing in the corpora writes
     // one: a cyclic function chain has no value to evaluate at all.
+    // The model symbols the engine's evaluator gives a slot of their own
+    // (Engine::Impl::init_eval_layout): every parameter, observable and
+    // function.  A call of one of these is that slot's value, its argument
+    // list unread (expr::strip_slot_call_args).  The evaluator's layout
+    // also holds the clock alias `t` and each TFUN's `__tfun_NAME__`; the
+    // walk can leave both out, since the loader writes the TFUN name bare,
+    // never called, and `t(...)` reads the clock whether or not its
+    // argument list is dropped.  A model symbol named `t` takes the alias's
+    // slot, and the bare word is then that symbol rather than the clock;
+    // one named `time` likewise takes the bare `time`, which is otherwise
+    // the evaluator's zero-argument built-in, the clock again.
+    std::unordered_set<std::string> slot_names(model.parameter_names_ordered.begin(),
+                                               model.parameter_names_ordered.end());
+    for (const auto& obs : model.observables)
+      slot_names.insert(obs.name);
+    for (const auto& gf : model.functions)
+      slot_names.insert(gf.name);
+    bool const bare_t_is_clock = slot_names.count("t") == 0;
+    bool const bare_time_is_clock = slot_names.count("time") == 0;
+    auto const is_slot = [&slot_names](const std::string& ident) {
+      return slot_names.count(ident) != 0;
+    };
+
     std::unordered_map<std::string, GlobalDeps> fn_deps;
     std::unordered_set<std::string> in_progress;
     auto global_deps = [&](const std::string& fname, auto&& self) -> GlobalDeps {
@@ -3197,19 +3220,27 @@ Model load_model(const std::string& xml_path,
         }
       }
 
+      // The clock is read where the evaluator reads it, in the text it
+      // compiles: a tag inside an argument list the evaluator drops is not
+      // a reference to anything, so a local function tagged `t` -- `f(t) =
+      // k*Obs(t)` -- does not read the time, and a `t` that a model symbol
+      // owns is that symbol.  Matching tokens by name alone took both for
+      // the clock, and the rule then paid a full rescan at every event and
+      // at every node of the hazard integration that places the next one.
+      if (expr::reads_clock(expr::strip_slot_call_args(gf.expression_text, is_slot),
+                            bare_t_is_clock, bare_time_is_clock))
+        deps.time = true;
+
       for (const auto& tok : expr::collect_variables(gf.expression_text)) {
         // An observable tagged inside THIS function is per-instance and
         // already covered by the affected-molecule path; any other
         // observable reference is the system-wide count.  A parameter or
         // a builtin name matches none of the three and is constant.
-        bool const is_time = (tok == "time" || tok == "t");
         auto const oi = model.observable_index.find(tok);
         bool const is_global_obs =
             oi != model.observable_index.end() &&
             std::find(gf.local_observable_names.begin(), gf.local_observable_names.end(), tok) ==
                 gf.local_observable_names.end();
-        if (is_time)
-          deps.time = true;
         if (is_global_obs)
           deps.obs.push_back(oi->second);
         if (model.function_index.count(tok) != 0U)
