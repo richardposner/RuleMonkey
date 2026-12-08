@@ -1,0 +1,117 @@
+# `{MatchOnce}` on an observable pattern, and Species observables in local
+# functions (issue #165).
+#
+# BNG2 counts a Molecules observable's pattern once per match in each
+# species, but a `{MatchOnce}` pattern stops at its first match
+# (SpeciesGraph::isomorphicToSubgraph), so it adds at most 1 per species.  A
+# Species pattern adds 1 where it matches.  A local function reads the
+# observable on the tagged molecule's species: with the tag on a molecule,
+# the matches whose first pattern molecule is the tagged one; with the tag on
+# the complex, the species' own count (Observable::evaluate).  RuleMonkey
+# read no `matchOnce` on an observable, and its local count added every
+# match whatever the observable's type.
+#
+# Every channel is first order, so the BNG2 ODE is the mean of the SSA.  With
+# p = exp(-koff*t) the chance that one bond still holds:
+#
+#   Global, on 100 A(b!1,b!2).B(a!1).B(a!2) and 50 A(b!1,b).C(a!1,a!2).A(b!2,b),
+#   every bond breaking at koff:
+#     M_once   {MatchOnce}A(b!+): one per species with a bond left, so
+#              150*(1-(1-p)^2): 126.78 at t = 50, 90.06 at t = 100.  The
+#              C species holds two A and counts once.  Counting every match
+#              gives M_all, 300p: 181.96 and 110.36.
+#     S_any    the same pattern as a Species observable, the same count.
+#     M_bond   {MatchOnce}A(b!1).B(a!1), two molecules: 100*(1-(1-p)^2).
+#     M_ac     {MatchOnce}A(b!1).C(a!1): 50*(1-(1-p)^2).
+#     M_mixed  {MatchOnce}A(b!+) and a plain B(): M_once + 200.
+#     Z, Z2    made at kz*M_once and kz2*M_mixed, so a rate law reads each:
+#              Z(100) = 124.79 and Z2(100) = 64.96, where counting every
+#              match gives 189.64 and 77.93.
+#   Local, 100 X(b!1,b!2,s~0).L(a!1).L(a!2) per arm, each flipping s at
+#   k*Obs(x).  Each observable matches twice on the molecule and on the
+#   complex, and BNG2 counts it once, so every arm decays at k: 60.65 at
+#   t = 50, 36.79 at t = 100.  Counting every match gives 36.79 and 13.53.
+#     P0  molecule tag, {MatchOnce}P(b!+)
+#     Q0  molecule tag, Species Q(b!+)
+#     R0  complex tag, {MatchOnce}R(b!+)
+#     S0  complex tag, Species S(b!+)
+#     T0  molecule tag, {MatchOnce}T(b!1).L(a!1), two molecules
+#
+# M_once and M_ac are counted per complex as Species observables are,
+# M_mixed by a walk of the whole pool, after every event since Z2's rate
+# reads it (kz2 is small to keep that cheap), and the local arms by the
+# local evaluator.  NFsim 2.0.1 also counts every match of a `{MatchOnce}`
+# Molecules pattern (150 for BNG2's 90 in the issue's repro).
+begin model
+begin parameters
+  koff 0.01
+  kz   0.01
+  kz2  0.002
+  k    0.01
+end parameters
+begin molecule types
+  A(b,b)
+  B(a)
+  C(a,a)
+  Z()
+  Z2()
+  P(b,b,s~0~1)
+  Q(b,b,s~0~1)
+  R(b,b,s~0~1)
+  S(b,b,s~0~1)
+  T(b,b,s~0~1)
+  L(a)
+end molecule types
+begin seed species
+  A(b!1,b!2).B(a!1).B(a!2)       100
+  A(b!1,b).C(a!1,a!2).A(b!2,b)   50
+  P(b!1,b!2,s~0).L(a!1).L(a!2)   100
+  Q(b!1,b!2,s~0).L(a!1).L(a!2)   100
+  R(b!1,b!2,s~0).L(a!1).L(a!2)   100
+  S(b!1,b!2,s~0).L(a!1).L(a!2)   100
+  T(b!1,b!2,s~0).L(a!1).L(a!2)   100
+end seed species
+begin observables
+  Molecules M_once  {MatchOnce}A(b!+)
+  Molecules M_all   A(b!+)
+  Species   S_any   A(b!+)
+  Molecules M_bond  {MatchOnce}A(b!1).B(a!1)
+  Molecules M_ac    {MatchOnce}A(b!1).C(a!1)
+  Molecules M_mixed {MatchOnce}A(b!+) B()
+  Molecules Z_n     Z()
+  Molecules Z2_n    Z2()
+  Molecules P0      P(s~0)
+  Molecules Q0      Q(s~0)
+  Molecules R0      R(s~0)
+  Molecules S0      S(s~0)
+  Molecules T0      T(s~0)
+  Molecules MoP     {MatchOnce}P(b!+)
+  Species   SpQ     Q(b!+)
+  Molecules MoR     {MatchOnce}R(b!+)
+  Species   SpS     S(b!+)
+  Molecules MoT     {MatchOnce}T(b!1).L(a!1)
+end observables
+begin functions
+  fz()  = kz*M_once
+  fz2() = kz2*M_mixed
+  fP(x) = k*MoP(x)
+  fQ(x) = k*SpQ(x)
+  fR(x) = k*MoR(x)
+  fS(x) = k*SpS(x)
+  fT(x) = k*MoT(x)
+end functions
+begin reaction rules
+  UB: A(b!1).B(a!1) -> A(b) + B(a)  koff
+  UC: A(b!1).C(a!1) -> A(b) + C(a)  koff
+  MZ:  0 -> Z()   fz()
+  MZ2: 0 -> Z2()  fz2()
+  FP: P(s~0)%x -> P(s~1)%x  fP(x)
+  FQ: Q(s~0)%x -> Q(s~1)%x  fQ(x)
+  FR: %x:R(s~0) -> %x:R(s~1)  fR(x)
+  FS: %x:S(s~0) -> %x:S(s~1)  fS(x)
+  FT: T(s~0)%x -> T(s~1)%x  fT(x)
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

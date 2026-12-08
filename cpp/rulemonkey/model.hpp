@@ -90,6 +90,12 @@ struct Pattern {
   std::string relation; // "", "==", ">=", "<="
   int quantity = -1;
 
+  // An observable pattern's `matchOnce="1"` (issue #165): the pattern adds
+  // at most 1 per species, however many ways it matches there.  BNG2 sets it
+  // on every Species pattern without a quantity, and on a Molecules pattern
+  // written `{MatchOnce}A(...)`.  Read for observable patterns only.
+  bool match_once = false;
+
   int flat_comp_count() const {
     int n = 0;
     for (auto& m : molecules)

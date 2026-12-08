@@ -7963,7 +7963,21 @@ struct Engine::Impl {
         continue;
       }
 
-      if (obs.type == "Molecules") {
+      // A `{MatchOnce}` pattern counts per complex, not per molecule
+      // (issue #165).  A Molecules observable made only of such patterns
+      // counts exactly as a Species observable does, and takes the Species
+      // path.  One that mixes them with plain patterns fits neither path,
+      // so it is left to the full walk, which counts each pattern its own
+      // way.
+      int n_match_once = 0;
+      for (auto& pat : obs.patterns)
+        n_match_once += pat.match_once ? 1 : 0;
+      bool const molecules_plain = obs.type == "Molecules" && n_match_once == 0;
+      bool const per_complex =
+          obs.type == "Species" ||
+          (obs.type == "Molecules" && n_match_once == static_cast<int>(obs.patterns.size()));
+
+      if (molecules_plain) {
         // Tracked via the per-mid delta path; obs_values stays fresh
         // after every event.  Any number of patterns, each multi-mol
         // or single-mol — Molecules aggregates per-mid via a straight
@@ -7972,7 +7986,7 @@ struct Engine::Impl {
         incr_obs_is_species[oi] = 0;
         incr_obs_is_tracked[oi] = 1;
         incr_tracked_obs_indices.push_back(oi);
-      } else if (obs.type == "Species" && kSpeciesIncrObs) {
+      } else if (per_complex && kSpeciesIncrObs) {
         // Trivial Species obs (every pattern a bare `T()` with no
         // components or bonds) are skipped: rm_tlbr_rings declares 300
         // `Size_N R()=N` histogram observables with identical
@@ -8635,7 +8649,10 @@ struct Engine::Impl {
       auto& pm = pat.molecules[0];
       bool const multi = pat.molecules.size() > 1;
 
-      if (obs.type == "Molecules") {
+      // A `{MatchOnce}` pattern on a Molecules observable adds 1 per
+      // complex it matches, as a Species pattern does (issue #165), so it
+      // takes the Species branch below; it has no quantity relation.
+      if (obs.type == "Molecules" && !pat.match_once) {
         if constexpr (kRecordAtProfile) {
           if (rap_po)
             rap_po->molecules_branch_calls++;
@@ -8766,37 +8783,44 @@ struct Engine::Impl {
   // From-scratch recompute of an observable's value seeded at mol_id.
   // `width` accumulates count_embeddings_* invocations — the real work
   // unit, read by the issue #10 spike counters and zero on the fast path.
+  //
+  // Each pattern counts as BNG2's `Observable::evaluate` counts it (issue
+  // #165): a plain Molecules pattern adds its matches, while a Species
+  // pattern, or a `{MatchOnce}` one, adds 1 where it matches (a Species
+  // pattern's quantity relation applied to those matches).  On one
+  // molecule the matches are those whose first pattern molecule is
+  // mol_id, as BNG2's `match($sg, 0, $mol_idx)`; complex-wide they are the
+  // complex's.
   double evaluate_observable_on_recompute(const Observable& obs, int mol_id, bool complex_wide,
                                           uint64_t& width) const {
     double total = 0;
-    if (complex_wide) {
-      int const cx = pool.complex_of(mol_id);
-      for (auto& pat : obs.patterns) {
-        if (pat.molecules.empty())
-          continue;
-        auto& pm = pat.molecules[0];
-        bool const multi = pat.molecules.size() > 1;
+    for (auto& pat : obs.patterns) {
+      if (pat.molecules.empty())
+        continue;
+      auto& pm = pat.molecules[0];
+      bool const multi = pat.molecules.size() > 1;
+      int matches = 0;
+      if (complex_wide) {
+        int const cx = pool.complex_of(mol_id);
         for (int const mid : pool.molecules_in_complex(cx)) {
           auto& mol = pool.molecule(mid);
           if (!mol.active || mol.type_index != pm.type_index)
             continue;
           ++width;
-          total += multi ? count_multi_molecule_embeddings(pool, mid, pat, model)
-                         : count_embeddings_single(pool, mid, pm, model);
+          matches += multi ? count_multi_molecule_embeddings(pool, mid, pat, model)
+                           : count_embeddings_single(pool, mid, pm, model);
         }
-      }
-    } else {
-      for (auto& pat : obs.patterns) {
-        if (pat.molecules.empty())
-          continue;
-        auto& pm = pat.molecules[0];
+      } else {
         if (pool.molecule(mol_id).type_index != pm.type_index)
           continue;
-        bool const multi = pat.molecules.size() > 1;
         ++width;
-        total += multi ? count_multi_molecule_embeddings(pool, mol_id, pat, model)
-                       : count_embeddings_single(pool, mol_id, pm, model);
+        matches = multi ? count_multi_molecule_embeddings(pool, mol_id, pat, model)
+                        : count_embeddings_single(pool, mol_id, pm, model);
       }
+      if (obs.type == "Species" || pat.match_once)
+        total += species_quantity_passes(pat, matches) ? 1 : 0;
+      else
+        total += matches;
     }
     return total;
   }
