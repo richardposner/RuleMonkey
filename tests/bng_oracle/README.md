@@ -88,7 +88,11 @@ A model's entry in `check.py`'s `MODELS` may carry `"flags"`, extra
 `rm_driver` arguments passed after the seed. BNG2's reference takes none, as
 its network has no switch. No model sets it today, so every model runs
 RuleMonkey's defaults. It may also carry `"z"`, its own pass threshold in
-place of the default 6; the deletion and constraint models use 4.
+place of the default 6. The deletion and constraint models use 4, and run
+96 seeds so that a correct engine clears 4 standard errors with room to
+spare: at 24 seeds the estimated standard error widens the tail enough
+that one cell in a hundred-odd could cross 4 by chance on a platform whose
+trajectories differ.
 
 ## Regenerating
 
