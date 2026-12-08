@@ -180,15 +180,16 @@ Two forms do come from BNG2.pl 2.9.5, and their messages say so:
   a product component written `~?` where the reactant does not write `~?`,
   as in `A(s~0) -> A(s~?)` or `A(s) -> A(s~?)`. Its network then holds
   species whose component is in the state `?`, which the molecule type
-  does not declare. NFsim exits on such XML too. Write the product
-  component as the reactant writes it, or give it a state its type
-  declares.
+  does not declare (RuleWorld/bionetgen#368). NFsim exits on such XML
+  too. Write the product component as the reactant writes it, or give it
+  a state its type declares.
 - `<AddBond site1="RR1_PP1_M1_C2"> names A(y), which the product lists and
   its labeled reactant does not (or lists fewer of)`. BNG2 writes it for a
   rule whose labeled reactant omits a component its product bonds, as in
   `A%1(x) + B(a) -> A%1(x,y!1).B(a!1)`, and its network then binds `A(x)`
-  instead; for `P(b,b)`, `P%1(b) + B(a) -> P%1(b,b!1).B(a!1)` gets the
-  same message. NFsim exits on such XML too. List the component on the reactant as well:
+  instead (RuleWorld/bionetgen#369); for `P(b,b)`,
+  `P%1(b) + B(a) -> P%1(b,b!1).B(a!1)` gets the same message. NFsim exits
+  on such XML too. List the component on the reactant as well:
   `A%1(x,y) + B(a) -> A%1(x,y!1).B(a!1)`.
 
 ### "ExprTk compilation failed for expression: '...'"

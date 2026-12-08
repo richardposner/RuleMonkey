@@ -23,9 +23,10 @@
 // never writes any of these, and the loader now refuses each as malformed
 // XML, as it refuses a missing attribute.  Two forms BNG2.pl 2.9.5 does
 // write are refused with messages that say so: a StateChange to the state
-// "?", for a product component written `~?`, and an AddBond naming, by its
-// product id, a component a product lists and its labeled reactant leaves
-// out (malformed_operations_label_model.xml).  This test pins that
+// "?", for a product component written `~?` (RuleWorld/bionetgen#368), and
+// an AddBond naming, by its product id, a component a product lists and its
+// labeled reactant leaves out (malformed_operations_label_model.xml,
+// RuleWorld/bionetgen#369).  This test pins that
 // malformed_operations_model.xml loads and runs as BNG2 wrote it, that each
 // copy of it with one operation edited is refused, with a message naming
 // the rule, the operation and the id, that the edits the loader must still
