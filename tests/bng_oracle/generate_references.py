@@ -65,6 +65,8 @@ MODELS = {
     "arrhenius_context_bind": {"kind": "ssa", "t_end": 60, "n_steps": 2, "reps": 1000},
     "context_remote_move": {"kind": "ssa", "t_end": 100, "n_steps": 2, "reps": 1000},
     "product_split_rings": {"kind": "ssa", "t_end": 5, "n_steps": 2, "reps": 1000},
+    "delete_split": {"kind": "ode", "t_end": 0.5, "n_steps": 2},
+    "delete_gone": {"kind": "ode", "t_end": 0.5, "n_steps": 2},
 }
 
 

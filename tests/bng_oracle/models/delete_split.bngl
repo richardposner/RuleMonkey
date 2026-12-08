@@ -1,0 +1,65 @@
+# A molecule deleted out of a complex (issue #148).
+#
+# A rule written with `.` (`A(s~0).B(t~0)`) counts its matches in the whole
+# complex, so whenever a complex gains or loses a member, every molecule left
+# in it has to be recounted, however far it sits from the change.  After a
+# bond is made or broken RuleMonkey recounts whole complexes for exactly that
+# reason.  It did not after a molecule was deleted out of a complex, which
+# takes the molecule's bonds with it, so a molecule left behind kept the
+# matches it had unless it was close enough to the deleted one to be
+# recounted anyway: within the longest reactant pattern of the model, in
+# bonds, of the deleted molecule's neighbours.  Every reactant pattern here
+# spans no bond at all, so that reach is the neighbours themselves.
+# delete_gone covers the other half of the issue, the deleted molecules'
+# own counts.
+#
+# Two channels, with no molecule type in common, each linear, so the BNG2
+# ODE is the mean of the SSA:
+#
+#   Split  `C() -> 0` on A.D.C.B.B (the issue's model).  Deleting C cuts one B
+#          loose, so A shares its complex with one B and `Rdot1` runs at half
+#          the rate.  RuleMonkey 3.13 kept counting both B's: A1(0.5) read
+#          1312, 1256 and 1263 at seeds 1-3, for BNG2's 788.
+#   Shrink `Q() -> 0` on P.R.Q.Q, the two Q's on R.  Nothing comes apart,
+#          but P's complex loses a Q each time, so `Rdot2`, which flips the Q
+#          too, runs at 2k, then k, then not at all.  P sits one bond beyond
+#          Q's neighbour R.  P1 ran on at 2k while any Q was left: 602 for
+#          BNG2's 532.  A count that goes stale at zero does no harm, since
+#          the draw finds no Q and is rejected; and a Q the rule left
+#          untouched would not show it either, since BNG2 then counts one
+#          reaction per P however many Q's it has.
+begin model
+begin parameters
+  kdel1 1000
+  kdel2 1
+  k1    1
+end parameters
+begin molecule types
+  A(c,s~0~1)
+  D(a,c,b)
+  C(d,b)
+  B(c,t~0~1)
+  P(r,s~0~1)
+  R(p,q,q)
+  Q(r,t~0~1)
+end molecule types
+begin seed species
+  A(c!1,s~0).D(a!1,c!2,b!4).C(d!2,b!3).B(c!3,t~0).B(c!4,t~0)  2000
+  P(r!1,s~0).R(p!1,q!2,q!3).Q(r!2,t~0).Q(r!3,t~0)  1000
+end seed species
+begin observables
+  Molecules A1   A(s~1)
+  Molecules B1   B(t~1)
+  Molecules P1   P(s~1)
+  Molecules Qtot Q()
+end observables
+begin reaction rules
+  Rdel1: C() -> 0  kdel1 DeleteMolecules
+  Rdot1: A(s~0).B(t~0) -> A(s~1).B(t~1)  k1
+  Rdel2: Q() -> 0  kdel2 DeleteMolecules
+  Rdot2: P(s~0).Q(t~0) -> P(s~1).Q(t~1)  k1
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

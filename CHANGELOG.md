@@ -162,6 +162,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   107. The clamp now leaves a deleted molecule in the set, as `fire_rule`
   does. The clamp deletes in eleven feature-coverage models, and no model
   in the four suites changes output at seeds 1 and 2.
+- **A molecule deleted out of a complex left stale `.` matches in the
+  complex, and its own counts behind (issue #148).** A rule whose pattern
+  joins molecules with `.` counts its matches across the whole complex, so
+  after an event makes or breaks a bond the engine recounts whole
+  complexes. Deleting a molecule out of a complex takes its bonds with it,
+  but did not count as a bond change, so the complex it shrank or split was
+  recounted only near the deleted molecule's neighbours, within the longest
+  reactant pattern of the model. #148's model, `C() -> 0` on A.D.C.B.B
+  beside `A(s~0).B(t~0) -> A(s~1).B(t~1)`: A1(0.5) read 1312, 1256 and 1263
+  at seeds 1–3, for BNG2's 788. And where the recount did run, its set was
+  rebuilt from live molecules only, so a deleted molecule dropped out and
+  its counts stayed for the rest of the run: on `X(y!1,z!2).Y(x!1).Z(x!2)
+  -> X(y,z) + Z(x)`, Ytot(0.5) read 1000, the seed, for BNG2's 82. A
+  deleted molecule with bonds now sets `bond_changed`, and a deleted
+  molecule stays in the recount's set. A whole-species delete (`A() -> 0`
+  without the keyword) takes the complex entire, so it leaves nothing to
+  recount; its molecules reach the update by the same set. New BNG2-oracle models `delete_split` and
+  `delete_gone` pin both halves. On `main`, `delete_split` misses by 146
+  standard errors (A1) and 25 (P1), and `delete_gone`'s Ytot never leaves
+  the seed. Ten models already in the four suites delete a bonded
+  molecule, `machine` and `ensemble` among them, and none changes output
+  at seeds 1 and 2.
+  New audit `kDeletedRowSelfCheck`, on in Debug and ASan builds, checks
+  after every event that each molecule the event deleted holds no count,
+  no local propensity and no observable contribution in any rule, and
+  aborts if one does. Taking out this fix's half of the recount, or
+  either of the two fixes above, makes it abort on `delete_gone`,
+  `deleted_local_rate_test` and `deleted_fixed_species_test` respectively.
 
 ## [3.13.0] — 2026-11-12
 

@@ -11394,9 +11394,73 @@ struct Engine::Impl {
     return true;
   }
 
+  // kDeletedRowSelfCheck (issue #148): once the event's update has run, a
+  // molecule the event deleted holds no count in any rule's per-molecule
+  // tables and no contribution in any tracked observable.  A slot a later
+  // operation of the same event gave to a new molecule is that molecule's
+  // row now, and is skipped.
+  void audit_deleted_rows(const std::vector<int>& deleted, int rule_idx) const {
+    auto fail = [&](int mid, const char* what, int index, double value) {
+      std::fprintf(stderr,
+                   "[deleted_row_selfcheck] rule %d deleted mol %d but %s %d still holds %g\n",
+                   rule_idx, mid, what, index, value);
+      std::abort();
+    };
+    for (int const mid : deleted) {
+      if (mid < 0 || mid >= pool.molecule_count() || pool.molecule(mid).active)
+        continue;
+      for (int ri = 0; ri < static_cast<int>(rule_states.size()); ++ri) {
+        const auto& rs = rule_states[ri];
+        if (rs.nary.enabled) {
+          const auto& ns = rs.nary;
+          for (int slot = 0; slot < ns.n_slots; ++slot) {
+            if (mid < static_cast<int>(ns.counts[slot].size()) && ns.counts[slot][mid] != 0)
+              fail(mid, "the n-ary count of rule", ri, ns.counts[slot][mid]);
+            if (slot < static_cast<int>(ns.raw.size()) &&
+                mid < static_cast<int>(ns.raw[slot].size()) && ns.raw[slot][mid] != 0)
+              fail(mid, "the n-ary context count of rule", ri, ns.raw[slot][mid]);
+          }
+          continue;
+        }
+        if (mid < static_cast<int>(rs.mol_data.size())) {
+          const auto& d = rs.mol_data[mid];
+          if (d.count_a != 0 || d.count_b != 0)
+            fail(mid, "a count of rule", ri, d.count_a != 0 ? d.count_a : d.count_b);
+        }
+        if (rs.needs_mol_aux && mid < static_cast<int>(rs.mol_aux.size())) {
+          const auto& x = rs.mol_aux[mid];
+          if (x.a_only != 0 || x.b_only != 0 || x.ab_both != 0 || x.local_propensity != 0 ||
+              x.local_propensity_b != 0)
+            fail(mid, "an aux row of rule", ri,
+                 x.local_propensity != 0 ? x.local_propensity : x.a_only + x.b_only + x.ab_both);
+          if (x.percx_cx_a >= 0 || x.percx_cx_b >= 0)
+            fail(mid, "a per-complex tally of rule", ri,
+                 x.percx_cx_a >= 0 ? x.percx_cx_a : x.percx_cx_b);
+        }
+      }
+      if (!use_incremental_obs)
+        continue;
+      for (int const oi : incr_tracked_obs_indices) {
+        if (incr_obs_is_species[oi]) {
+          for (const auto& contribs : obs_species_pat_contrib[oi])
+            if (mid < static_cast<int>(contribs.size()) && contribs[mid] != 0)
+              fail(mid, "a contribution to observable", oi, contribs[mid]);
+        } else if (mid < static_cast<int>(obs_mol_contrib[oi].size()) &&
+                   obs_mol_contrib[oi][mid] != 0) {
+          fail(mid, "a contribution to observable", oi, obs_mol_contrib[oi][mid]);
+        }
+      }
+    }
+  }
+
   struct FireResult {
     std::unordered_set<int> affected;
-    bool bond_changed; // true if any AddBond or DeleteBond fired
+    // True if the event made or broke a bond, including the bonds a
+    // molecule deleted out of a complex takes with it: whenever a complex's
+    // membership may have changed.
+    bool bond_changed;
+    // The molecules the event deleted, for the kDeletedRowSelfCheck audit.
+    std::vector<int> deleted;
   };
 
   FireResult fire_rule(int rule_idx, const ReactionMatch& match) {
@@ -11608,6 +11672,10 @@ struct Engine::Impl {
             if (p >= 0) {
               affected.insert(pool.mol_of_comp(p));
               mark_comp(p);
+              // The bonds go with the molecule, so its complex loses a
+              // member and may come apart: a change of membership, as
+              // much as a DeleteBond is (issue #148).
+              bond_changed = true;
             }
           }
           deleted_mols.push_back(mid);
@@ -11711,7 +11779,7 @@ struct Engine::Impl {
       fire_profile_.affected_final_max = std::max(sz, fire_profile_.affected_final_max);
     }
 
-    return {std::move(expanded), bond_changed};
+    return {std::move(expanded), bond_changed, std::move(deleted_mols)};
   }
 
   // --- Fixed-species clamping ---
@@ -11744,7 +11812,7 @@ struct Engine::Impl {
   // (here) or mark_mol (fire_rule AddMolecule op), so stale bits cannot
   // leak into a future event.  Fixed v1 matches only singletons, so there
   // are also no neighbors to mark.
-  void replenish_fixed_species(std::unordered_set<int>& affected) {
+  void replenish_fixed_species(std::unordered_set<int>& affected, std::vector<int>& deleted) {
     if (model.fixed_species.empty())
       return;
 
@@ -11826,6 +11894,7 @@ struct Engine::Impl {
           int const mid = matching[k];
           pool.delete_molecule(mid);
           affected.insert(mid);
+          deleted.push_back(mid);
         }
       }
     }
@@ -12339,7 +12408,7 @@ struct Engine::Impl {
       // BEFORE complex-expansion + incremental_update so created/
       // destroyed singletons are included in this event's affected set.
       if (!model.fixed_species.empty())
-        replenish_fixed_species(affected);
+        replenish_fixed_species(affected, fire_result.deleted);
 
       // Expand affected_mols to full complexes for rules with disjoint
       // multi-mol patterns (e.g. L(r).R(l) ring closure).  Only needed
@@ -12359,8 +12428,15 @@ struct Engine::Impl {
         std::unordered_set<int> cx_expanded;
         std::unordered_set<int> seen_cx;
         for (int const mid : affected) {
-          if (mid < 0 || mid >= pool.molecule_count() || !pool.molecule(mid).active)
+          if (mid < 0 || mid >= pool.molecule_count())
             continue;
+          // A molecule the event deleted stays in the set: it has no complex
+          // to expand, but incremental_update has to see it to take its
+          // counts out of every rule's totals (issue #148).
+          if (!pool.molecule(mid).active) {
+            cx_expanded.insert(mid);
+            continue;
+          }
           int const cx = pool.complex_of(mid);
           if (!seen_cx.insert(cx).second)
             continue;
@@ -12421,6 +12497,8 @@ struct Engine::Impl {
       // Incremental update (recomputes propensities using fresh observables)
       incremental_update(affected);
       auto t4 = std::chrono::steady_clock::now();
+      if constexpr (kDeletedRowSelfCheck)
+        audit_deleted_rows(fire_result.deleted, selected);
 
       timing_sample += std::chrono::duration<double>(t1 - t0).count();
       timing_fire += std::chrono::duration<double>(t2 - t1).count();

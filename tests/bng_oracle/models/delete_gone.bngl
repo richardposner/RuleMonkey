@@ -1,0 +1,59 @@
+# The counts of the molecules a rule deletes (issue #148).
+#
+# When an event deletes a molecule, its count in every rule's tables and its
+# contribution to every observable are taken to zero by the per-molecule
+# update that follows -- which is why the event hands the deleted molecule
+# on to that update in the set of molecules it touched.  After a bond is
+# made or broken, in a model with a rule written with `.`, RuleMonkey
+# rebuilds that set as the whole complexes of the molecules in it, so that
+# every match a `.` makes across the complex is recounted.  It rebuilt it from
+# the live molecules only, and a deleted molecule has no complex: it dropped
+# out, and everything it held stayed for the rest of the run.
+#
+#   Gone   `X(y!1,z!2).Y(x!1).Z(x!2) -> X(y,z) + Z(x)` deletes Y and breaks
+#          X-Z, which takes it through the rebuild.  Y decays at kdel and flips
+#          at k1 while it lasts.  Ytot(0.5) read 1000, the seed, for BNG2's
+#          82.1, and Y1 read 274 for 32.3.
+#   Kept   The same rule without the broken bond (`X2(y!1).Y2(x!1) ->
+#          X2(y)`), which never took that path: right before the fix as well.
+#   Dot    `S(s~0).T() -> S(s~1).T()` on S.T dimers, the rule written with `.`
+#          that switches the rebuild on.  Nothing deletes an S or a T.
+#
+# Each channel is linear, so the BNG2 ODE is the mean of the SSA.
+begin model
+begin parameters
+  kdel 5
+  k1   1
+end parameters
+begin molecule types
+  X(y,z)
+  Y(x,t~0~1)
+  Z(x)
+  X2(y)
+  Y2(x,t~0~1)
+  S(t,s~0~1)
+  T(s)
+end molecule types
+begin seed species
+  X(y!1,z!2).Y(x!1,t~0).Z(x!2)  1000
+  X2(y!1).Y2(x!1,t~0)  1000
+  S(t!1,s~0).T(s!1)  1000
+end seed species
+begin observables
+  Molecules Y1    Y(t~1)
+  Molecules Ytot  Y()
+  Molecules Y2_1  Y2(t~1)
+  Molecules Y2tot Y2()
+  Molecules S1    S(s~1)
+end observables
+begin reaction rules
+  Rgone: X(y!1,z!2).Y(x!1).Z(x!2) -> X(y,z) + Z(x)  kdel DeleteMolecules
+  RY:    Y(t~0) -> Y(t~1)  k1
+  Rkept: X2(y!1).Y2(x!1) -> X2(y)  kdel DeleteMolecules
+  RY2:   Y2(t~0) -> Y2(t~1)  k1
+  Rdot:  S(s~0).T() -> S(s~1).T()  k1
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions
