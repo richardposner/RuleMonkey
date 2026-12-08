@@ -11731,14 +11731,19 @@ struct Engine::Impl {
   // subsequent incremental_update pass picks them up.  New mols have
   // their cache bits fully invalidated (same treatment as
   // OpType::AddMolecule) so every rule's relevant mask intersects and
-  // the rule-recompute path rebuilds from scratch.  Deletions wipe
-  // `affected` membership and call pool.delete_molecule but do NOT
-  // invalidate cache bits on the deleted mid itself — this matches
-  // OpType::DeleteMolecule's convention (see ~line 6317).  The freed
-  // slot's next tenant always re-invalidates at add time via
-  // mark_mol_all_bits (here) or mark_mol (fire_rule AddMolecule op),
-  // so stale bits cannot leak into a future event.  Fixed v1 matches
-  // only singletons, so there are also no neighbors to mark.
+  // the rule-recompute path rebuilds from scratch.  A deleted mid stays
+  // in `affected`, as fire_rule leaves the molecules OpType::DeleteMolecule
+  // removes: incremental_update and incremental_update_observables take an
+  // inactive mid's counts and observable contributions to zero, and
+  // nothing else does.  Erasing it left every row it held in place until
+  // its slot found a new tenant, so a clamp that deletes read its own
+  // surplus into the observables (and the rule totals) for the rest of the
+  // run.  Its cache bits are NOT invalidated, as for OpType::DeleteMolecule
+  // (an inactive mid never takes the cache-hit path), and the freed slot's
+  // next tenant always re-invalidates at add time via mark_mol_all_bits
+  // (here) or mark_mol (fire_rule AddMolecule op), so stale bits cannot
+  // leak into a future event.  Fixed v1 matches only singletons, so there
+  // are also no neighbors to mark.
   void replenish_fixed_species(std::unordered_set<int>& affected) {
     if (model.fixed_species.empty())
       return;
@@ -11819,8 +11824,8 @@ struct Engine::Impl {
         }
         for (int k = 0; k < n_delete; ++k) {
           int const mid = matching[k];
-          affected.erase(mid);
           pool.delete_molecule(mid);
+          affected.insert(mid);
         }
       }
     }

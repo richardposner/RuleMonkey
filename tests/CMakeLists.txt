@@ -697,6 +697,20 @@ add_test(
     COMMAND deleted_local_rate_test ${_rulemonkey_test_dir}/cpp/deleted_local_rate_model.xml
 )
 
+# A Fixed-species clamp that deletes its surplus erased the deleted molecules
+# from the event's set of touched molecules, so their observable
+# contributions and rule counts were never taken out: A(s~0), held at 100,
+# read off the clamp at every sample after t = 0.  Checks the clamp exactly
+# at every sample and A() and P() against their closed forms within four
+# standard errors.
+add_executable(deleted_fixed_species_test cpp/deleted_fixed_species_test.cpp)
+target_link_libraries(deleted_fixed_species_test PRIVATE rulemonkey)
+
+add_test(
+    NAME deleted_fixed_species_test
+    COMMAND deleted_fixed_species_test ${_rulemonkey_test_dir}/cpp/deleted_fixed_species_model.xml
+)
+
 # N-ary reactant rules (issues #24, #26): a rule such as `A + A + A -> P` used
 # to collapse its 2nd and 3rd patterns into the engine's single slot-B tail,
 # score zero embeddings, and never fire — with mass still conserved and

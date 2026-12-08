@@ -149,6 +149,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `main` was wrong on it: over 2000 seeds Aoff(50) read
   120.60 ± 0.15 for the closed form 200·e^-0.5 = 121.31 (z = -4.7), and
   now reads 121.28 ± 0.15.
+- **The Fixed-species clamp left the copies it deleted in every observable
+  and rule count.** `replenish_fixed_species` holds a `$` species at its
+  count by deleting the surplus an event makes, and erased each molecule it
+  deleted from the event's set of touched molecules. That set is what the
+  per-molecule update walks to take a deleted molecule's rows and
+  observable contributions out, so each copy the clamp deleted stayed
+  counted until a new molecule took its slot. New test
+  `deleted_fixed_species_test` holds $A(s~0) at 100 while 1000 A(s~1)
+  convert into it. Over its 50 seeds `main` had A(s~0) off the clamped 100
+  at all 250 samples after t = 0, and A()(5) read 601 for the closed form's
+  107. The clamp now leaves a deleted molecule in the set, as `fire_rule`
+  does. The clamp deletes in eleven feature-coverage models, and no model
+  in the four suites changes output at seeds 1 and 2.
 
 ## [3.13.0] — 2026-11-12
 
