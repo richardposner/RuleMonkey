@@ -73,6 +73,49 @@ remaining unsupported shapes are a hard refusal rather than a warning.
 `--ignore-unsupported` runs the model anyway, with the rule still inert —
 useful only to confirm the rest of the model is unaffected.
 
+### "Rule '…' marks its reactant … MatchOnce, where RM may count two reactions on one complex"
+
+BioNetGen makes one reaction per species from a `{MatchOnce}` reactant, at
+the first match it finds, and RM counts one per placement of the rule's
+reaction center (issue #153). They agree only where no complex holds two
+placements, so RM refuses the rule anywhere else. The message gives the
+reason:
+
+- **"the pattern does not list A(b) free, and a complex may hold a second
+  A through the bond A(b)-A(b)"** — the pattern may match a molecule inside
+  a complex that holds another of its type, and the message gives the bonds
+  that could link them (`U(a)-V(b), V(c)-U(a)` for a chain through a `V`).
+  If the rule was only ever meant for a molecule not bound there, the
+  pattern should say so, `{MatchOnce}A(b,s~0) -> A(b,s~1)`, and RM runs
+  it. That is a different rule, not a way round the refusal. A pattern of
+  two or more molecules gets the same reason, for whichever of its
+  molecules the rule changes:
+  `{MatchOnce}J(d!1,s~0).J(d!1,s~0) -> J(d!1,s~1).J(d!1,s~0)` on a `J`
+  homodimer can change either subunit.
+- **"the rate law tags X per molecule, the pattern does not list X(y)
+  free, …"** — the rule's local function is tagged on a molecule of the
+  pattern the rule does not change. RM counts one reaction per tagged
+  molecule a placement reaches, so a complex holding a second `X` holds a
+  second reaction even when the rule changes one `Y`. BioNetGen makes one
+  reaction there with or without `{MatchOnce}`, so dropping the attribute
+  does not bring the two into line; see "A per-molecule tag on any
+  molecule of a pattern" in [`model_semantics.md`](model_semantics.md).
+- **"the rule changes S(b), which S declares 2 times"** — one molecule
+  holds a match on each copy of `b`. RM refuses this even where the
+  pattern's states single out one copy (`S(b~0,b~1)`), which is
+  conservative.
+
+`--ignore-unsupported` runs the model counting each placement, which is the
+rate BioNetGen gives without `{MatchOnce}` for every reason above but the
+rate law's tag. To get BioNetGen's first-match rate, generate the network
+and run it with `method=>"ode"` or `"ssa"`.
+
+The same reasons come back from `add_species`, `set_species_count` and
+`load_state` as an exception, when the species or saved state holds a kind
+of bond the session could not make before and so lets a complex hold two
+matches of a MatchOnce reactant RM was running. `--ignore-unsupported`
+does not reach these.
+
 ### "WARN: … Rule '…' writes molecules … RM never fires it"
 
 The rule's right-hand side can never be true, so it does nothing, in RM as

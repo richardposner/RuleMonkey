@@ -849,6 +849,23 @@ add_test(
         ${_rulemonkey_test_dir}/bng_oracle/xml/products_never_form.xml
 )
 
+# MatchOnce on a reactant the rule transforms (issue #153): refused at load
+# wherever one complex can hold two placements of its reaction center (or of
+# a molecule its rate law tags), read where NFsim reads it, and guarded at
+# run time against a species or state that would let a complex hold two.
+# The shapes RM runs are pinned against BNG2 by the match_once model in the
+# BNG2-oracle suite.
+add_executable(match_once_test cpp/match_once_test.cpp)
+target_link_libraries(match_once_test PRIVATE rulemonkey)
+
+add_test(
+    NAME match_once_test
+    COMMAND match_once_test
+        ${_rulemonkey_test_dir}/cpp/match_once_model.xml
+        ${_rulemonkey_test_dir}/cpp/match_once_guard_model.xml
+        ${_rulemonkey_test_dir}/cpp/match_once_guard_bonded_model.xml
+)
+
 # block_same_complex_binding = false (CLI -no-bscb) is deprecated and goes in
 # 4.0 (issue #139).  Until then this pins the mode on one dimer whose free
 # sites can join only inside the complex: BNG2's network never closes that
@@ -1037,6 +1054,33 @@ if(TARGET rm_driver)
     set_tests_properties(rm_driver_symmetric_total_rate_ignore_unsupported PROPERTIES
         PASS_REGULAR_EXPRESSION "Dfree")
 
+    # MatchOnce on a transformed reactant one complex can hold twice (issue
+    # #153) stops rm_driver, which names the attribute…
+    add_test(
+        NAME rm_driver_refuses_match_once
+        COMMAND rm_driver
+            ${_rulemonkey_test_dir}/cpp/match_once_model.xml
+            1 1 7
+    )
+    set_tests_properties(rm_driver_refuses_match_once PROPERTIES WILL_FAIL TRUE)
+    add_test(
+        NAME rm_driver_names_match_once
+        COMMAND rm_driver
+            ${_rulemonkey_test_dir}/cpp/match_once_model.xml
+            1 1 7
+    )
+    set_tests_properties(rm_driver_names_match_once PROPERTIES
+        PASS_REGULAR_EXPRESSION "\\(dimer_flip\\) marks its reactant A\\(s~0\\) MatchOnce.*ReactantPattern@matchOnce")
+
+    # …and --ignore-unsupported runs it, counting each placement.
+    add_test(
+        NAME rm_driver_match_once_ignore_unsupported
+        COMMAND rm_driver
+            ${_rulemonkey_test_dir}/cpp/match_once_model.xml
+            1 1 7 --ignore-unsupported
+    )
+    set_tests_properties(rm_driver_match_once_ignore_unsupported PROPERTIES
+        PASS_REGULAR_EXPRESSION "\n1\t[0-9]+\t[0-9]+\t[0-9]+")
     # A model that declares compartments is refused: RM does not implement
     # them.  BNG2 writes <compartment>, lowercase, which RM used to miss, so
     # it ran such a model with no error and dropped its transport.

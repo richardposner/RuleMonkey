@@ -198,6 +198,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **MatchOnce on a reactant the rule transforms was ignored, with no warning
+  (issue #153, from lanl/bngsim#1525).** BioNetGen makes one reaction per
+  species from a `{MatchOnce}` reactant, at the first match it finds.
+  RuleMonkey ignored the attribute and counted one reaction per placement of
+  the rule's reaction center, so it fired the rule as many times too fast as
+  a complex held matches: `{MatchOnce}A(s~0) -> A(s~1)` on 1000
+  `A(b!1,s~0).A(b!1,s~0)` dimers gave `A(s~1)` 790 ± 3 at t = 0.5 (40 runs,
+  k = 1), where BNG2.pl 2.9.5's network gives 484. Which match BioNetGen
+  finds first depends on how it orders the species' molecules and
+  components, ties in the order the network generator met them, so
+  RuleMonkey cannot follow it in general. It now refuses such a reactant at
+  load, as a `Severity::Error` naming the rule, the pattern and the reason
+  (`ReactantPattern@matchOnce`), and runs MatchOnce where it can tell that
+  no complex holds two placements, so the two counts agree: on a reactant
+  the rule leaves unchanged or deletes whole, and on one where the rule
+  changes no component a type declares twice and no chain of the bonds the
+  model can make between molecules (a seed species' bonds and every rule's
+  `AddBond`), followed by molecule type, leads from a component the pattern
+  does not list free to a second molecule of the type of any pattern
+  molecule the rule changes or its local rate law tags (RuleMonkey counts
+  one reaction per tagged molecule). The message names the chain of bonds it
+  found. So `{MatchOnce}L(r!1).R(l!1,Y~0) -> L(r!1).R(l!1,Y~P)` on a
+  receptor bound to a one-site ligand runs, and the same rule on a homodimer
+  is refused. `--ignore-unsupported` runs a refused model counting each
+  placement. The attribute is read on the `<ReactantPattern>`, and on the
+  `<ReactionRule>` as a default the pattern's own overrides, as `"1"` or
+  `"true"` in any case. `add_species`, `set_species_count` and `load_state`
+  now throw on a species or saved state whose bonds, with every kind of bond
+  the session can already make, would let a complex hold two placements of a
+  MatchOnce reactant the load ran. Against BNG2.pl 2.9.5's network,
+  RuleMonkey was off by 83 to 122 standard errors on each of eleven shapes
+  now refused (40 runs of 1000 complexes), and within 2.3 on each of
+  eighteen shapes it runs (new BNG2-oracle model `match_once`). On one of
+  the eleven, a rate law tagged per molecule on a context molecule a complex
+  holds twice, the two differ without MatchOnce too: BioNetGen makes one
+  reaction there, and RuleMonkey one per tagged molecule. No model in the
+  test tree put MatchOnce on a reactant before: all 286 XMLs there, the 210
+  models of the four suites among them, run byte-identical to `main` at
+  seeds 1 and 2. New test `match_once_test` pins the refused set, the
+  attribute's forms and the run-time refusals; it fails on `main`. bngsim
+  refuses most of these models itself, in Python, but not a flip of a
+  component the type declares twice or a bond made to one of two sites of
+  the same name; once it vendors this, RuleMonkey's refusal reaches it for
+  every shape.
 - **A local rate tagged `t` repriced every instance of its rule at every
   event.** The loader decides for each rate law whether it can move with
   the clock alone, and for a local rate whether it reads anything global.
