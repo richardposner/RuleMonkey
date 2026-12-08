@@ -60,6 +60,7 @@ MODELS = {
     "include_or": {"t_end": 2, "n_steps": 2, "seeds": 96, "z": 4.0},
     "product_constraints": {"t_end": 2, "n_steps": 2, "seeds": 96, "z": 4.0},
     "match_once": {"t_end": 500, "n_steps": 2, "seeds": 24},
+    "observable_match_once": {"t_end": 100, "n_steps": 2, "seeds": 96, "z": 4.0},
 }
 
 Z_THRESHOLD = 6.0

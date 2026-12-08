@@ -111,6 +111,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Test infrastructure only: no engine, API or build-system behaviour
   changes for a consumer of the library.
 
+- **`--full` no longer reads two stale SSA references.** The BNG2 SSA
+  references of `ft_match_once` and `ft_total_rate` had the columns of
+  older versions of those models, as their ODE references had until the
+  change above. `ft_match_once`'s is regenerated with BioNetGen 2.9.3, at
+  `--full`'s 10 reps; it is within 0.1 of the ODE and NFsim references at
+  every output time. `ft_total_rate`'s ODE and SSA references are deleted
+  rather than regenerated. BioNetGen never implemented `TotalRate` for
+  network simulations, so its ODE and SSA run every `TotalRate` rule as
+  mass action: the ODE had Aoff(48) = 2e-9, where `TotalRate` gives 36.
+  The model joins the new `NETWORK_FREE_ONLY` set, for which `--full`
+  makes no BNG2 reference, as for the `nf_` and `ss_` tiers; NFsim stays
+  its verdict.
+
+  `ft_match_once`'s header said BNG2 never writes a user's `{MatchOnce}`
+  on a Molecules observable. BioNetGen 2.9.3 and 2.9.5 both write it, and
+  drop it only when a space follows the braces (RuleWorld/bionetgen#312).
+  Its `COVERAGE.md` row now says it covers the Species-type form only.
+
+  Test infrastructure only: no verdict of the default mode moves.
+
 - **The 14 models NFsim cannot score are scored on a z (issue #156).**
   `benchmark_feature_coverage.py` took the verdict for the models in
   `NFSIM_UNRELIABLE` from the BNG2 ODE, and passed a model when the largest
@@ -222,6 +242,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   component the type declares twice or a bond made to one of two sites of
   the same name; once it vendors this, RuleMonkey's refusal reaches it for
   every shape.
+- **`{MatchOnce}` on a Molecules observable was ignored, and a local
+  function counted a Species observable per match (issue #165).** BNG2
+  writes `Molecules M {MatchOnce}A(b!+)` as `matchOnce="1"` on the
+  observable's pattern, and counts that pattern at most once per species.
+  RuleMonkey never read the attribute on an observable and counted every
+  match, with no warning: on 50 `A(b!1,b!2).B(a!1).B(a!2)`, 30
+  `A(b!1,b).B(a!1)`, 20 `A(b,b)` and 10 `A(b!1,b).C(a!1,a!2).A(b!2,b)`,
+  `M` read 150 for BNG2's 90. A local function reads an observable on the
+  tagged molecule or complex, and there BNG2 counts a Species pattern, as
+  it does a MatchOnce one, once where it matches. RuleMonkey's local count
+  added every match whatever the observable's type, so `k*SpQ(x)` with
+  `SpQ` a Species observable matching twice on each complex ran at 2k.
+  RuleMonkey now counts each pattern as BNG2 does, globally and in a local
+  function. A Molecules observable made only of MatchOnce patterns is
+  tracked as a Species observable is. One that mixes them with plain
+  patterns is recounted by a walk of the pool, after every event when a
+  rate law reads it, which costs more on a large pool but is exact.
+  NFsim 2.0.1 counts every match too, so the new BNG2-oracle model
+  `observable_match_once` pins the counts against BNG2's network. It
+  fails on 3.13.0's engine, where a local arm's MatchOnce count reads 200
+  for BNG2's 100. The trajectories of
+  every other model in the test tree are byte-identical at seed 1.
 - **A model that declares compartments ran with no error, its transport
   dropped.** RuleMonkey does not implement compartments and refuses such a
   model at load (`ListOfCompartments`, a `Severity::Error`), but it looked
