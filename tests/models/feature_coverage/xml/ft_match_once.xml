@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Created by BioNetGen 2.9.3  -->
+<!-- Created by BioNetGen 2.9.5  -->
 <sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
   <model id="ft_match_once">
     <ListOfParameters>
@@ -157,9 +157,9 @@
       </ReactionRule>
     </ListOfReactionRules>
     <ListOfObservables>
-      <Observable id="O1" name="A_mol_embeds" type="Molecules">
+      <Observable id="O1" name="A_mol_embeds" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O1_P1">
+          <Pattern id="O1_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O1_P1_M1" name="A">
                 <ListOfComponents>
@@ -170,9 +170,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O2" name="A_species_any" type="Species">
+      <Observable id="O2" name="A_species_any" type="Species" output="1">
         <ListOfPatterns>
-          <Pattern id="O2_P1" matchOnce="1">
+          <Pattern id="O2_P1" matchOnce="1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O2_P1_M1" name="A">
                 <ListOfComponents>

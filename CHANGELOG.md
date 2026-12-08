@@ -55,6 +55,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Test infrastructure only: no engine, API or build-system behaviour
   changes for a consumer of the library.
 
+- **The BNG2 references are BioNetGen 2.9.5's, except where 2.9.5 is
+  wrong.** The ODE references, and the XML BNG2 writes, of
+  `feature_coverage` and `bng_oracle` are regenerated with BioNetGen 2.9.5.
+  No verdict moves. Wherever both versions run a model, 2.9.5's ODE output
+  is byte-identical to 2.9.3's, so of the 74 ODE references regenerated
+  only three files change. `context_dor_price`'s last row moves in the
+  tenth digit (2426.122653 to 2426.122652), and 2.9.3 run today gives the
+  new value too. `ft_match_once`'s and `ft_total_rate`'s ODE references
+  were stale under either version: their columns were those of older
+  versions of the models. The XML changes only by two attributes
+  RuleMonkey does not read, `output` on `<Observable>` and `automorphisms`
+  on an observable's `<Pattern>`, and RuleMonkey's trajectories are
+  byte-identical on the old and the new XML of all 110 models.
+
+  Two defects in 2.9.5 keep references on 2.9.3. In its network SSA, runs
+  started from different seeds are not independent: for `0 -> A()` at rate
+  1, ten of seeds 1-20 put the first event at t = 0.89, and at rate 50 the
+  mean of seeds 1-100 at t = 2.5 is 116.05 against an exact 125 (2.9.3:
+  123.27). The cause, reported as RuleWorld/bionetgen#367, is that 2.9.4
+  and 2.9.5 seed with `rand()`, whose first value on macOS is 16807·seed
+  for small seeds such as the 1..N our generators use (Linux untested). So
+  no SSA reference is 2.9.5's, and `tests/bng_oracle/generate_references.py`
+  takes the SSA install as `BNG2_SSA` and refuses 2.9.4 and 2.9.5 for it.
+  And 2.9.5's `run_network` refuses a Michaelis-Menten reaction with other
+  than two products, so `ft_mm_ratelaw_sym`'s ODE reference stays 2.9.3's;
+  BNG2.pl 2.9.5 writes the same network, byte for byte. The XML of the C++
+  tests and the NFsim corpora stays as 2.9.3 wrote it.
+  `docs/test_corpora.md` ("Which BioNetGen") has the details.
+
+  The scripts that run BNG2 now set `BNGPATH` to the directory of the
+  BNG2.pl they run. BNG2.pl loads its modules and `run_network` from
+  `$BNGPATH` when that is set, so with `BNGPATH` at a 2.9.3 tree the
+  harness's 2.9.5 default ran 2.9.3. Comments that described 2.9.3's
+  `writeXML` order and its time() refresh now say that 2.9.5 does the same,
+  which it does, and the TFUN sentinel comment names 2.9.5 as the release
+  that writes `__TFUN_VAL__`.
+
+  Test infrastructure only: no engine, API or build-system behaviour
+  changes for a consumer of the library.
+
 - **The 14 models NFsim cannot score are scored on a z (issue #156).**
   `benchmark_feature_coverage.py` took the verdict for the models in
   `NFSIM_UNRELIABLE` from the BNG2 ODE, and passed a model when the largest
@@ -79,21 +119,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     over the run: 0.15 standard errors at 10 reps. RuleMonkey matches the
     exact mean (z = -0.05 over 10000 reps).
 
-  The SSA references are made with BioNetGen 2.9.3, set by a new `BNG2_SSA`
-  variable, not with the 2.9.5 the rest of the harness uses. 2.9.5's
-  network SSA records no reaction in the first output interval, which
-  shifts every trajectory late by up to one output step: on
-  `edg_deep_param_chain`, where A is Poisson with mean 5t, it reads A(0.5)
-  = 0 in all 10000 reps and the time integral of A 2.6% low (z = -29).
-  The cause is RuleWorld/bionetgen#367: from 2.9.4, `run_network` draws
-  from the C library's `rand()`, whose first value after `srand(seed)` on
-  macOS is 16807 times the seed, so with seeds 1-10000 the first waiting
-  time is set by the seed. 2.9.5 also refuses the MM reaction in
-  `ft_mm_ratelaw_sym`. Over the 10000 reps
-  of 2.9.3, the two models whose ODE is the exact mean
-  (`edg_deep_param_chain`, `ft_clamped_species_strict`) agree with it to a
-  worst |z| of 1.6, and `ft_local_fcn_mixed_scope`'s Aoff agrees with the
-  closed form 200*exp(-0.01t) (z = +0.11 at t = 50, -0.52 at t = 100).
+  The SSA references are made with BioNetGen 2.9.3, set by `BNG2_SSA` as
+  in `bng_oracle`, and the generator refuses 2.9.4 and 2.9.5 for the
+  reasons in the entry above. Here 2.9.5 shifted every trajectory late by
+  up to one output step: on `edg_deep_param_chain`, where A is Poisson with
+  mean 5t, it read A(0.5) = 0 in all 10000 reps and the time integral of A
+  2.6% low (z = -29). Over the 10000 reps of 2.9.3, the two models whose
+  ODE is the exact mean (`edg_deep_param_chain`,
+  `ft_clamped_species_strict`) agree with it to a worst |z| of 1.6, and
+  `ft_local_fcn_mixed_scope`'s Aoff agrees with the closed form
+  200*exp(-0.01t) (z = +0.11 at t = 50, -0.52 at t = 100).
 
   On `main` (cea95d3), at `--reps 10` with `NFSIM_BIN` and `BNG2` set, all
   90 models pass, and every model outside the 14 has the same verdict, max_z
@@ -116,15 +151,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at an error of 1.6 standard deviations of one run's time integral: 6% of
   Aoff's on this model, which the 25% check let through.
 
-  The harness now runs every BNG2 with `BNGPATH` set to that BNG2's own
-  directory. BNG2.pl loads its modules and `run_network` from `$BNGPATH`
-  when it is set, so a `BNGPATH` left over from another install ran that
-  install's code under this one's path. The SSA generator runs 250 reps in
-  each BNG2 call, so a rep costs one `run_network` rather than a Perl start
-  and a network generation, and it writes nothing unless every rep reached
-  `t_end`. The report gains an "RM vs SSA" column, names each model's
-  verdict reference, and prints the ODE check as a relative error rather
-  than as `max_z=0.00, tz_max=0.00`.
+  The SSA generator runs 250 reps in each BNG2 call, so a rep costs one
+  `run_network` rather than a Perl start and a network generation, and it
+  writes nothing unless every rep reached `t_end`. The report gains an "RM
+  vs SSA" column, names each model's verdict reference, and prints the ODE
+  check as a relative error rather than as `max_z=0.00, tz_max=0.00`.
 
   Test infrastructure only: no engine, API or build-system behaviour
   changes for a consumer of the library.

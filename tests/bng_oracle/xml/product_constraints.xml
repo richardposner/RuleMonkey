@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Created by BioNetGen 2.9.3  -->
+<!-- Created by BioNetGen 2.9.5  -->
 <sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
   <model id="product_constraints">
     <ListOfParameters>
@@ -509,9 +509,9 @@
       </ReactionRule>
     </ListOfReactionRules>
     <ListOfObservables>
-      <Observable id="O1" name="P1" type="Molecules">
+      <Observable id="O1" name="P1" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O1_P1">
+          <Pattern id="O1_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O1_P1_M1" name="A1">
                 <ListOfComponents>
@@ -522,9 +522,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O2" name="S1off" type="Molecules">
+      <Observable id="O2" name="S1off" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O2_P1">
+          <Pattern id="O2_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O2_P1_M1" name="A2">
                 <ListOfComponents>
@@ -536,9 +536,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O3" name="S2off" type="Molecules">
+      <Observable id="O3" name="S2off" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O3_P1">
+          <Pattern id="O3_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O3_P1_M1" name="A2">
                 <ListOfComponents>
@@ -550,18 +550,18 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O4" name="T3" type="Molecules">
+      <Observable id="O4" name="T3" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O4_P1">
+          <Pattern id="O4_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O4_P1_M1" name="T3"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O5" name="Ring4" type="Molecules">
+      <Observable id="O5" name="Ring4" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O5_P1">
+          <Pattern id="O5_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O5_P1_M1" name="A4">
                 <ListOfComponents>
@@ -572,9 +572,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O6" name="Dy" type="Molecules">
+      <Observable id="O6" name="Dy" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O6_P1">
+          <Pattern id="O6_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O6_P1_M1" name="D5">
                 <ListOfComponents>
@@ -594,9 +594,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O7" name="Dn" type="Molecules">
+      <Observable id="O7" name="Dn" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O7_P1">
+          <Pattern id="O7_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O7_P1_M1" name="D5">
                 <ListOfComponents>

@@ -96,11 +96,23 @@ trajectories differ.
 
 ## Regenerating
 
-Needs BNG2 (not vendored):
+Needs two BioNetGen installs (not vendored). BioNetGen 2.9.5 writes the XML
+and the `ode` references, and 2.9.3 runs the `ssa` ensembles:
 
 ```bash
-BNG2=~/path/to/BNG2.pl python3 tests/bng_oracle/generate_references.py
+BNG2=~/Simulations/BioNetGen-2.9.5/BNG2.pl \
+BNG2_SSA=~/Simulations/BioNetGen-2.9.3/BNG2.pl \
+    python3 tests/bng_oracle/generate_references.py
 ```
 
-This rewrites both `xml/` and `reference/`. The SSA model runs its reps in
-parallel and takes a few minutes.
+This rewrites both `xml/` and `reference/`. The SSA models run their reps in
+parallel and take a few minutes. `--model NAME` regenerates one model;
+`BNG2_SSA` is needed only for an `ssa` one.
+
+The SSA references stay on 2.9.3 because the mean of a 2.9.5 SSA ensemble over
+seeds is wrong (see "Which BioNetGen" in `docs/test_corpora.md`, and
+[RuleWorld/bionetgen#367](https://github.com/RuleWorld/bionetgen/issues/367)),
+so the script refuses to run an `ssa` model with 2.9.4 or 2.9.5. It runs each
+BNG2.pl with `BNGPATH` set to that BNG2.pl's own directory: BNG2.pl loads its
+Perl modules and `run_network` from `$BNGPATH` when that is set, so a
+`BNGPATH` pointing at the other install would run the other version.

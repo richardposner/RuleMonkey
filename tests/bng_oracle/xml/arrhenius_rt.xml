@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Created by BioNetGen 2.9.3  -->
+<!-- Created by BioNetGen 2.9.5  -->
 <sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
   <model id="arrhenius_rt">
     <ListOfParameters>
@@ -244,9 +244,9 @@
       </ReactionRule>
     </ListOfReactionRules>
     <ListOfObservables>
-      <Observable id="O1" name="Rev_bound" type="Molecules">
+      <Observable id="O1" name="Rev_bound" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O1_P1">
+          <Pattern id="O1_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O1_P1_M1" name="Ra">
                 <ListOfComponents>
@@ -265,9 +265,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O2" name="Break_uni" type="Molecules">
+      <Observable id="O2" name="Break_uni" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O2_P1">
+          <Pattern id="O2_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O2_P1_M1" name="Va">
                 <ListOfComponents>
@@ -291,7 +291,7 @@
     </ListOfFunctions>
     <ListOfEnergyPatterns>
       <EnergyPattern id="EP1" pattern="Ra(b!1).Rb(a!1)" expression="Gr/RT">
-        <Pattern id="EP1_P1">
+        <Pattern id="EP1_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP1_P1_M1" name="Ra">
               <ListOfComponents>
@@ -310,7 +310,7 @@
         </Pattern>
       </EnergyPattern>
       <EnergyPattern id="EP2" pattern="Va(b!1).Vb(a!1)" expression="Gv/RT">
-        <Pattern id="EP2_P1">
+        <Pattern id="EP2_P1" automorphisms="1">
           <ListOfMolecules>
             <Molecule id="EP2_P1_M1" name="Va">
               <ListOfComponents>

@@ -29,7 +29,9 @@ Reference data:
     If a ref is missing, the script tries to regenerate it via NFSIM_BIN and
     BNG2 (env-overridable). The cleanroom does not vendor those binaries —
     set NFSIM_BIN and BNG2 explicitly when adding a new model. Otherwise
-    the missing-ref model is skipped with a warning.
+    the missing-ref model is skipped with a warning.  SSA refs are made by
+    BNG2_SSA (default ~/Simulations/BioNetGen-2.9.3/BNG2.pl), never by a
+    release in BIASED_SSA_VERSIONS.
 
 Usage:
   python3 harness/benchmark_feature_coverage.py                  # all 77 models
@@ -75,21 +77,35 @@ BNG2 = os.environ.get(
     "BNG2",
     os.path.expanduser("~/Simulations/BioNetGen-2.9.5/BNG2.pl"),
 )
-# The BNG2 that makes the SSA references.  Not 2.9.5: its run_network SSA
-# records no reaction in the first output interval, which shifts every
-# trajectory late by up to one output step (edg_deep_param_chain, where A is
-# Poisson with mean 5t: A(0.5) = 0 in 10000 of 10000 reps, and the time
-# integral of A 2.6% low, z = -29), and it refuses an MM reaction without
-# exactly two products (ft_mm_ratelaw_sym).  2.9.3 has neither defect.  The
-# first is RuleWorld/bionetgen#367: from 2.9.4, run_network draws from the C
-# library's rand(), whose first value after srand(seed) on macOS is
-# 16807*seed, so the first waiting time is set by the seed and the small
-# consecutive seeds generate_ssa_reference uses (1..n_reps) give correlated
-# streams.  2.9.3 draws from random(), where such seeds are fine.
+# The BNG2 that makes the SSA references: 2.9.3, never a release in
+# BIASED_SSA_VERSIONS.
 BNG2_SSA = os.environ.get(
     "BNG2_SSA",
     os.path.expanduser("~/Simulations/BioNetGen-2.9.3/BNG2.pl"),
 )
+
+# BioNetGen releases whose network SSA (run_network -p ssa) gives the wrong
+# distribution over seeds, so an SSA reference made with one would be wrong.
+# 2.9.4 and 2.9.5 seed with rand(), and on macOS its first value after
+# srand(seed) is 16807*seed for small seeds, so with the seeds 1..N used here
+# the first waiting time is set by the seed and runs with nearby seeds are
+# correlated (https://github.com/RuleWorld/bionetgen/issues/367; Linux
+# untested).  Here it shifted every trajectory late by up to one output step:
+# on edg_deep_param_chain, where A is Poisson with mean 5t, 2.9.5 read A(0.5) =
+# 0 in 10000 of 10000 reps and the time integral of A 2.6% low (z = -29).
+# 2.9.5's run_network also refuses an MM reaction with other than two
+# products (ft_mm_ratelaw_sym).  The same set is in
+# tests/bng_oracle/generate_references.py.
+BIASED_SSA_VERSIONS = {"2.9.4", "2.9.5"}
+
+
+def _bng_version(bng2):
+    """The release a BNG2.pl belongs to, from the VERSION file beside it."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(bng2)), "VERSION")) as f:
+            return f.read().strip()
+    except OSError:
+        return "unknown"
 
 
 def _bng2_env(bng2=None):
@@ -486,9 +502,9 @@ def generate_xml(model):
 
 
 # Models whose ODE reference BNG2 has to integrate on a finer output grid
-# than the model samples, keeping every k-th row.  BNG2 2.9.3's run_network
-# refreshes a function of time() only at output steps, so between two of
-# them the rate is held at its value at the earlier one.  On
+# than the model samples, keeping every k-th row.  BNG2's run_network, in
+# 2.9.3 and 2.9.5 alike, refreshes a function of time() only at output steps,
+# so between two of them the rate is held at its value at the earlier one.  On
 # edg_time_dependent_rate (k0*exp(-k_decay*time()), A degraded at k_death)
 # that put A(50) at 6.2135 on the model's own 100-step grid, against the
 # analytic 80*(exp(-2.5) - exp(-5)) = 6.0278: 3% high, and 17.70 on a
@@ -609,6 +625,15 @@ def generate_ssa_reference(model, t_end, n_steps, n_reps=DEFAULT_SSA_REPS):
     std_path = os.path.join(SSA_DIR, f"{model}.std.tsv")
     if os.path.exists(mean_path) and os.path.exists(std_path):
         return mean_path, std_path
+
+    version = _bng_version(BNG2_SSA)
+    if version in BIASED_SSA_VERSIONS:
+        print(
+            f"  [ssa] {model}: BNG2_SSA ({BNG2_SSA}) is BioNetGen {version}, whose network "
+            "SSA is biased; no reference written.  Set BNG2_SSA to a BioNetGen 2.9.3 BNG2.pl.",
+            flush=True,
+        )
+        return None, None
 
     bngl_path = os.path.join(SUITE_DIR, f"{model}.bngl")
     with open(bngl_path) as f:

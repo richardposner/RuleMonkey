@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Created by BioNetGen 2.9.3  -->
+<!-- Created by BioNetGen 2.9.5  -->
 <sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
   <model id="edg_multi_pattern_obs">
     <ListOfParameters>
@@ -328,9 +328,9 @@
       </ReactionRule>
     </ListOfReactionRules>
     <ListOfObservables>
-      <Observable id="O1" name="AnyBound" type="Molecules">
+      <Observable id="O1" name="AnyBound" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O1_P1">
+          <Pattern id="O1_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O1_P1_M1" name="A">
                 <ListOfComponents>
@@ -339,7 +339,7 @@
               </Molecule>
             </ListOfMolecules>
           </Pattern>
-          <Pattern id="O1_P2">
+          <Pattern id="O1_P2" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O1_P2_M1" name="A">
                 <ListOfComponents>
@@ -348,7 +348,7 @@
               </Molecule>
             </ListOfMolecules>
           </Pattern>
-          <Pattern id="O1_P3">
+          <Pattern id="O1_P3" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O1_P3_M1" name="A">
                 <ListOfComponents>
@@ -358,7 +358,7 @@
               </Molecule>
             </ListOfMolecules>
           </Pattern>
-          <Pattern id="O1_P4">
+          <Pattern id="O1_P4" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O1_P4_M1" name="B">
                 <ListOfComponents>
@@ -367,7 +367,7 @@
               </Molecule>
             </ListOfMolecules>
           </Pattern>
-          <Pattern id="O1_P5">
+          <Pattern id="O1_P5" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O1_P5_M1" name="C">
                 <ListOfComponents>
@@ -378,9 +378,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O2" name="HetSpec" type="Species">
+      <Observable id="O2" name="HetSpec" type="Species" output="1">
         <ListOfPatterns>
-          <Pattern id="O2_P1" matchOnce="1">
+          <Pattern id="O2_P1" matchOnce="1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O2_P1_M1" name="A">
                 <ListOfComponents>
@@ -389,7 +389,7 @@
               </Molecule>
             </ListOfMolecules>
           </Pattern>
-          <Pattern id="O2_P2" matchOnce="1">
+          <Pattern id="O2_P2" matchOnce="1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O2_P2_M1" name="B">
                 <ListOfComponents>
@@ -398,7 +398,7 @@
               </Molecule>
             </ListOfMolecules>
           </Pattern>
-          <Pattern id="O2_P3" matchOnce="1">
+          <Pattern id="O2_P3" matchOnce="1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O2_P3_M1" name="C">
                 <ListOfComponents>
@@ -409,9 +409,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O3" name="Anything" type="Molecules">
+      <Observable id="O3" name="Anything" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O3_P1">
+          <Pattern id="O3_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O3_P1_M1" name="A">
                 <ListOfComponents>
@@ -420,7 +420,7 @@
               </Molecule>
             </ListOfMolecules>
           </Pattern>
-          <Pattern id="O3_P2">
+          <Pattern id="O3_P2" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O3_P2_M1" name="A">
                 <ListOfComponents>
@@ -429,7 +429,7 @@
               </Molecule>
             </ListOfMolecules>
           </Pattern>
-          <Pattern id="O3_P3">
+          <Pattern id="O3_P3" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O3_P3_M1" name="B">
                 <ListOfComponents>
@@ -438,7 +438,7 @@
               </Molecule>
             </ListOfMolecules>
           </Pattern>
-          <Pattern id="O3_P4">
+          <Pattern id="O3_P4" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O3_P4_M1" name="B">
                 <ListOfComponents>
@@ -447,25 +447,25 @@
               </Molecule>
             </ListOfMolecules>
           </Pattern>
-          <Pattern id="O3_P5">
+          <Pattern id="O3_P5" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O3_P5_M1" name="C"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O4" name="A_total" type="Molecules">
+      <Observable id="O4" name="A_total" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O4_P1">
+          <Pattern id="O4_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O4_P1_M1" name="A"/>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O5" name="B_free" type="Molecules">
+      <Observable id="O5" name="B_free" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O5_P1">
+          <Pattern id="O5_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O5_P1_M1" name="B">
                 <ListOfComponents>
@@ -476,9 +476,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O6" name="C_free" type="Molecules">
+      <Observable id="O6" name="C_free" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O6_P1">
+          <Pattern id="O6_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O6_P1_M1" name="C">
                 <ListOfComponents>
@@ -489,9 +489,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O7" name="A_doubly" type="Molecules">
+      <Observable id="O7" name="A_doubly" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O7_P1">
+          <Pattern id="O7_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O7_P1_M1" name="A">
                 <ListOfComponents>

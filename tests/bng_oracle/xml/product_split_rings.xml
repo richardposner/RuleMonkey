@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Created by BioNetGen 2.9.3  -->
+<!-- Created by BioNetGen 2.9.5  -->
 <sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
   <model id="product_split_rings">
     <ListOfParameters>
@@ -298,9 +298,9 @@
       </ReactionRule>
     </ListOfReactionRules>
     <ListOfObservables>
-      <Observable id="O1" name="Split_rings" type="Species">
+      <Observable id="O1" name="Split_rings" type="Species" output="1">
         <ListOfPatterns>
-          <Pattern id="O1_P1" matchOnce="1">
+          <Pattern id="O1_P1" matchOnce="1" automorphisms="4">
             <ListOfMolecules>
               <Molecule id="O1_P1_M1" name="L">
                 <ListOfComponents>
@@ -336,9 +336,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O2" name="Split_free_L" type="Species">
+      <Observable id="O2" name="Split_free_L" type="Species" output="1">
         <ListOfPatterns>
-          <Pattern id="O2_P1" matchOnce="1">
+          <Pattern id="O2_P1" matchOnce="1" automorphisms="2">
             <ListOfMolecules>
               <Molecule id="O2_P1_M1" name="L">
                 <ListOfComponents>
@@ -350,9 +350,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O3" name="Grab_rings" type="Species">
+      <Observable id="O3" name="Grab_rings" type="Species" output="1">
         <ListOfPatterns>
-          <Pattern id="O3_P1" matchOnce="1">
+          <Pattern id="O3_P1" matchOnce="1" automorphisms="4">
             <ListOfMolecules>
               <Molecule id="O3_P1_M1" name="L2">
                 <ListOfComponents>
@@ -388,9 +388,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O4" name="Grab_free_C" type="Molecules">
+      <Observable id="O4" name="Grab_free_C" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O4_P1">
+          <Pattern id="O4_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O4_P1_M1" name="C">
                 <ListOfComponents>
