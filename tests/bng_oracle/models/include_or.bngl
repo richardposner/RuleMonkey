@@ -1,0 +1,58 @@
+# The patterns of one include_reactants list are alternatives.
+#
+# BNG2 keeps a reactant species if ANY pattern of the list embeds in it
+# (RxnRule::find_embeddings), so `include_reactants(1,Bi,Ei)` lets the rule
+# act on an Ai whose complex holds a Bi or an Ei.  RuleMonkey made one
+# constraint of each pattern and required every one of them, so the list
+# read as Bi AND Ei, and no species here, which holds one or the other,
+# ever flipped.  The patterns of an exclude list were alternatives either
+# way (any one of them rejects); the Exc channel holds them there.
+#
+# Every A starts at s~0 and the rule flips it at k1 when the constraint
+# allows, so a flipping pool reads 1000*(1-exp(-k1*t)) and a blocked one
+# stays 0.  Each channel is linear, so the BNG2 ODE is the mean of the SSA.
+#
+#   Inc   `include_reactants(1,Bi,Ei)` on Ai.Bi and Ai.Ei (both flip) and
+#         Ai.Fi (blocked).  IB(2) and IE(2) read 0 at seeds 1-3, for
+#         BNG2's 865, with the species-wide test of #149 in place.
+#   Exc   `exclude_reactants(1,Bx,Ex)` on Ax.Bx and Ax.Ex (both blocked)
+#         and Ax.Fx (flips).  Without #149's fix, XB(2) and XE(2) read
+#         850 to 871, for 0: that is #149, not the list.
+begin model
+begin parameters
+  k1 1
+end parameters
+begin molecule types
+  Ai(c,s~0~1)
+  Bi(c)
+  Ei(c)
+  Fi(c)
+  Ax(c,s~0~1)
+  Bx(c)
+  Ex(c)
+  Fx(c)
+end molecule types
+begin seed species
+  Ai(c!1,s~0).Bi(c!1) 1000
+  Ai(c!1,s~0).Ei(c!1) 1000
+  Ai(c!1,s~0).Fi(c!1) 1000
+  Ax(c!1,s~0).Bx(c!1) 1000
+  Ax(c!1,s~0).Ex(c!1) 1000
+  Ax(c!1,s~0).Fx(c!1) 1000
+end seed species
+begin observables
+  Molecules IB Ai(c!1,s~1).Bi(c!1)
+  Molecules IE Ai(c!1,s~1).Ei(c!1)
+  Molecules IF Ai(c!1,s~1).Fi(c!1)
+  Molecules XB Ax(c!1,s~1).Bx(c!1)
+  Molecules XE Ax(c!1,s~1).Ex(c!1)
+  Molecules XF Ax(c!1,s~1).Fx(c!1)
+end observables
+begin reaction rules
+  Rinc: Ai(s~0) -> Ai(s~1) k1 include_reactants(1,Bi,Ei)
+  Rexc: Ax(s~0) -> Ax(s~1) k1 exclude_reactants(1,Bx,Ex)
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

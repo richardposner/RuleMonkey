@@ -10295,9 +10295,12 @@ struct Engine::Impl {
 
       // The constraint is on the reactant SPECIES, as BNG2 tests it
       // (RxnRule::find_embeddings): the whole complex the reactant pattern
-      // matched, not only its first molecule (issue #149), and the whole
-      // constraint pattern as one embedding in it.
-      bool const matches = pattern_in_complex(pool, pool.complex_of(mol_id), c.pattern, model);
+      // matched, not only its first molecule (issue #149), each constraint
+      // pattern as one embedding in it, and the list's patterns OR'd.
+      int const cx = pool.complex_of(mol_id);
+      bool const matches = std::any_of(c.patterns.begin(), c.patterns.end(), [&](const Pattern& p) {
+        return pattern_in_complex(pool, cx, p, model);
+      });
 
       if (c.is_exclude && matches)
         return false; // excluded pattern matched → reject
@@ -10348,14 +10351,12 @@ struct Engine::Impl {
       if (mol_id < 0)
         continue;
 
+      // A list's patterns are alternatives (Rule::Constraint).
       bool matches = false;
-      for (auto& cpm : c.pattern.molecules) {
-        int const emb = count_embeddings_single(pool, mol_id, cpm, model);
-        if (emb > 0) {
-          matches = true;
-          break;
-        }
-      }
+      for (const auto& cpat : c.patterns)
+        for (const auto& cpm : cpat.molecules)
+          if (count_embeddings_single(pool, mol_id, cpm, model) > 0)
+            matches = true;
 
       if (c.is_exclude && matches)
         return false;

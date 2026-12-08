@@ -67,6 +67,7 @@ and free C, that deplete together.
 | `delete_gone` | ode | **A deleted molecule leaves no count behind** (issue #148). A rule that deletes molecules with `DeleteMolecules` and keeps the rest; one that deletes without the keyword; and a `.` rule beside them. RuleMonkey 3.13.0 kept the deleted Y's rows: Ytot(0.5) read 1000, for BNG2's 82. |
 | `reactant_constraints` | ode | **`include_reactants` and `exclude_reactants` test the reactant species** (issue #149): the whole complex the reactant pattern matched, not its first molecule. An include and an exclude on a partner bound to the reactant molecule, and an include on one two bonds away. RuleMonkey 3.13.0 never fired the includes and never excluded. |
 | `constraint_embedding` | ode | **A constraint pattern of several molecules is one embedding.** A bonded pattern (`B(e!1).E(b!1)`) and a `.` pattern (`B2(t~1).E2()`), each on species where the pattern's molecules are all present but not as the pattern joins them. RuleMonkey 3.13.0 dropped the constraint pattern's bonds at load and matched its molecules one at a time. |
+| `include_or` | ode | **The patterns of one constraint list are alternatives.** `include_reactants(1,Bi,Ei)` fires on a species holding either; RuleMonkey 3.13.0 required both, and so never fired. The same list as an exclude, which was right either way, as a control. |
 
 ## Running
 

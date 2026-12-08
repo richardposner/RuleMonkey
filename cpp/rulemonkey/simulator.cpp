@@ -2530,22 +2530,23 @@ Model load_model(const std::string& xml_path,
                            cd.is_product ? "ProductPattern" : "ReactantPattern");
               continue;
             }
-            // Parse each Pattern child.  Each pattern gets its own id map, or
+            // One constraint per list: its patterns are alternatives, OR'd
+            // (Rule::Constraint).  Each pattern gets its own id map, or
             // parse_pattern cannot resolve the pattern's bonds and drops
             // them: B(e!1).E(b!1) would match a B and an E that are merely
             // in the same complex.
+            Rule::Constraint c;
+            c.pattern_idx = pat_idx;
+            c.is_exclude = cd.is_exclude;
+            c.is_product = cd.is_product;
             for (auto& pn : child.children) {
               if (pn.name != "Pattern")
                 continue;
               std::unordered_map<std::string, std::pair<int, int>> cpat_ids;
-              auto cpat = parse_pattern(pn, model, &cpat_ids);
-              Rule::Constraint c;
-              c.pattern_idx = pat_idx;
-              c.pattern = std::move(cpat);
-              c.is_exclude = cd.is_exclude;
-              c.is_product = cd.is_product;
-              rule.constraints.push_back(std::move(c));
+              c.patterns.push_back(parse_pattern(pn, model, &cpat_ids));
             }
+            if (!c.patterns.empty())
+              rule.constraints.push_back(std::move(c));
           }
         }
       }

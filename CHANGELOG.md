@@ -230,6 +230,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   required argument, so no pattern can be parsed without its bonds again.
   New BNG2-oracle model `constraint_embedding`. No corpus model's output
   changes at seeds 1 and 2.
+- **The patterns of one `include_reactants` or `include_products` list
+  were all required, not alternatives.** BNG2 keeps a species if any
+  pattern of an include list embeds in it (`RxnRule::find_embeddings`,
+  `RxnRule::build_reaction`), so `include_reactants(1,Bi,Ei)` admits an Ai
+  whose complex holds a Bi or an Ei. RuleMonkey made a separate constraint
+  of each pattern and required every one, so the list read as Bi and Ei.
+  With the species-wide test of #149 in place, IB(2) and IE(2) read 0 at
+  seeds 1–3, for BNG2's 865. A constraint is now one list, holding all of
+  its patterns: an include passes if any is there, and an exclude rejects
+  if any is, which is what the separate exclude constraints already did.
+  New BNG2-oracle model `include_or`, with an exclude list as its control.
+  No corpus model has an include list of two patterns, and none changes
+  output at seeds 1 and 2.
 
 ## [3.13.0] — 2026-11-12
 
