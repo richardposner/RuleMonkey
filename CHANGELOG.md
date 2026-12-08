@@ -111,6 +111,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Test infrastructure only: no engine, API or build-system behaviour
   changes for a consumer of the library.
 
+- **`--full` no longer reads two stale SSA references.** The BNG2 SSA
+  references of `ft_match_once` and `ft_total_rate` had the columns of
+  older versions of those models, as their ODE references had until the
+  change above. `ft_match_once`'s is regenerated with BioNetGen 2.9.3, at
+  `--full`'s 10 reps; it is within 0.1 of the ODE and NFsim references at
+  every output time. `ft_total_rate`'s ODE and SSA references are deleted
+  rather than regenerated. BioNetGen never implemented `TotalRate` for
+  network simulations, so its ODE and SSA run every `TotalRate` rule as
+  mass action: the ODE had Aoff(48) = 2e-9, where `TotalRate` gives 36.
+  The model joins the new `NETWORK_FREE_ONLY` set, for which `--full`
+  makes no BNG2 reference, as for the `nf_` and `ss_` tiers; NFsim stays
+  its verdict.
+
+  `ft_match_once`'s header said BNG2 never writes a user's `{MatchOnce}`
+  on a Molecules observable. BioNetGen 2.9.3 and 2.9.5 both write it, and
+  drop it only when a space follows the braces (RuleWorld/bionetgen#312).
+  Its `COVERAGE.md` row now says it covers the Species-type form only.
+
+  Test infrastructure only: no verdict of the default mode moves.
+
 - **The 14 models NFsim cannot score are scored on a z (issue #156).**
   `benchmark_feature_coverage.py` took the verdict for the models in
   `NFSIM_UNRELIABLE` from the BNG2 ODE, and passed a model when the largest

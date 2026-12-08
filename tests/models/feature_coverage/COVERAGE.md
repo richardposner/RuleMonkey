@@ -33,7 +33,7 @@
 | eBNGL Arrhenius (context) | cooperative energy-pattern context conditions | ft_energy_arrhenius_coop | PASS |
 | Molecules observable | Observable/@type="Molecules" | all models | PASS |
 | Species observable | Observable/@type="Species" | ft_species_vs_molecules | PASS |
-| MatchOnce | Observable/@MatchOnce | ft_match_once | PASS |
+| MatchOnce on a Species observable | Pattern/@matchOnce, which BNG2 sets on every Species-type pattern | ft_match_once | PASS |
 | Fixed/clamped species ($) | (constant concentration) | ft_clamped_species | PASS |
 | Block-same-complex binding | -bscb flag | combo_symmetric_rings | PASS |
 | Multi-mol unimolecular | multi-molecule reactant pattern | combo_multimol_unimol | PASS |
