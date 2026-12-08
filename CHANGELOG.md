@@ -178,6 +178,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A model that declares compartments ran with no error, its transport
+  dropped.** RuleMonkey does not implement compartments and refuses such a
+  model at load (`ListOfCompartments`, a `Severity::Error`), but it looked
+  for `<Compartment>` elements, and BNG2 writes `<compartment>`, lowercase.
+  So a BNG2 model with compartments ran: `T()@CP -> T()@EC` on 100
+  `T()@CP` left `Tcp` and `Tec` both at 100, where BNG2's SSA moves them
+  to 36 and 64 by t = 1. RuleMonkey now refuses it, as documented.
+  `--ignore-unsupported` runs it well mixed, as before. No model in the
+  test tree declares a compartment. New tests
+  `rm_driver_refuses_compartments` and
+  `rm_driver_compartments_ignore_unsupported`.
+- **A rule operation that named nothing its rule holds was dropped, and the
+  rule ran without it.** BNG2 writes each operation of a rule against the
+  ids of the rule's own patterns. When one of them named an id the rule's
+  patterns do not hold, or a state its component does not declare, the
+  loader went on without it, in whole or in part, with no warning, so the
+  rule ran doing other than the XML said:
+  - a `StateChange` to an unknown site flipped nothing, and one to an
+    undeclared state left the component in no state at all, so no rule or
+    observable naming a state matched it again;
+  - an `AddBond` to an unknown site bonded nothing, as did one naming a
+    component of a product molecule the rule maps from a reactant rather
+    than adds, or one ahead of the `Add` that makes its molecule, and one
+    bonding a component to itself ran as written;
+  - a `DeleteBond` naming an unknown first site broke no bond, and one
+    naming two components the pattern does not bond broke whatever bond
+    its first site held;
+  - a `Delete` of an unknown id deleted nothing;
+  - an `Add` of a molecule the rule maps from a reactant, or a second `Add`
+    of one molecule, made an extra copy, an `Add` of a molecule in a state
+    its type does not declare made it in the type's first state, and one
+    with a component its type does not declare made it without that
+    component;
+  - a `PLUS` or `MINUS` on a component with no states did nothing;
+  - an element that is no operation was skipped.
+
+  A `StateChange` naming a molecule or a pattern, not a component, indexed
+  component -1, as did an `AddBond` naming a molecule; on `main` the new
+  test dies with SIGBUS at the second of these. An `Add` of an unknown id
+  ended the run with the bare message "vector" or "std::bad_alloc",
+  depending on the seed. BNG2 never writes any of these, so each comes from
+  XML written or edited by something else. The loader now refuses each as
+  malformed XML, as it refuses a missing attribute, with a message naming
+  the rule, the operation and the id: `XML: rule 'RR1' (flip):
+  <StateChange site="RR1_RP1_M1_C9"> names no component of the rule's
+  reactant patterns`.
+
+  It also refuses, each with a message of its own, two forms BNG2.pl 2.9.5
+  does write:
+  - a `StateChange` to the state `?`, for a product component written `~?`
+    where the reactant gives it none (`A(s~0) -> A(s~?)`, `A(s) ->
+    A(s~?)`). BNG2's network then holds species in the state `?`, which the
+    type does not declare; NFsim 2.0.1 exits on the XML; RuleMonkey ran it
+    leaving the component in no state.
+  - an `AddBond` naming, by its product id, a component the product lists
+    and its labeled reactant does not, or lists fewer of (`A%1(x) + B(a) ->
+    A%1(x,y!1).B(a!1)`). BNG2's network binds `A(x)` instead, NFsim 2.0.1
+    exits on the XML, and RuleMonkey bonded nothing.
+
+  New test `malformed_operations_test` edits each kind of operation of a
+  model BNG2 wrote, and loads BNG2's XML of the labeled rule; it fails on
+  `main`. All 276 XMLs already in the test tree, the 210 models of the four
+  suites among them, load and run byte-identical to `main` at seeds 1 and
+  2.
 - **A slow channel fired at the running total's rounding error once a fast
   channel emptied (issue #150, from lanl/bngsim#1667).** Every waiting
   time and selection is drawn against `total_propensity`, a running sum

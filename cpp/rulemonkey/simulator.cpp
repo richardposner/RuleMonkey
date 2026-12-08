@@ -2369,33 +2369,122 @@ Model load_model(const std::string& xml_path,
       // Operations
       auto* ops_node = find_child(rrn, "ListOfOperations");
       if (ops_node) {
+        // An operation that names nothing its rule holds would be dropped,
+        // in whole or in part, and the rule would run doing other than the
+        // XML says, so it is malformed XML, refused like a missing
+        // attribute.  BNG2 never writes one, except the state "?" below.
+        auto attr = [](const std::string& name, const std::string& value) {
+          std::string out = name;
+          out += "=\"";
+          out += value;
+          out += '"';
+          return out;
+        };
+        auto bad_op = [&](const XmlNode& opn, const std::string& attrs, const std::string& why) {
+          std::string msg = "XML: rule '";
+          msg += rule.id;
+          msg += '\'';
+          if (rule.name != rule.id) {
+            msg += " (";
+            msg += rule.name;
+            msg += ')';
+          }
+          msg += ": <";
+          msg += opn.name;
+          if (!attrs.empty()) {
+            msg += ' ';
+            msg += attrs;
+          }
+          msg += "> ";
+          msg += why;
+          return std::runtime_error(msg);
+        };
+        // The component a reactant id names, or nothing: the id may name a
+        // molecule or a pattern, or nothing in the rule at all.
+        auto reactant_component = [&](const std::string& id) -> const std::pair<int, int>* {
+          auto it = reactant_id_map.find(id);
+          return it != reactant_id_map.end() && it->second.second >= 0 ? &it->second : nullptr;
+        };
+        auto product_component = [&](const std::string& id) -> const std::pair<int, int>* {
+          auto it = product_id_map.find(id);
+          return it != product_id_map.end() && it->second.second >= 0 ? &it->second : nullptr;
+        };
+        // The product molecules the <Add> operations read so far make: the
+        // only ones an AddBond may name by a product id, since the engine
+        // resolves such an end through an Add that has already run.  BNG2
+        // writes every Add before every AddBond.
+        std::set<int> added;
+        // Why an AddBond end that names product component `comp` of product
+        // molecule `mol`, which no earlier Add makes, is malformed.
+        auto product_end_problem = [&](int mol, int comp) {
+          const auto& pm = rule.product_pattern.molecules[mol];
+          int const flat = rule.product_pattern.flat_index(mol, comp);
+          if (std::find(rule.reactant_to_product_map.begin(), rule.reactant_to_product_map.end(),
+                        flat) != rule.reactant_to_product_map.end())
+            return std::string("names a product component the rule maps from a reactant, which "
+                               "BNG2 names by its reactant id");
+          if (std::find(rule.reactant_mol_to_product_mol.begin(),
+                        rule.reactant_mol_to_product_mol.end(),
+                        mol) != rule.reactant_mol_to_product_mol.end())
+            // BNG2 writes this for `A%1(x) + B(a) -> A%1(x,y!1).B(a!1)`, and
+            // its network binds A(x), the component the reactant names.
+            return "names " + pm.type_name + "(" + pm.components[comp].name +
+                   "), which the product lists and its labeled reactant does not (or lists "
+                   "fewer of): BNG2 writes this for a rule such as A%1(x) + B(a) -> "
+                   "A%1(x,y!1).B(a!1), and its network then does not make the bond the rule "
+                   "writes. List the component on the reactant too";
+          return std::string("names a component of a product molecule no earlier <Add> of the "
+                             "rule makes");
+        };
         for (auto& opn : ops_node->children) {
           RuleOp op;
 
           if (opn.name == "StateChange") {
             op.type = OpType::StateChange;
             auto site = need_attr(opn, "site");
-            auto sit = reactant_id_map.find(site);
-            if (sit != reactant_id_map.end() && sit->second.second >= 0) {
-              op.comp_flat =
-                  rule.reactant_pattern.flat_index(sit->second.first, sit->second.second);
-            }
+            const auto* at = reactant_component(site);
+            if (at == nullptr)
+              throw bad_op(opn, attr("site", site),
+                           "names no component of the rule's reactant patterns");
+            op.comp_flat = rule.reactant_pattern.flat_index(at->first, at->second);
             op.new_state = need_attr(opn, "finalState");
-            if (op.new_state == "PLUS") {
-              op.is_increment = true;
+            const auto& pm = rule.reactant_pattern.molecules[at->first];
+            const auto& pc = pm.components[at->second];
+            std::string const comp_text = pm.type_name + "(" + pc.name + ")";
+            std::string const attrs = attr("site", site) + " " + attr("finalState", op.new_state);
+            int declared_states = 0;
+            if (pm.type_index >= 0 && pc.comp_type_index >= 0)
+              declared_states = static_cast<int>(model.molecule_types[pm.type_index]
+                                                     .components[pc.comp_type_index]
+                                                     .allowed_states.size());
+            if (op.new_state == "PLUS" || op.new_state == "MINUS") {
+              // NFsim's increment and decrement, through the declared states.
+              if (declared_states == 0)
+                throw bad_op(opn, attrs,
+                             "steps the state of " + comp_text +
+                                 ", which declares no states to step through (RM reads PLUS and "
+                                 "MINUS as the steps, as NFsim does)");
+              (op.new_state == "PLUS" ? op.is_increment : op.is_decrement) = true;
               op.new_state = "";
-            } else if (op.new_state == "MINUS") {
-              op.is_decrement = true;
-              op.new_state = "";
+            } else if (op.new_state == "?") {
+              // BNG2 writes this for a product component written `s~?` where
+              // the reactant writes `s` or `s~u`, not `s~?`, and its network
+              // then holds species whose component is in the state "?",
+              // which the type does not declare.
+              throw bad_op(opn, attrs,
+                           "sets " + comp_text +
+                               " to no declared state: BNG2 writes this for a product "
+                               "component written ~? where the reactant gives it no ~?, and "
+                               "makes species in a state \"?\" the type does not declare. "
+                               "Write the product component as the reactant writes it, or give "
+                               "it one of the states its type declares");
             } else {
-              // Resolve state index
-              if (sit != reactant_id_map.end()) {
-                auto& pm = rule.reactant_pattern.molecules[sit->second.first];
-                auto& pc = pm.components[sit->second.second];
-                if (pm.type_index >= 0 && pc.comp_type_index >= 0)
-                  op.new_state_index = model.molecule_types[pm.type_index].state_index(
-                      pc.comp_type_index, op.new_state);
-              }
+              if (pm.type_index >= 0 && pc.comp_type_index >= 0)
+                op.new_state_index = model.molecule_types[pm.type_index].state_index(
+                    pc.comp_type_index, op.new_state);
+              if (op.new_state_index < 0)
+                throw bad_op(opn, attrs,
+                             "names a state the component " + comp_text + " does not declare");
             }
             rule.operations.push_back(std::move(op));
 
@@ -2403,36 +2492,37 @@ Model load_model(const std::string& xml_path,
             op.type = OpType::AddBond;
             auto s1 = need_attr(opn, "site1");
             auto s2 = need_attr(opn, "site2");
+            if (s1 == s2)
+              throw bad_op(opn, attr("site1", s1) + " " + attr("site2", s2),
+                           "bonds a component to itself");
             // Try reactant pattern first, then product pattern
-            auto rit1 = reactant_id_map.find(s1);
-            auto rit2 = reactant_id_map.find(s2);
-            if (rit1 != reactant_id_map.end() && rit1->second.second >= 0)
-              op.comp_flat_a =
-                  rule.reactant_pattern.flat_index(rit1->second.first, rit1->second.second);
-            if (rit2 != reactant_id_map.end() && rit2->second.second >= 0)
-              op.comp_flat_b =
-                  rule.reactant_pattern.flat_index(rit2->second.first, rit2->second.second);
+            if (const auto* at = reactant_component(s1))
+              op.comp_flat_a = rule.reactant_pattern.flat_index(at->first, at->second);
+            if (const auto* at = reactant_component(s2))
+              op.comp_flat_b = rule.reactant_pattern.flat_index(at->first, at->second);
             // If a site is on a product-pattern molecule (newly added),
             // store the product mol index and the molecule-TYPE component
             // index (not the pattern-local index) for fire-time resolution.
             if (op.comp_flat_a < 0) {
-              auto pit = product_id_map.find(s1);
-              if (pit != product_id_map.end()) {
-                op.product_mol_a = pit->second.first;
-                // Convert pattern comp index → type comp index
-                auto& ppmc = rule.product_pattern.molecules[pit->second.first]
-                                 .components[pit->second.second];
-                op.product_comp_a = ppmc.comp_type_index;
-              }
+              const auto* at = product_component(s1);
+              if (at == nullptr)
+                throw bad_op(opn, attr("site1", s1), "names no component of the rule's patterns");
+              if (added.count(at->first) == 0)
+                throw bad_op(opn, attr("site1", s1), product_end_problem(at->first, at->second));
+              op.product_mol_a = at->first;
+              // Convert pattern comp index → type comp index
+              op.product_comp_a =
+                  rule.product_pattern.molecules[at->first].components[at->second].comp_type_index;
             }
             if (op.comp_flat_b < 0) {
-              auto pit = product_id_map.find(s2);
-              if (pit != product_id_map.end()) {
-                op.product_mol_b = pit->second.first;
-                auto& ppmc = rule.product_pattern.molecules[pit->second.first]
-                                 .components[pit->second.second];
-                op.product_comp_b = ppmc.comp_type_index;
-              }
+              const auto* at = product_component(s2);
+              if (at == nullptr)
+                throw bad_op(opn, attr("site2", s2), "names no component of the rule's patterns");
+              if (added.count(at->first) == 0)
+                throw bad_op(opn, attr("site2", s2), product_end_problem(at->first, at->second));
+              op.product_mol_b = at->first;
+              op.product_comp_b =
+                  rule.product_pattern.molecules[at->first].components[at->second].comp_type_index;
             }
             rule.operations.push_back(std::move(op));
 
@@ -2440,14 +2530,27 @@ Model load_model(const std::string& xml_path,
             op.type = OpType::DeleteBond;
             auto s1 = need_attr(opn, "site1");
             auto s2 = need_attr(opn, "site2");
-            auto it1 = reactant_id_map.find(s1);
-            auto it2 = reactant_id_map.find(s2);
-            if (it1 != reactant_id_map.end() && it1->second.second >= 0)
-              op.comp_flat_a =
-                  rule.reactant_pattern.flat_index(it1->second.first, it1->second.second);
-            if (it2 != reactant_id_map.end() && it2->second.second >= 0)
-              op.comp_flat_b =
-                  rule.reactant_pattern.flat_index(it2->second.first, it2->second.second);
+            const auto* at1 = reactant_component(s1);
+            if (at1 == nullptr)
+              throw bad_op(opn, attr("site1", s1),
+                           "names no component of the rule's reactant patterns");
+            const auto* at2 = reactant_component(s2);
+            if (at2 == nullptr)
+              throw bad_op(opn, attr("site2", s2),
+                           "names no component of the rule's reactant patterns");
+            op.comp_flat_a = rule.reactant_pattern.flat_index(at1->first, at1->second);
+            op.comp_flat_b = rule.reactant_pattern.flat_index(at2->first, at2->second);
+            // The engine breaks whatever bond site1 holds, so a pair the
+            // pattern does not bond would break some other bond.
+            if (std::none_of(
+                    rule.reactant_pattern.bonds.begin(), rule.reactant_pattern.bonds.end(),
+                    [&](const PatternBond& b) {
+                      return (b.comp_flat_a == op.comp_flat_a && b.comp_flat_b == op.comp_flat_b) ||
+                             (b.comp_flat_a == op.comp_flat_b && b.comp_flat_b == op.comp_flat_a);
+                    }))
+              throw bad_op(opn, attr("site1", s1) + " " + attr("site2", s2),
+                           "names two components the rule's reactant pattern does not bond to "
+                           "each other");
             // Parse ensureConnected: when "1", the bond break must leave
             // both molecules in the same complex (ring-bond-only unbinding).
             auto ec = opn.attributes.find("ensureConnected");
@@ -2460,14 +2563,38 @@ Model load_model(const std::string& xml_path,
             auto add_id = need_attr(opn, "id");
             // Find the molecule in product pattern
             auto pit = product_id_map.find(add_id);
-            if (pit != product_id_map.end()) {
-              op.add_product_mol_idx = pit->second.first;
-              auto& prod_mol = rule.product_pattern.molecules[pit->second.first];
-              op.add_spec.type_index = prod_mol.type_index;
-              for (auto& pc : prod_mol.components) {
-                if (!pc.required_state.empty() && pc.required_state_index >= 0)
-                  op.add_spec.comp_states.emplace_back(pc.comp_type_index, pc.required_state_index);
-              }
+            if (pit == product_id_map.end() || pit->second.second >= 0)
+              throw bad_op(opn, attr("id", add_id),
+                           "names no molecule of the rule's product patterns");
+            if (std::find(rule.reactant_mol_to_product_mol.begin(),
+                          rule.reactant_mol_to_product_mol.end(),
+                          pit->second.first) != rule.reactant_mol_to_product_mol.end())
+              throw bad_op(opn, attr("id", add_id),
+                           "names a product molecule the rule maps from a reactant, not one it "
+                           "makes");
+            if (!added.insert(pit->second.first).second)
+              throw bad_op(opn, attr("id", add_id),
+                           "adds a product molecule an earlier <Add> of the rule adds");
+            op.add_product_mol_idx = pit->second.first;
+            auto& prod_mol = rule.product_pattern.molecules[pit->second.first];
+            op.add_spec.type_index = prod_mol.type_index;
+            for (auto& pc : prod_mol.components) {
+              // A component its type does not declare would leave an
+              // AddBond to it at type component -1.
+              if (pc.comp_type_index < 0)
+                throw bad_op(opn, attr("id", add_id),
+                             "makes " + prod_mol.type_name + " with a component " +
+                                 prod_mol.type_name + "(" + pc.name +
+                                 ") its type does not declare");
+              // BNG2 refuses to make a molecule in a wildcard or undeclared
+              // state ("May not use wildcard for component state in species").
+              if (!pc.required_state.empty() && pc.required_state_index < 0)
+                throw bad_op(opn, attr("id", add_id),
+                             "makes " + prod_mol.type_name + " with " + prod_mol.type_name + "(" +
+                                 pc.name + ") in the state \"" + pc.required_state +
+                                 "\", which its type does not declare");
+              if (!pc.required_state.empty() && pc.required_state_index >= 0)
+                op.add_spec.comp_states.emplace_back(pc.comp_type_index, pc.required_state_index);
             }
             rule.operations.push_back(std::move(op));
 
@@ -2488,9 +2615,17 @@ Model load_model(const std::string& xml_path,
             op.delete_connected = names_pattern && del_mols != "1";
             op.delete_requires_product_count = !names_pattern && del_mols != "1";
             auto dit = reactant_id_map.find(del_id);
-            if (dit != reactant_id_map.end())
-              op.delete_pattern_mol_idx = dit->second.first;
+            if (dit == reactant_id_map.end() || dit->second.second >= 0)
+              throw bad_op(opn, attr("id", del_id),
+                           "names no molecule or pattern of the rule's reactant patterns");
+            op.delete_pattern_mol_idx = dit->second.first;
             rule.operations.push_back(std::move(op));
+          } else if (opn.name != "ChangeCompartment") {
+            // ChangeCompartment needs compartments, which RM reports as
+            // unsupported on their own.
+            throw bad_op(opn, "",
+                         "is not an operation RM knows: BNG2 writes StateChange, AddBond, "
+                         "DeleteBond, Add, Delete and ChangeCompartment");
           }
         }
       }
@@ -3646,7 +3781,9 @@ std::vector<UnsupportedFeature> scan_unsupported(const XmlNode& model_node) {
     bool has_compartments = false;
     if (comp_list) {
       for (auto& c : comp_list->children) {
-        if (c.name == "Compartment") {
+        // BNG2 writes the element lowercase; RM used to look only for
+        // "Compartment", so it ran BNG2's compartment models with no error.
+        if (c.name == "compartment" || c.name == "Compartment") {
           has_compartments = true;
           break;
         }
