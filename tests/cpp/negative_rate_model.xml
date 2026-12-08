@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created by BioNetGen 2.9.3  -->
 <sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
-  <model id="clamp_test">
+  <model id="negative_rate_model">
     <ListOfParameters>
       <Parameter id="k_decay" type="Constant" value="1" expr="1.0"/>
       <Parameter id="setpoint" type="Constant" value="5" expr="5"/>

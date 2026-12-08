@@ -31,8 +31,9 @@
 // returned it unchanged — so total_propensity became NaN and the sampler
 // kept drawing against it: an MM rule with Km = -1 fired 80 events, exited
 // 0, and wrote an ordinary-looking .gdat.  A statically negative Km is now
-// refused at load; one arriving later through an override is clamped to zero
-// with one warning naming Km.
+// refused at load, and one arriving later through an override is refused
+// when the rule's propensity is computed, naming Km (issue #147).  It used to
+// be clamped to zero with one warning.
 //
 // Model: tests/models/feature_coverage/xml/ft_mm_ratelaw.xml, an ordinary
 // asymmetric MM rule (S + E -> P + E), driven entirely through set_param.
@@ -190,25 +191,27 @@ int main(int argc, char** argv) {
                                   " (the pre-fix code froze it at S == E = 100)");
     }
 
-    // --- Km < 0 arriving after load: clamped to zero, rule inert, no NaN.
+    // --- Km < 0 arriving after load: the run is refused, naming Km.
     {
       sim.clear_param_overrides();
       sim.set_param("S0", 200);
       sim.set_param("E0", 100);
       sim.set_param("kcat", kKcat);
       sim.set_param("Km", -1.0);
-      rulemonkey::Result const r = sim.run(ts, 7);
-      for (size_t ti = 0; ti <= 3; ++ti) {
-        double const s = value_at(r, "S_n", ti);
-        double const p = value_at(r, "P_n", ti);
-        check(!std::isnan(s) && !std::isnan(p),
-              "Km<0: NaN reached the observables at t index " + std::to_string(ti));
-        check(s == 200.0 && p == 0.0, "Km<0: rule fired (S_n=" + std::to_string(s) +
-                                          ", P_n=" + std::to_string(p) +
-                                          ") — a negative Km must clamp the propensity to zero");
+      std::string what;
+      try {
+        (void)sim.run(ts, 7);
+      } catch (const std::runtime_error& e) {
+        what = e.what();
       }
-      std::printf("Km=-1          S_n=%.3f P_n=%.3f at t_end (want 200/0, no NaN)\n",
-                  value_at(r, "S_n", 3), value_at(r, "P_n", 3));
+      check(what.find("MM Km=-1 is outside the rate law's domain") != std::string::npos,
+            "Km<0: the run is refused naming Km, got \"" + what + "\"");
+      std::printf("Km=-1          refused: %s\n", what.c_str());
+
+      // The simulator is still usable once Km is back in the domain.
+      sim.set_param("Km", 1.0);
+      rulemonkey::Result const r = sim.run(ts, 7);
+      check(value_at(r, "P_n", 3) > 0.0, "Km back at 1: the rule fires again");
     }
   } catch (const std::exception& e) {
     std::fprintf(stderr, "FAIL: threw: %s\n", e.what());
