@@ -232,8 +232,14 @@ exceptions, two of them for defects in 2.9.5:
   for seeds 1-20. At rate 50, sampled once at t = 2.5, seeds 1-100 average
   116.05 against an exact 125 (2.9.3: 123.27). At rate 0.5, sampled every
   2.5, none of seeds 1-200 has fired by the first sample, where 71% should
-  have. `tests/bng_oracle/generate_references.py` therefore takes the SSA
-  install separately, as `BNG2_SSA`, and refuses 2.9.5 for it.
+  have. The cause, reported as
+  [RuleWorld/bionetgen#367](https://github.com/RuleWorld/bionetgen/issues/367),
+  is that 2.9.4 and 2.9.5 seed with `rand()` instead of `random()`. On macOS
+  the first `rand()` after `srand(seed)` is 16807·seed for small seeds, so the
+  first waiting time is set by the seed rather than drawn, and the seeds 1..N
+  our generators use are exactly the case that goes wrong. Linux is untested.
+  `tests/bng_oracle/generate_references.py` therefore takes the SSA install
+  separately, as `BNG2_SSA`, and refuses 2.9.4 and 2.9.5 for it.
 - **`ft_mm_ratelaw_sym`'s ODE reference is 2.9.3's.** 2.9.5's `run_network`
   refuses a Michaelis-Menten reaction with other than two products ("Incorrect
   number of reactants or products for reaction type"), and this model's has

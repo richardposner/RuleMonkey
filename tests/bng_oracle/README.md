@@ -110,8 +110,9 @@ parallel and take a few minutes. `--model NAME` regenerates one model;
 `BNG2_SSA` is needed only for an `ssa` one.
 
 The SSA references stay on 2.9.3 because the mean of a 2.9.5 SSA ensemble over
-seeds is wrong (see "Which BioNetGen" in `docs/test_corpora.md`), so the script
-refuses to run an `ssa` model with 2.9.5. It runs each BNG2.pl with `BNGPATH`
-set to that BNG2.pl's own directory: BNG2.pl loads its Perl modules and
-`run_network` from `$BNGPATH` when that is set, so a `BNGPATH` pointing at the
-other install would run the other version.
+seeds is wrong (see "Which BioNetGen" in `docs/test_corpora.md`, and
+[RuleWorld/bionetgen#367](https://github.com/RuleWorld/bionetgen/issues/367)),
+so the script refuses to run an `ssa` model with 2.9.4 or 2.9.5. It runs each
+BNG2.pl with `BNGPATH` set to that BNG2.pl's own directory: BNG2.pl loads its
+Perl modules and `run_network` from `$BNGPATH` when that is set, so a
+`BNGPATH` pointing at the other install would run the other version.

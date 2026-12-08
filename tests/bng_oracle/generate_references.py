@@ -25,8 +25,8 @@ Two reference kinds, chosen per model and recorded in MODELS below:
 
 BNG2 writes the XML and the ODE references.  BNG2_SSA, if set, runs the SSA
 ensembles instead; it defaults to BNG2.  The SSA references are made with
-BioNetGen 2.9.3, because the network SSA in 2.9.5 is biased (see
-BIASED_SSA_VERSIONS below), and this script refuses to make one with it.
+BioNetGen 2.9.3, because the network SSA in 2.9.4 and 2.9.5 is biased (see
+BIASED_SSA_VERSIONS below), and this script refuses to make one with either.
 
 Usage:
     BNG2=~/Simulations/BioNetGen-2.9.5/BNG2.pl \
@@ -58,11 +58,14 @@ BNG2 = os.environ.get("BNG2", "")
 BNG2_SSA = os.environ.get("BNG2_SSA", "") or BNG2
 
 # BioNetGen releases whose network SSA (run_network -p ssa) gives the wrong
-# distribution, so an SSA reference made with one would be wrong.  In 2.9.5 no
-# reaction is ever recorded in the first output interval, and events are lost:
-# `0 -> A` at k = 50, sampled once at t = 2.5, averages 116.05 over seeds
-# 1-100 against an exact 125 (2.9.3: 123.27).
-BIASED_SSA_VERSIONS = {"2.9.5"}
+# distribution over seeds, so an SSA reference made with one would be wrong.
+# 2.9.4 and 2.9.5 seed with rand(), and on macOS its first value after
+# srand(seed) is 16807*seed for small seeds, so with the seeds 1..N used here
+# the first waiting time is set by the seed and runs with nearby seeds are
+# correlated (https://github.com/RuleWorld/bionetgen/issues/367; Linux
+# untested): `0 -> A` at k = 50, sampled once at t = 2.5, averages 116.05
+# over seeds 1-100 against an exact 125 (2.9.3: 123.27).
+BIASED_SSA_VERSIONS = {"2.9.4", "2.9.5"}
 
 
 def bng_version(bng2: str) -> str:

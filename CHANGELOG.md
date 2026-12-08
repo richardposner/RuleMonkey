@@ -73,14 +73,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   started from different seeds are not independent: for `0 -> A()` at rate
   1, ten of seeds 1-20 put the first event at t = 0.89, and at rate 50 the
   mean of seeds 1-100 at t = 2.5 is 116.05 against an exact 125 (2.9.3:
-  123.27). So no SSA reference is 2.9.5's, and
-  `tests/bng_oracle/generate_references.py` takes the SSA install as
-  `BNG2_SSA` and refuses 2.9.5 for it. And 2.9.5's `run_network` refuses a
-  Michaelis-Menten reaction with other than two products, so
-  `ft_mm_ratelaw_sym`'s ODE reference stays 2.9.3's; BNG2.pl 2.9.5 writes
-  the same network, byte for byte. The XML of the C++ tests and the NFsim
-  corpora stays as 2.9.3 wrote it. `docs/test_corpora.md` ("Which
-  BioNetGen") has the details.
+  123.27). The cause, reported as RuleWorld/bionetgen#367, is that 2.9.4
+  and 2.9.5 seed with `rand()`, whose first value on macOS is 16807·seed
+  for small seeds such as the 1..N our generators use (Linux untested). So
+  no SSA reference is 2.9.5's, and `tests/bng_oracle/generate_references.py`
+  takes the SSA install as `BNG2_SSA` and refuses 2.9.4 and 2.9.5 for it.
+  And 2.9.5's `run_network` refuses a Michaelis-Menten reaction with other
+  than two products, so `ft_mm_ratelaw_sym`'s ODE reference stays 2.9.3's;
+  BNG2.pl 2.9.5 writes the same network, byte for byte. The XML of the C++
+  tests and the NFsim corpora stays as 2.9.3 wrote it.
+  `docs/test_corpora.md` ("Which BioNetGen") has the details.
 
   The scripts that run BNG2 now set `BNGPATH` to the directory of the
   BNG2.pl they run. BNG2.pl loads its modules and `run_network` from
