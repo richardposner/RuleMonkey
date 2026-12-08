@@ -43,11 +43,17 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 
 namespace bngsim {
 
@@ -126,7 +132,10 @@ namespace bngsim {
 //     z = -700 (mratio_series below) and refused here, which leaves anything
 //     further out to the asymptotic route. With b - a >= 1 the loss is below
 //     1e-13 out to z = -1e6, and what BNG builds, a = -min(AT,BT) with
-//     b = |AT-BT| + 1, has b - a >= 1 in any case.
+//     b = |AT-BT| + 1, has b - a >= 1 in any case. The corner is written as
+//     0 < b - a < 1 with b < 1. For a <= 0 that is the same thing, since there
+//     b - a < 1 already puts b below 1, and it also takes a positive a below
+//     b (issue #1793; see the last clause).
 //   * |z| <= 20: the fraction was right at every one of 3400 hostile triples
 //     with |z| up to 50, chosen with small b and a on both sides of zero. The
 //     first wrong answer anywhere appears at |z| = 60 and is marginal (2e-08);
@@ -143,6 +152,20 @@ namespace bngsim {
 //     with a margin: 32 was the last value that leaked nothing and 16 still let
 //     two through. The second half bounds the even partial numerators, which
 //     the first half does not reach at all; see the note on issue #456 below.
+//     A positive a below a b under 1 reached the fraction past z = -20 through
+//     this clause alone (issue #1793). A tiny enough a passes it,
+//     0 < a <= b^2/(64|z|), and there the fraction lost what it loses in the
+//     corner above, about 10*eps*sqrt(-z)/b: mratio(1e-30, 2e-12, -3e4)
+//     returned 7.047e-17 where the ratio is 6.667e-17. With b in [1e-15, 1),
+//     a log-uniform below b and z in [-1e7, -20], 11857 of 20000 triples were
+//     off by more than 1e-8, the worst by a factor of 7000 and with the wrong
+//     sign. So the corner takes them. It stops at b = 1 because above that,
+//     with b - a < 1, this clause admits only a tiny a beside a b within about
+//     1/(64|z|) of 1, or a b past about 64|z|, and the fraction is clean at
+//     both: worst 2.3e-14 over 5000 triples of the first kind and 4.4e-16 over
+//     5000 of the second. Past z = -700 nothing else answers the second kind,
+//     so a corner of every a < b would refuse what is right today,
+//     mratio(99999.5, 1e5, -1000) among them.
 //
 // All of it for `b > 0` only (issue #768). The grids behind every clause had a
 // positive b, and with b negative and not an integer the fraction settles on a
@@ -152,6 +175,16 @@ namespace bngsim {
 // integer and the fraction terminates, out to the wrong sign
 // (mratio(-20, -23.34, -10.87) returned 5.935 where the ratio is -2.073). BNG
 // builds b = |AT-BT| + 1, so no model it writes has b <= 0.
+//
+// Nor where b and |alpha*z| are both subnormal, below 2.2e-308, with alpha = a
+// for a positive z and b - a for a negative one, as in mratio_series (issue
+// #1793). The series takes every such argument with |alpha| < 1 and a z it sums
+// at, so what reaches this clause is mostly |alpha| >= 1, and there the
+// fraction was more than 1e-8 off at 112 of 615 triples,
+// mratio(4.39, 9.4e-323, 1.73e-322) among them (0.1098 for 0.1101), with
+// nothing to tell which. z = 0 and alpha = 0 are left alone: the ratio is 1 at
+// the first and the fraction returns it to rounding, and the second has no
+// small term at all.
 //
 // Everything else is refused, unless the asymptotic route below can vouch for
 // an answer of its own. That still gives up cases the fraction would have got
@@ -179,8 +212,16 @@ static bool mratio_cf_is_trustworthy(double a, double b, double z) {
     if (a < 0.0 && a == std::floor(a)) {
         return true;
     }
-    if (a <= 0.0 && z < -20.0 && b - a < 1.0) {
+    if (a < b && b < 1.0 && z < -20.0 && b - a < 1.0) {
         return false;
+    }
+    if (z != 0.0 && b < 2.2250738585072014e-308) {
+        const double alpha = z > 0.0 ? a : b - a;
+        const double x = z > 0.0 ? z : -z;
+        if (alpha != 0.0 && alpha * x > -2.2250738585072014e-308 &&
+            alpha * x < 2.2250738585072014e-308) {
+            return false;
+        }
     }
     if (a <= 0.0 && z <= 0.0) {
         return true;
@@ -327,7 +368,14 @@ static bool mratio_asymptotic(double a, double b, double z, double *out) {
         // with 0 < b < 1 (issue #1080), the one a = 0, z < 0, b > 0 the rule
         // refuses, which the fraction got right unless b was tiny. A b <= 0
         // asks here too and is answered on the same terms as any other.
-        if (a == 0.0) {
+        // An a so small that the second term, a*(a-b+1)/(-z), underflows to
+        // zero is the same sum to the last bit, since every later term carries
+        // a as well (issue #1793), and the zero-term rule would refuse it for
+        // the same reason: mratio(-5e-324, 0.5, -701) was refused, where a = 0
+        // gives 7.137766037665143e-4 and the ratio is 7.137766037665144e-4.
+        // An a - b + 1 of exactly zero is a series that does end there, and is
+        // left to the rule.
+        if (a == 0.0 || (a - b + 1.0 != 0.0 && a * (a - b + 1.0) * x == 0.0)) {
             sum_den = 1.0;
             err_den = 0.0;
         } else {
@@ -374,7 +422,18 @@ double expr_compat::rint(double x) { return std::floor(x + 0.5); }
 
 double expr_compat::mratio_dz(double a, double b, double z) {
     const double r = expr_compat::mratio(a, b, z);
-    const double shifted = expr_compat::mratio(a + 1.0, b + 1.0, z);
+    // The shifted call is refused for a above -1, and the generated copy reads
+    // its NaN there as the cue for the second expression below. This one throws
+    // instead, which used to escape from here and fail the derivative at the
+    // very arguments that expression exists for: mratio_dz(1e-30, 2e-12, -25)
+    // raised, where the compiled helper returns 1.389e-11, right to 1e-15. A
+    // throw is read as that NaN, so the two copies take the same branch. One
+    // from the call above, which refuses the value itself, still goes out.
+    double shifted = std::numeric_limits<double>::quiet_NaN();
+    try {
+        shifted = expr_compat::mratio(a + 1.0, b + 1.0, z);
+    } catch (const std::runtime_error &) {
+    }
     if (mratio_is_finite(shifted)) {
         return r * ((a + 1.0) / (b + 1.0) * shifted - (a / b) * r);
     }
@@ -617,9 +676,28 @@ std::string expr_compat::bracket_after_call_error(const std::string &expr,
     return "Expression '" + expr + "': the bracket after the call '" + call +
            "' is not multiplied by it. ExprTk reads it as a second statement, and the "
            "expression's value would be that statement's alone, which drops the call and "
-           "everything before it (issue #1415). BioNetGen rejects it as a syntax error. Write "
+           "everything before it. BioNetGen rejects it as a syntax error. Write "
            "the product with '*': '" +
            call + "*(...)'.";
+}
+
+bool expr_compat::starts_a_word_at(const std::string &expr, std::size_t at) {
+    if (at >= expr.size()) {
+        return false;
+    }
+    const auto digit = [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; };
+    const char c = expr[at];
+    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' ||
+           (c == '.' && at + 1 < expr.size() && digit(expr[at + 1]));
+}
+
+std::string expr_compat::written_against_empty_call_error(const std::string &expr,
+                                                          const std::string &name) {
+    return "Expression '" + expr + "': a name or number is written against '" + name +
+           "()'. Without its brackets, '" + name +
+           "' would read as one name with what follows it. BioNetGen rejects it as a syntax "
+           "error. Write the product with '*': '" +
+           name + "()*...'.";
 }
 
 // a == 0 has a closed form (issue #768): M(0, b, z) = 1, so the ratio is
@@ -697,11 +775,11 @@ static double mratio_a_zero_series(double b, double z) {
 // (0 of 20000 off with |a| in [1e-2, 10]): a negative integer a (BNG's) never
 // enters the box, and neither does a z < 0 with b >= 1 + a.
 //
-// Past z = -20 the fraction's loss goes on, and grows, where a <= 0 and
-// b - a < 1 (see mratio_cf_is_trustworthy). That corner is in the box out to
-// z = -700. With a <= 0, alpha = b - a is at least b, so every term of both
-// series is positive and nothing cancels at all. The bounds above become e^x
-// for the numerator and b + alpha*x*e^x for the denominator, under the largest
+// Past z = -20 the fraction's loss goes on, and grows, where 0 < b - a < 1 and
+// b < 1 (see mratio_cf_is_trustworthy). That corner is in the box out to
+// z = -700. There a < b, so alpha = b - a is positive and every term of both
+// series is positive: nothing cancels at all. The bounds above become e^x for
+// the numerator and b + alpha*x*e^x for the denominator, under the largest
 // double for x <= 700. Past that the asymptotic route answers. There the branch
 // it drops is about x*e^(-x)/(b - a) of the one it keeps, so it vouches for
 // every b - a above about 1e-290; below that, out to z = -775 at most, the call
@@ -709,9 +787,32 @@ static double mratio_a_zero_series(double b, double z) {
 // of 60000 triples with b in [1e-12, 10], |a| in [1e-15, 10] and z in
 // [-2000, 0] is off by more than 1e-8 (worst 4.2e-14; the fraction was off by
 // more than 1e-8 in 2605 of 20000, by up to 1.2e-2), and none of 6000 with b
-// down to 1e-300 and z out to -1e9 (worst 1.2e-14). It is slower than the
-// fraction was: about 7 us at z = -700 for the series and just past it for the
-// asymptotic route, against 2 us, and the same 6 us by z = -5000.
+// down to 1e-300 and z out to -1e9 (worst 1.2e-14). For a between 0 and b
+// (issue #1793), none of 60000 with b in
+// [1e-15, 1), a from 1e-300 up to b and z in [-1e7, -20] is off or refused
+// (worst 2.7e-14), where before 11857 were off by more than 1e-8 and 3291
+// refused. It is slower than the fraction was: about 7 us at z = -700 for the
+// series and just past it for the asymptotic route, against 2 us, and the same
+// 6 us by z = -5000.
+//
+// Near the smallest normal double the sums need two more steps (issue #1793).
+// Where alpha or alpha*x is subnormal, alpha*x and the denominator's next few
+// terms are formed on the subnormal grid, as multiples of 4.9e-324, and every
+// later term is built from them: mratio(9.9999999999995e-311, 1e-310, -20.5)
+// came out 9.6e-7 off, mratio(9.99999994e-316, 1e-315, -20) 1.7e-4 and
+// mratio(5e-324, 1e-322, 10) 3.1e-3, and with a subnormal b inside the box main
+// was wrong the same way. So for b < 1 the denominator is summed times 2^54
+// there: b * 2^54 and (alpha * 2^54) * x are exact and normal, the sum stays
+// below about 2e16 for x <= 700, and b at the same scale in the final product
+// cancels it. Otherwise a subnormal b makes b * sn a subnormal product, which
+// rounds on the same grid, and mratio(-6.29e-162, 5e-324, 0.52) came out 19%
+// off; b is taken times 2^54 for that product alone and the quotient scaled
+// back. Against mpmath, summed directly, over 15000 triples with b below
+// 1e-290, |a| from 5e-324 up to 1e-3, either sign of z and |z| from 1e-14 to
+// 1000, every answer is within 1e-8 of the ratio or within 1e-323 of it,
+// whichever is looser, the worst at a normal ratio 9.4e-11 off; main was
+// outside that at 2014 of them, by up to 0.61. 2239 are refused, every one of
+// them refused or wrong on main as well.
 //
 // The sum stops once a term is below 1e-17 of its series' absolute sum and the
 // ratio of successive terms is at most 1/2 for good. Each ratio is below
@@ -732,19 +833,28 @@ static bool mratio_series(double a, double b, double z, double *out) {
     if (!(alpha > -1.0 && alpha < 1.0)) {
         return false;
     }
-    if (!(x <= 20.0) && !(z < 0.0 && a <= 0.0 && x <= 700.0)) {
+    if (!(x <= 20.0) && !(z < 0.0 && a < b && b < 1.0 && x <= 700.0)) {
         return false;
     }
+    // The denominator is summed times 2^54 as well where alpha or alpha*x is
+    // subnormal, which keeps its first terms off the subnormal grid (see the
+    // note above). Times 1 everywhere else, which changes nothing.
+    const double scale =
+        b < 1.0 && alpha != 0.0 &&
+                ((alpha * x > -2.2250738585072014e-308 && alpha * x < 2.2250738585072014e-308) ||
+                 (alpha > -2.2250738585072014e-308 && alpha < 2.2250738585072014e-308))
+            ? 18014398509481984.0
+            : 1.0;
     double tn = 1.0; // a term of M(alpha + shift, b + 1, x)
     double sn = 1.0;
     double an = 1.0;
-    double td = b; // a term of b * M(alpha, b, x)
-    double sd = b;
-    double ad = b;
+    double td = b * scale; // a term of b * M(alpha, b, x), times scale
+    double sd = td;
+    double ad = td;
     for (int k = 0; k < 3000; ++k) {
         tn = tn * ((alpha + shift + k) / (b + 1.0 + k)) * (x / (k + 1.0));
         if (k == 0) {
-            td = alpha * x;
+            td = (alpha * scale) * x;
         } else {
             td = td * ((alpha + k) / (b + k)) * (x / (k + 1.0));
         }
@@ -755,7 +865,23 @@ static bool mratio_series(double a, double b, double z, double *out) {
         if (k + 1.0 >= 4.0 * x && std::abs(tn) <= 1.0e-17 * an && std::abs(td) <= 1.0e-17 * ad) {
             // b * sn would overflow for a b near the largest double, and sd / b
             // for a tiny one, so the division is ordered by which side of 1 b is.
-            const double value = b < 1.0 ? b * sn / sd : sn / (sd / b);
+            // A scaled denominator takes b at the same scale, so the two cancel.
+            // Otherwise a subnormal b is taken times 2^54 first, which is exact,
+            // since b * sn would round on the subnormal grid: at
+            // mratio(-6.29e-162, 5e-324, 0.52) it went from 8.4e-324 to 1e-323
+            // and the ratio came out 19% off. An overflow of that keeps the
+            // plain order.
+            double value;
+            if (scale != 1.0) {
+                value = (b * scale) * sn / sd;
+            } else if (b < 2.2250738585072014e-308) {
+                value = (b * 18014398509481984.0) * sn / sd;
+                value = value <= 1.7976931348623157e308 && value >= -1.7976931348623157e308
+                            ? value / 18014398509481984.0
+                            : b * sn / sd;
+            } else {
+                value = b < 1.0 ? b * sn / sd : sn / (sd / b);
+            }
             if (!(value == value)) { // NaN
                 return false;
             }
@@ -764,6 +890,27 @@ static bool mratio_series(double a, double b, double z, double *out) {
         }
     }
     return false;
+}
+
+// An argument as a refusal names it: a whole number below 1e15 as an integer,
+// which is how a b BNG writes, |AT-BT| + 1, reads best (-0.0 prints as -0 and
+// reads back as itself), and anything else at the fewest %g digits that read
+// back as the same double. std::to_string printed every one below 5e-7 as
+// 0.000000, so a refusal for a subnormal b read "b=0.000000" beside a clause
+// about b > 0.
+static std::string mratio_arg(double v) {
+    char buf[32];
+    if (v == std::floor(v) && std::abs(v) < 1.0e15) {
+        c_snprintf(buf, sizeof(buf), "%.0f", v);
+        return buf;
+    }
+    for (int digits = 1; digits <= 17; ++digits) {
+        c_snprintf(buf, sizeof(buf), "%.*g", digits, v);
+        if (c_strtod(buf, nullptr) == v) {
+            break;
+        }
+    }
+    return buf;
 }
 
 double expr_compat::mratio(double a, double b, double z) {
@@ -786,13 +933,15 @@ double expr_compat::mratio(double a, double b, double z) {
             "mratio(a, b, z): the continued fraction this uses is not reliable for these "
             "arguments and would return a wrong value without saying so, and the asymptotic "
             "expansion that covers part of the rest cannot vouch for an answer here either (a=" +
-            std::to_string(a) + ", b=" + std::to_string(b) + ", z=" + std::to_string(z) +
+            mratio_arg(a) + ", b=" + mratio_arg(b) + ", z=" + mratio_arg(z) +
             "). The fraction is reliable for b > 0, and then when a is a negative integer, "
-            "when a <= 0 and z <= 0 (past z = -20 only with b - a >= 1), when |z| <= 20, or "
-            "when b*b >= 64*|z*a| and z is either negative or no more than half of b. BNG "
-            "builds a = -min(AT,BT), b = |AT-BT|+1 and z = -1/Keq, which is inside that "
-            "region, so a model reaching this is using mratio in its own way. See "
-            "lanl/bngsim issues #453, #456, #768 and #1080.");
+            "when a <= 0 and z <= 0, when |z| <= 20, or when b*b >= 64*|z*a| and z is either "
+            "negative or no more than half of b; but, a negative integer a aside, not past "
+            "z = -20 with b < 1 and 0 < b - a < 1, nor where b and |alpha*z| are both subnormal "
+            "(below 2.2250738585072014e-308) and nonzero, with alpha = a for z > 0 and b - a for "
+            "z < 0. BNG builds "
+            "a = -min(AT,BT), b = |AT-BT|+1 and z = -1/Keq, which is inside that region, so a "
+            "model reaching this is using mratio in its own way.");
     }
     constexpr double eps = 1.0e-16;
     constexpr double tiny = 1.0e-32;
@@ -831,8 +980,8 @@ double expr_compat::mratio(double a, double b, double z) {
                                      std::to_string(max_iter) +
                                      " iterations "
                                      "(a=" +
-                                     std::to_string(a) + ", b=" + std::to_string(b) +
-                                     ", z=" + std::to_string(z) + ")");
+                                     mratio_arg(a) + ", b=" + mratio_arg(b) +
+                                     ", z=" + mratio_arg(z) + ")");
         }
 
         double p;
@@ -1277,6 +1426,9 @@ struct ExprTkEvaluator::Impl {
     // Cached preprocessed expression strings for efficient clone().
     // Indexed in parallel with `expressions`.
     std::vector<std::string> preprocessed_strings;
+    // What compile_preprocessed_shared() compiled in place of the string, by
+    // expression id (issue #1669).
+    std::unordered_map<int, std::string> shared_programs;
 
     // Owned custom function objects (must outlive the symbol table)
     MratioFunction<double> mratio_func;
@@ -1310,6 +1462,10 @@ struct ExprTkEvaluator::Impl {
     // accepts (Expression.pm:870-927 — Observable as zero-arg call) but
     // ExprTk's grammar would reject as `obs * ()`.
     std::unordered_set<std::string> scalar_variable_names;
+
+    // print_ahead()'s prints, by text, for the compiles that follow it, until
+    // forget_ahead() or a name is registered.
+    std::unordered_map<std::string, std::string> ahead;
 
     // ExprTk's dependency collector reports constants from the symbol table
     // alongside variables. Keep their registration keys so dependency queries
@@ -1378,6 +1534,10 @@ struct ExprTkEvaluator::Impl {
                 std::string ident = expr.substr(start, i - start);
                 if (i + 1 < expr.size() && expr[i] == '(' && expr[i + 1] == ')' &&
                     scalar_variable_names.count(ident) && !is_zero_arg_builtin(ident)) {
+                    if (expr_compat::starts_a_word_at(expr, i + 2)) {
+                        throw std::runtime_error(
+                            expr_compat::written_against_empty_call_error(expr, ident));
+                    }
                     result += ident;
                     i += 2;
                 } else {
@@ -1465,6 +1625,7 @@ struct ExprTkEvaluator::Impl {
         symbol_table.add_constant(mapped, value);
         constant_symbol_names.insert(mapped);
         scalar_variable_names.insert(name);
+        ahead.clear();
     }
 
     void init_builtins() {
@@ -1534,6 +1695,21 @@ struct ExprTkEvaluator::Impl {
     }
 
     void set_time_ptr(double *ptr) { time_func.time_ptr = ptr; }
+
+    // The names the printer reads, as this evaluator holds them now: a text
+    // compiled before a name is registered reads it as no scalar, as it did
+    // when the engine read the text itself.
+    struct Names final : ExpressionNames {
+        const Impl &impl;
+        explicit Names(const Impl &i) : impl(i) {}
+        bool is_scalar(const std::string &name) const override {
+            return impl.scalar_variable_names.count(name) != 0;
+        }
+        std::string key(const std::string &name) const override { return impl.remap_token(name); }
+        bool is_function(const std::string &name) const override {
+            return impl.symbol_table.get_function(name) != nullptr;
+        }
+    };
 };
 
 ExprTkEvaluator::ExprTkEvaluator() : impl_(std::make_unique<Impl>()) {}
@@ -1548,6 +1724,7 @@ bool ExprTkEvaluator::try_define_variable(const std::string &name, double *addr)
         impl_->mangled_user_names[name] = mapped;
     }
     impl_->scalar_variable_names.insert(name);
+    impl_->ahead.clear();
     return true;
 }
 
@@ -1604,6 +1781,7 @@ void ExprTkEvaluator::define_function(const std::string &name, Func0 fn) {
     if (!impl_->symbol_table.add_function(name, *adapter))
         throw_function_not_registered(name);
     impl_->user_functions.push_back(std::move(adapter));
+    impl_->ahead.clear();
 }
 
 void ExprTkEvaluator::define_function(const std::string &name, Func1 fn) {
@@ -1613,6 +1791,7 @@ void ExprTkEvaluator::define_function(const std::string &name, Func1 fn) {
     if (!impl_->symbol_table.add_function(name, *adapter))
         throw_function_not_registered(name);
     impl_->user_functions.push_back(std::move(adapter));
+    impl_->ahead.clear();
 }
 
 void ExprTkEvaluator::define_function(const std::string &name, Func2 fn) {
@@ -1622,6 +1801,7 @@ void ExprTkEvaluator::define_function(const std::string &name, Func2 fn) {
     if (!impl_->symbol_table.add_function(name, *adapter))
         throw_function_not_registered(name);
     impl_->user_functions.push_back(std::move(adapter));
+    impl_->ahead.clear();
 }
 
 void ExprTkEvaluator::define_function(const std::string &name, Func3 fn) {
@@ -1631,6 +1811,7 @@ void ExprTkEvaluator::define_function(const std::string &name, Func3 fn) {
     if (!impl_->symbol_table.add_function(name, *adapter))
         throw_function_not_registered(name);
     impl_->user_functions.push_back(std::move(adapter));
+    impl_->ahead.clear();
 }
 
 // ─── C-style logical operator replacement ────────────────────────────────────
@@ -1658,7 +1839,160 @@ static std::string replace_logical_operators(const std::string &expr) {
     return result;
 }
 
+// ─── The printer (issue #1921) ───────────────────────────────────────────────
+
+namespace {
+
+ExpressionPrinter &installed_printer() {
+    static ExpressionPrinter printer;
+    return printer;
+}
+
+// The prints compile() has had, each with the answers about names it rests
+// on: an evaluator whose names give the same answers compiles the same print.
+// A few prints a text, for names that answer otherwise. Bounded: past the
+// budget it starts again empty. Never destroyed, so no compile at exit finds
+// it gone; locked around a fork, so a child does not inherit it locked.
+struct PrintCache {
+    std::mutex mutex;
+    std::unordered_map<std::string, std::vector<ExpressionPrint>> prints;
+    std::size_t bytes = 0;
+};
+constexpr std::size_t kPrintCacheBytes = std::size_t{64} << 20;
+constexpr std::size_t kPrintsPerText = 4;
+
+PrintCache &print_cache();
+
+#ifndef _WIN32
+void lock_print_cache() { print_cache().mutex.lock(); }
+void unlock_print_cache() { print_cache().mutex.unlock(); }
+#endif
+
+PrintCache &print_cache() {
+    static PrintCache *cache = [] {
+        auto *c = new PrintCache;
+#ifndef _WIN32
+        pthread_atfork(lock_print_cache, unlock_print_cache, unlock_print_cache);
+#endif
+        return c;
+    }();
+    return *cache;
+}
+
+std::size_t print_bytes(const std::string &text, const ExpressionPrint &p) {
+    std::size_t n = text.size() + p.text.size() + 64;
+    for (const auto &a : p.answers) {
+        n += a.name.size() + a.answer.size() + 48;
+    }
+    return n;
+}
+
+// Whether `names` gives every answer `print` rests on.
+bool answers_alike(const ExpressionNames &names, const ExpressionPrint &print) {
+    for (const auto &a : print.answers) {
+        switch (a.what) {
+        case 's':
+            if (names.is_scalar(a.name) != (a.answer == "1"))
+                return false;
+            break;
+        case 'k':
+            if (names.key(a.name) != a.answer)
+                return false;
+            break;
+        default:
+            if (names.is_function(a.name) != (a.answer == "1"))
+                return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+void set_expression_printer(ExpressionPrinter printer) { installed_printer() = std::move(printer); }
+
+bool has_expression_printer() { return static_cast<bool>(installed_printer()); }
+
+// The printer's text for `expr` in `names`: a kept print whose answers
+// `names` gives, else the printer's, kept. Nothing where the printer cannot
+// print now. A refusal propagates.
+static std::optional<std::string> print_text(const ExpressionPrinter &printer,
+                                             const std::string &expr,
+                                             const ExpressionNames &names) {
+    PrintCache &cache = print_cache();
+    {
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        auto it = cache.prints.find(expr);
+        if (it != cache.prints.end()) {
+            for (const auto &p : it->second) {
+                if (answers_alike(names, p)) {
+                    return p.text;
+                }
+            }
+        }
+    }
+    // No lock is held while the printer runs: it takes Python's.
+    ExpressionPrint print;
+    try {
+        print = printer(expr, names);
+    } catch (const ExpressionPrinterUnavailable &) {
+        return std::nullopt;
+    }
+    std::string printed = print.text;
+    const std::size_t size = print_bytes(expr, print);
+    if (size <= kPrintCacheBytes / 64) {
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        if (cache.bytes + size > kPrintCacheBytes) {
+            cache.prints.clear();
+            cache.bytes = 0;
+        }
+        auto &kept = cache.prints[expr];
+        if (kept.size() >= kPrintsPerText) {
+            cache.bytes -= print_bytes(expr, kept.front());
+            kept.erase(kept.begin());
+        }
+        kept.push_back(std::move(print));
+        cache.bytes += size;
+    }
+    return printed;
+}
+
+void ExprTkEvaluator::print_ahead(const std::vector<const std::string *> &texts) {
+    const ExpressionPrinter &printer = installed_printer();
+    if (!printer) {
+        return;
+    }
+    const Impl::Names names{*impl_};
+    for (const std::string *text : texts) {
+        try {
+            if (std::optional<std::string> printed = print_text(printer, *text, names)) {
+                impl_->ahead.emplace(*text, std::move(*printed));
+            }
+        } catch (const std::exception &) {
+            // compile() meets the refusal again, at the same text, and
+            // reports it; nothing after it is compiled.
+            break;
+        }
+    }
+}
+
+void ExprTkEvaluator::forget_ahead() { impl_->ahead.clear(); }
+
 int ExprTkEvaluator::compile(const std::string &expr) {
+    // The printer's text, compiled as it is: the tree has read the names, the
+    // brackets of a scalar written as a call, `&&` and `||`, and the literals,
+    // and printed them as ExprTk reads them.
+    if (const ExpressionPrinter &printer = installed_printer()) {
+        auto ahead = impl_->ahead.find(expr);
+        if (ahead != impl_->ahead.end()) {
+            return compile_preprocessed(ahead->second);
+        }
+        if (std::optional<std::string> printed = print_text(printer, expr, Impl::Names{*impl_})) {
+            return compile_preprocessed(*printed);
+        }
+    }
+
+    // No printer: a program without Python. The engine's own reading follows.
     // Strip `obs()` → `obs` for any name registered as a scalar variable.
     // BNGL accepts Observable references as zero-arg calls; ExprTk does
     // not. Run before remap_expression so we match against BNG-source
@@ -1722,6 +2056,395 @@ int ExprTkEvaluator::compile_preprocessed(const std::string &preprocessed_expr) 
     impl_->expressions.push_back(std::move(expression));
     impl_->preprocessed_strings.push_back(preprocessed_expr);
     return id;
+}
+
+// ─── Repeated subexpressions, computed once (issue #1669) ───────────────────
+//
+// A state switch's residual is its condition with every function it reads
+// written in, so a rule read four times is written four times, and one that
+// reads another is written in each copy. BIOMD0000000385's ten residuals came
+// to 64,746 nodes, of 183 different subexpressions, and reading them was three
+// quarters of every run: CVODE reads every residual at every step and at every
+// output row.
+//
+// Each parenthesised group and each call that occurs more than once is computed
+// once, into a local variable, in the order its readers need: `var c0 := (a*b);
+// var c1 := sqrt((c0)+1); (c1)*(c1)`. Only for plain arithmetic: a conditional
+// (if, and, or, a ternary) computes one branch, and computed ahead of it, a
+// group in the other could warn of a value nothing reads. Anything else this
+// does not read as such, and a text with nothing to share, compiles as it is.
+namespace {
+
+class GroupSharer {
+  public:
+    explicit GroupSharer(const std::string &text) : text_(text) {}
+
+    // The program, or "" where the text compiles as it is. `taken` says
+    // whether a name is the model's. `literal(text, value)` says whether
+    // ExprTk folds `text` to a constant when it compiles it, and to what,
+    // where `text` reads each repeated group in it as a name that `hold(name,
+    // constant, value)` has declared first: a constant of that value, or a
+    // variable.
+    template <class Taken, class Hold, class Literal>
+    std::string program(const Taken &taken, const Hold &hold, const Literal &literal) {
+        if (!plain()) {
+            return {};
+        }
+        size_t i = 0;
+        std::string root;
+        if (!parse(i, root, /*depth=*/0) || i != text_.size()) {
+            return {};
+        }
+        prefix_ = "bngsim_cse";
+        while (prefix_taken(taken)) {
+            prefix_ += "x";
+        }
+        // A group ExprTk folds to a constant, `(-3)`, `sqrt(9)` or `(1-1)*y`,
+        // stays as it is written: as a variable it would be no constant to
+        // ExprTk, which then computes what reads it another way. `A^(-3)` is
+        // 1/(A*A*A) to ExprTk, and A^c for a variable c is std::pow, which
+        // parts from that in the last bit, so the residual and the condition
+        // it stands for could take opposite sides of the switch (lanl/bngsim
+        // #1802). ExprTk is asked of each repeated group, inner ones first
+        // (a group's id is given as it closes), with each repeated group in it
+        // read as it will be: a variable if it is shared, the constant it
+        // folds to if not. So each group is compiled once, at the length of
+        // its own text. That its readers fold otherwise around a group that is
+        // shared is lanl/bngsim #2174.
+        folds_.assign(bodies_.size(), 0);
+        bool any = false;
+        for (size_t id = 0; id < bodies_.size(); ++id) {
+            if (!repeated(id)) {
+                continue;
+            }
+            double value = 0.0;
+            if (literal(held(bodies_[id]), value)) {
+                folds_[id] = 1;
+                hold(prefix_ + std::to_string(id), true, value);
+            } else {
+                any = true;
+                hold(prefix_ + std::to_string(id), false, 0.0);
+            }
+        }
+        if (!any) {
+            return {};
+        }
+        defined_.assign(bodies_.size(), 0);
+        std::string out;
+        const std::string tail = expand(root, out);
+        out += tail;
+        return out;
+    }
+
+  private:
+    const std::string &text_;
+    std::vector<std::string> bodies_; // each group or call as written, by id
+    std::vector<int> count_;          // occurrences, by id
+    std::unordered_map<std::string, size_t> ids_;
+    std::vector<std::string> names_; // identifiers in the text
+    std::vector<char> folds_;        // ExprTk folds the group to a constant, by id
+    std::vector<char> defined_;
+    std::string prefix_;
+
+    static constexpr char kOpen = '\x01';
+    static constexpr char kClose = '\x02';
+
+    static bool ident_start(char c) {
+        return std::isalpha(static_cast<unsigned char>(c)) != 0 || c == '_';
+    }
+    static bool ident_char(char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '.';
+    }
+
+    // Plain arithmetic: no character a statement, string, vector or logical
+    // operator is spelled with, and no keyword.
+    bool plain() {
+        for (char c : text_) {
+            if (c == kOpen || c == kClose || std::strchr("?;:[]{}\"'~$&|!#@\\", c) != nullptr) {
+                return false;
+            }
+        }
+        static const std::unordered_set<std::string> keywords = {
+            "if",    "else",  "while",    "for",    "switch", "case", "default", "repeat",
+            "until", "break", "continue", "return", "var",    "and",  "or",      "nand",
+            "nor",   "xor",   "xnor",     "not",    "mand",   "mor",  "in",      "like",
+            "ilike", "true",  "false",    "null",   "swap",   "const"};
+        for (size_t i = 0; i < text_.size();) {
+            const char c = text_[i];
+            if (std::isdigit(static_cast<unsigned char>(c)) != 0 ||
+                (c == '.' && i + 1 < text_.size() &&
+                 std::isdigit(static_cast<unsigned char>(text_[i + 1])) != 0)) {
+                i = skip_number_at(i);
+                continue;
+            }
+            if (ident_start(c)) {
+                size_t j = i;
+                while (j < text_.size() && ident_char(text_[j])) {
+                    ++j;
+                }
+                std::string word = text_.substr(i, j - i);
+                if (keywords.count(word) != 0) {
+                    return false;
+                }
+                names_.push_back(std::move(word));
+                i = j;
+                continue;
+            }
+            ++i;
+        }
+        return true;
+    }
+
+    size_t skip_number_at(size_t i) const {
+        const auto digit = [&](size_t k) {
+            return k < text_.size() && std::isdigit(static_cast<unsigned char>(text_[k])) != 0;
+        };
+        while (i < text_.size() && (digit(i) || text_[i] == '.')) {
+            ++i;
+        }
+        if (i < text_.size() && (text_[i] == 'e' || text_[i] == 'E')) {
+            size_t j = i + 1;
+            if (j < text_.size() && (text_[j] == '+' || text_[j] == '-')) {
+                ++j;
+            }
+            if (digit(j)) {
+                i = j;
+                while (digit(i)) {
+                    ++i;
+                }
+            }
+        }
+        return i;
+    }
+
+    template <class Taken> bool prefix_taken(const Taken &taken) const {
+        for (const std::string &n : names_) {
+            if (n.compare(0, prefix_.size(), prefix_) == 0) {
+                return true;
+            }
+        }
+        for (size_t k = 0; k < bodies_.size(); ++k) {
+            if (taken(prefix_ + std::to_string(k))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Computed once: read more than once, more than a name or a number in
+    // brackets, and no constant to ExprTk.
+    bool shared(size_t id) const { return repeated(id) && folds_[id] == 0; }
+
+    // Read more than once, and more than a name or a number in brackets.
+    bool repeated(size_t id) const {
+        if (count_[id] < 2) {
+            return false;
+        }
+        const std::string &body = bodies_[id];
+        for (size_t k = 1; k + 1 < body.size(); ++k) {
+            if (!ident_char(body[k])) {
+                return true;
+            }
+        }
+        return body.front() != '(';
+    }
+
+    // Reads text_ from i up to the bracket that closes the one before i (or to
+    // the end at depth 0), into `out`, with each group and each call as
+    // kOpen id kClose. False on a bracket that does not match.
+    bool parse(size_t &i, std::string &out, int depth) {
+        size_t name_at = std::string::npos; // where `out` holds the name a bracket follows
+        while (i < text_.size()) {
+            const char c = text_[i];
+            if (std::isspace(static_cast<unsigned char>(c)) != 0) {
+                out += c; // kept: it may part two names, or a name and a number
+                ++i;
+                continue;
+            }
+            if (c == ')') {
+                if (depth == 0) {
+                    return false;
+                }
+                ++i;
+                return true;
+            }
+            if (c == '(') {
+                ++i;
+                std::string inner;
+                if (!parse(i, inner, depth + 1)) {
+                    return false;
+                }
+                const size_t call_at = name_at;
+                const bool call = call_at != std::string::npos;
+                name_at = std::string::npos;
+                bool blank = true;
+                for (char k : inner) {
+                    blank = blank && std::isspace(static_cast<unsigned char>(k)) != 0;
+                }
+                if (blank) {
+                    // `time()`: as written.
+                    out += '(';
+                    out += inner;
+                    out += ')';
+                    continue;
+                }
+                if (!call && inner.front() == kOpen && inner.back() == kClose &&
+                    inner.find(kOpen, 1) == std::string::npos) {
+                    // A group of one group, `((a+b))`: that group, already
+                    // counted.
+                    out += inner;
+                    continue;
+                }
+                std::string body;
+                if (call) {
+                    body = out.substr(call_at); // the name, and any space after it
+                    out.erase(call_at);
+                }
+                body += '(';
+                body += inner;
+                body += ')';
+                auto [it, fresh] = ids_.emplace(body, bodies_.size());
+                if (fresh) {
+                    bodies_.push_back(body);
+                    count_.push_back(0);
+                }
+                ++count_[it->second];
+                out += kOpen;
+                out += std::to_string(it->second);
+                out += kClose;
+                continue;
+            }
+            if (std::isdigit(static_cast<unsigned char>(c)) != 0 ||
+                (c == '.' && i + 1 < text_.size() &&
+                 std::isdigit(static_cast<unsigned char>(text_[i + 1])) != 0)) {
+                const size_t j = skip_number_at(i);
+                out.append(text_, i, j - i);
+                i = j;
+                name_at = std::string::npos;
+                continue;
+            }
+            if (ident_start(c)) {
+                size_t j = i;
+                while (j < text_.size() && ident_char(text_[j])) {
+                    ++j;
+                }
+                name_at = out.size();
+                out.append(text_, i, j - i);
+                i = j;
+                continue;
+            }
+            out += c;
+            ++i;
+            name_at = std::string::npos;
+        }
+        return depth == 0;
+    }
+
+    // `body` as ExprTk will read it in the program: each repeated group in it
+    // as its name, each other one written out.
+    std::string held(const std::string &body) const {
+        std::string out;
+        out.reserve(body.size());
+        for (size_t i = 0; i < body.size(); ++i) {
+            if (body[i] != kOpen) {
+                out += body[i];
+                continue;
+            }
+            const size_t end = body.find(kClose, i);
+            const size_t id = std::stoul(body.substr(i + 1, end - i - 1));
+            i = end;
+            if (repeated(id)) {
+                out += '(';
+                out += prefix_;
+                out += std::to_string(id);
+                out += ')';
+            } else {
+                out += held(bodies_[id]);
+            }
+        }
+        return out;
+    }
+
+    // `body` with each group and call written back: a shared one as its
+    // variable (defined into `defs` first, after the ones it reads), the others
+    // as they were.
+    std::string expand(const std::string &body, std::string &defs) {
+        std::string out;
+        out.reserve(body.size());
+        for (size_t i = 0; i < body.size(); ++i) {
+            if (body[i] != kOpen) {
+                out += body[i];
+                continue;
+            }
+            const size_t end = body.find(kClose, i);
+            const size_t id = std::stoul(body.substr(i + 1, end - i - 1));
+            i = end;
+            if (shared(id)) {
+                const std::string name = prefix_ + std::to_string(id);
+                if (defined_[id] == 0) {
+                    const std::string value = expand(bodies_[id], defs);
+                    defs += "var " + name + " := " + value + ";\n";
+                    defined_[id] = 1;
+                }
+                out += '(';
+                out += name;
+                out += ')';
+            } else {
+                out += expand(bodies_[id], defs);
+            }
+        }
+        return out;
+    }
+};
+
+} // namespace
+
+int ExprTkEvaluator::compile_preprocessed_shared(const std::string &preprocessed_expr) {
+    GroupSharer sharer(preprocessed_expr);
+    // The repeated groups, each a constant or a variable as the program reads
+    // it, for the sharer's questions to ExprTk.
+    Impl::SymbolTable held;
+    const std::string program = sharer.program(
+        [this](const std::string &name) { return impl_->symbol_table.symbol_exists(name); },
+        [&held](const std::string &name, bool constant, double value) {
+            if (constant) {
+                held.add_constant(name, value);
+            } else {
+                held.create_variable(name, 0.0);
+            }
+        },
+        [this, &held](const std::string &text, double &value) {
+            Impl::Expression group;
+            group.register_symbol_table(impl_->symbol_table);
+            group.register_symbol_table(held);
+            if (!impl_->acquire_parser().compile(text, group) ||
+                !exprtk::expression_helper<double>::is_literal(group)) {
+                return false;
+            }
+            value = group.value();
+            return true;
+        });
+    if (program.empty()) {
+        return compile_preprocessed(preprocessed_expr);
+    }
+    Impl::Expression expression;
+    expression.register_symbol_table(impl_->symbol_table);
+    Impl::Parser &parser = impl_->acquire_parser();
+    if (!parser.compile(program, expression)) {
+        // Not one this reads as it does: compiled as it is, which raises
+        // where the text itself does not compile.
+        return compile_preprocessed(preprocessed_expr);
+    }
+    const int id = static_cast<int>(impl_->expressions.size());
+    impl_->expressions.push_back(std::move(expression));
+    impl_->preprocessed_strings.push_back(preprocessed_expr);
+    impl_->shared_programs.emplace(id, program);
+    return id;
+}
+
+std::string ExprTkEvaluator::shared_program(int expr_id) const {
+    auto it = impl_->shared_programs.find(expr_id);
+    return it != impl_->shared_programs.end() ? it->second : std::string();
 }
 
 const std::string &ExprTkEvaluator::preprocessed_expr(int expr_id) const {

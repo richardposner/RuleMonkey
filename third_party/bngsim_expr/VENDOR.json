@@ -5,11 +5,11 @@
     "name": "BNGsim",
     "repo_remote": "git@github.com:lanl/bngsim.git",
     "repo_subdir": ".",
-    "branch_or_ref": "e527f6c206f071a03b6a5541b766b6a10e1a78bc",
+    "branch_or_ref": "b0f0c4e7141098deb20a03cd081484b02cc649c0",
     "current_branch": "main",
-    "commit": "e527f6c206f071a03b6a5541b766b6a10e1a78bc"
+    "commit": "b0f0c4e7141098deb20a03cd081484b02cc649c0"
   },
-  "imported_at_utc": "2026-11-13T01:38:22+00:00",
+  "imported_at_utc": "2026-12-08T05:26:43+00:00",
   "files": {
     "exprtk_header": {
       "path": "third_party/exprtk/exprtk.hpp",
@@ -21,15 +21,15 @@
     "expression_header": {
       "path": "third_party/bngsim_expr/include/bngsim/expression.hpp",
       "source_path": "include/bngsim/expression.hpp",
-      "sha256": "9e2f9787ae035a46634d8695d25703362b97aea2666434c665c46b0ed5b4cba7",
-      "bytes": 12140,
+      "sha256": "cdf9a37d28b48a55267463fbd068080c17225c6825b658267a0c76dbb503775b",
+      "bytes": 17150,
       "description": "BNGsim ExprTkEvaluator public wrapper header"
     },
     "expr_compat_header": {
       "path": "third_party/bngsim_expr/include/bngsim/expr_compat.hpp",
       "source_path": "include/bngsim/expr_compat.hpp",
-      "sha256": "7f1cd26d3304618f5463143e5956caa2449c296f66f31bb60b80ab4edb5d881a",
-      "bytes": 5592,
+      "sha256": "344325ef7a00f3fe63d3bb29d627d09160cd04e21d0d9e6a86124bab6514d638",
+      "bytes": 6161,
       "description": "BNGsim BNG<->ExprTk compatibility primitives (GH #49)"
     },
     "dual_header": {
@@ -63,8 +63,8 @@
     "expression_source": {
       "path": "third_party/bngsim_expr/src/expression.cpp",
       "source_path": "src/expression.cpp",
-      "sha256": "ec340798b2909636b17c852581e88129e71e91f8a81cfb2c6569b857345b7e69",
-      "bytes": 94328,
+      "sha256": "f03f9b45664491db89eaa6904f7184c0c3cd7e33ce340224b1e6df6dd8896612",
+      "bytes": 124686,
       "description": "BNGsim ExprTkEvaluator implementation"
     }
   },
