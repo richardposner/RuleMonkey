@@ -73,6 +73,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A model that declares compartments ran with no error, its transport
+  dropped.** RuleMonkey does not implement compartments and refuses such a
+  model at load (`ListOfCompartments`, a `Severity::Error`), but it looked
+  for `<Compartment>` elements, and BNG2 writes `<compartment>`, lowercase.
+  So a BNG2 model with compartments ran: `T()@CP -> T()@EC` on 100
+  `T()@CP` left `Tcp` and `Tec` both at 100, where BNG2's SSA moves them
+  to 36 and 64 by t = 1. RuleMonkey now refuses it, as documented.
+  `--ignore-unsupported` runs it well mixed, as before. No model in the
+  test tree declares a compartment. New tests
+  `rm_driver_refuses_compartments` and
+  `rm_driver_compartments_ignore_unsupported`.
 - **A slow channel fired at the running total's rounding error once a fast
   channel emptied (issue #150, from lanl/bngsim#1667).** Every waiting
   time and selection is drawn against `total_propensity`, a running sum

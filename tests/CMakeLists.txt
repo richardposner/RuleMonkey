@@ -990,6 +990,25 @@ if(TARGET rm_driver)
     set_tests_properties(rm_driver_symmetric_total_rate_ignore_unsupported PROPERTIES
         PASS_REGULAR_EXPRESSION "Dfree")
 
+    # A model that declares compartments is refused: RM does not implement
+    # them.  BNG2 writes <compartment>, lowercase, which RM used to miss, so
+    # it ran such a model with no error and dropped its transport.
+    add_test(
+        NAME rm_driver_refuses_compartments
+        COMMAND rm_driver ${_rulemonkey_test_dir}/cpp/compartment_model.xml 1 2 1
+    )
+    set_tests_properties(rm_driver_refuses_compartments PROPERTIES
+        PASS_REGULAR_EXPRESSION "Compartments declared")
+
+    # …and --ignore-unsupported runs it, well mixed.
+    add_test(
+        NAME rm_driver_compartments_ignore_unsupported
+        COMMAND rm_driver ${_rulemonkey_test_dir}/cpp/compartment_model.xml 1 2 1
+            --ignore-unsupported
+    )
+    set_tests_properties(rm_driver_compartments_ignore_unsupported PROPERTIES
+        PASS_REGULAR_EXPRESSION "Tcp")
+
     # An ordinary TotalRate rule is NOT refused — RM and NFsim agree on it, and
     # refusing would take out NFsim's own validation models (v21-v26) and
     # oscSystem, which are exactly this shape.  It warns and runs.

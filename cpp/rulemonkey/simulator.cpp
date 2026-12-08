@@ -3646,7 +3646,9 @@ std::vector<UnsupportedFeature> scan_unsupported(const XmlNode& model_node) {
     bool has_compartments = false;
     if (comp_list) {
       for (auto& c : comp_list->children) {
-        if (c.name == "Compartment") {
+        // BNG2 writes the element lowercase; RM used to look only for
+        // "Compartment", so it ran BNG2's compartment models with no error.
+        if (c.name == "compartment" || c.name == "Compartment") {
           has_compartments = true;
           break;
         }
