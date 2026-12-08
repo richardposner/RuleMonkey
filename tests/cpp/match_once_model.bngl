@@ -1,0 +1,205 @@
+# Fixture for tests/cpp/match_once_test.cpp — MatchOnce on a reactant the
+# rule transforms (issue #153).  BNG2 makes one reaction per species from
+# such a reactant, at the first match it finds; RM counts one per placement
+# of the rule's reaction center, and one per molecule a per-molecule rate
+# tag reaches, so it refuses the reactant wherever one complex can hold two,
+# and runs it where none can.  Each rule below is one shape; the test pins
+# the exact set refused.
+#
+# Refused: one complex can hold two placements of the MatchOnce reactant.
+#   dimer_flip    A(b) bonds A(b) in a seed, and the pattern leaves b out.
+#   bimol_dimer   the same, on the first of two reactant patterns.
+#   wild_flip     the pattern lists A(b), but as !?, not free.
+#   bound_flip    the pattern lists A(b) as !+.
+#   delmols       DeleteMolecules removes one molecule per match, not the
+#                 species.
+#   repeat_flip   S declares b twice, and the rule changes b: two matches
+#                 on one molecule, no bonds needed.
+#   homodimer     a pattern of two J, the rule changing one: the complex
+#                 holds a second J through J(d)-J(d), so either can be it.
+#   multi_repeat  the rule breaks a bond of Y(x), which Y declares twice,
+#                 on the second molecule of a three-molecule pattern.
+#   addbond_site  rule bind bonds G(h) to H(g), which H declares twice, so
+#                 a second G can bind the other.
+#   synth_site    rule synth bonds a C(k) it makes to K(c), which K
+#                 declares twice, so a K can carry two C.
+#   repeat_site   N(b) bonds N(b) in a seed, N declares b twice, and the
+#                 pattern lists only one free.
+#   chain_site    U(a) bonds V(b) in a seed, and rule link bonds V(c) to a
+#                 second U: a chain through a molecule of another type.
+#   arrh_center   an Arrhenius rule: B declares a twice, and the rule
+#                 bonds a.
+#   _reverse_rev_flip   the reverse half of rev_flip, whose product
+#                 pattern, its reactant, is MatchOnce; Z(z) bonds Z(z).
+#   hub_both      Hb(p!1).Pb(h!1), the rule changing both: a complex holds
+#                 one Hb but two Pb, one on each of Hb's two p, so either Pb
+#                 can be the one.  Only the walk from Pb, the second
+#                 molecule, finds it.
+#   tag_ctx       Yt(p~0,x!1).Xt(y!1)%t, the rule changing Yt, its rate
+#                 law tagged on Xt: RM counts one per tagged Xt, and a Yt
+#                 holds two, on its two x.
+#   tag_bi        the same as the second of two reactant patterns, where
+#                 the tag is the rate law's second factor.
+#
+# Run: no complex can hold two matches.
+#   free_flip     lists A(b) free, so matches only a lone A.
+#   catalyst      the MatchOnce reactant A(b!+) is context.
+#   whole_delete  deletes the whole species: counted once per complex.
+#   mono_flip     M has no component a bond can reach.
+#   repeat_center the rule changes S(t), which S declares once.
+#   addbond_free  lists G(h) free.
+#   repeat_free   lists both N(b) free.
+#   synth_end     K(c) bonds only C(k), and C has no other bond site.
+#   receptor      R(l) bonds only L(r), and L has no other bond site.
+#   ring_flip     Q's one bond, which rule close makes, is within one Q.
+#   seed_ring     W's one bond, in a seed, is within one W.
+#   multi_mol     X(y!1).Y(x!1,p~0) on a Y bound to two X: the rule changes
+#                 Y(p), and a complex holds one Y, so one placement, however
+#                 many X match.
+#   lr_flip       L(r!1).R(l!1,Y~0): the rule changes R(Y); R(l) bonds only
+#                 L(r), and L has no other site.
+#   lr_unbind     L(r!1).R(l!1) -> L(r) + R(l): the center is on both, and
+#                 a complex holds one of each.
+#   arrh_run      an Arrhenius rule binding Bo(a), which bonds only F(a),
+#                 and F has no other site.
+#   tag_lr        R(l!1,Y~0).L(r!1)%t, the rate law tagged on L: one L per
+#                 complex.
+#   tag_other     MatchOnce on a lone T, the rate law tagged on an Xt of the
+#                 other reactant pattern: the tag is not T's to count.
+#
+# bind, synth, link, close, plain_flip and the forward half of rev_flip
+# carry no MatchOnce; plain_flip is the rule the test marks MatchOnce on
+# the ReactionRule element of a copy of the XML.
+
+begin model
+begin parameters
+    k1   1
+    k2   0.01
+    n0   100
+    Gf   -1
+    phi  0.5
+    Ea0  0.5
+end parameters
+
+begin molecule types
+    A(b,s~0~1)
+    E()
+    T(s~0~1)
+    M(s~0~1)
+    S(b~0~1,b~0~1,t~0~1)
+    X(y)
+    Y(x,x,p~0~1)
+    G(h,s~0~1)
+    H(g,g)
+    K(c,c,s~0~1)
+    C(k,z~0~1)
+    N(b,b,s~0~1)
+    U(a,s~0~1)
+    V(b,c)
+    F(a)
+    B(a,a)
+    Z(z,s~0~1)
+    R(l,Y~0~P)
+    L(r)
+    Q(x,y,s~0~1)
+    W(x,y,s~0~1)
+    J(d,s~0~1)
+    Bo(a)
+    Hb(p,p,s~0~1)
+    Pb(h,s~0~1)
+    Yt(p~0~1,x,x)
+    Xt(y)
+end molecule types
+
+begin seed species
+    A(b!1,s~0).A(b!1,s~0)          n0
+    A(b,s~0)                       n0
+    E()                            1
+    T(s~0)                         n0
+    M(s~0)                         n0
+    S(b~0,b~0,t~0)                 n0
+    Y(x!1,x!2,p~0).X(y!1).X(y!2)   n0
+    G(h,s~0)                       n0
+    H(g,g)                         n0
+    K(c,c,s~0)                     n0
+    N(b!1,b,s~0).N(b!1,b,s~0)      n0
+    U(a!1,s~0).V(b!1,c)            n0
+    U(a,s~0)                       n0
+    F(a)                           n0
+    B(a,a)                         n0
+    Z(z!1,s~0).Z(z!1,s~0)          n0
+    R(l!1,Y~0).L(r!1)              n0
+    Q(x,y,s~0)                     n0
+    W(x!1,y!1,s~0)                 n0
+    J(d!1,s~0).J(d!1,s~0)          n0
+    Bo(a)                          n0
+    Hb(p!1,p!2,s~0).Pb(h!1,s~0).Pb(h!2,s~0)  n0
+    Yt(p~0,x!1,x!2).Xt(y!1).Xt(y!2)  n0
+end seed species
+
+begin energy patterns
+    F(a!1).B(a!1)  Gf
+    F(a!1).Bo(a!1)  Gf
+end energy patterns
+
+begin observables
+    Molecules A1  A(s~1)
+    Molecules M1  M(s~1)
+    Molecules S1  S(t~1)
+    Molecules Xts Xt()
+    Molecules Ls  L()
+end observables
+
+begin functions
+    ftag(t) = k2*Xts(t)
+    fl(t) = k1*Ls(t)
+end functions
+
+begin reaction rules
+    dimer_flip:    {MatchOnce}A(s~0) -> A(s~1)                         k1
+    bimol_dimer:   {MatchOnce}A(s~0) + E() -> A(s~1) + E()             k1
+    wild_flip:     {MatchOnce}A(b!?,s~0) -> A(b!?,s~1)                 k1
+    bound_flip:    {MatchOnce}A(b!+,s~0) -> A(b!+,s~1)                 k1
+    delmols:       {MatchOnce}A(s~1) -> 0                              k2 DeleteMolecules
+    repeat_flip:   {MatchOnce}S(b~0) -> S(b~1)                         k1
+    homodimer:     {MatchOnce}J(d!1,s~0).J(d!1,s~0) -> J(d!1,s~1).J(d!1,s~0)  k1
+    multi_repeat:  {MatchOnce}X(y!1).Y(x!1,x!2).X(y!2) -> X(y!1).Y(x!1,x) + X(y)  k2
+    addbond_site:  {MatchOnce}G(s~0) -> G(s~1)                         k1
+    synth_site:    {MatchOnce}C(z~0) -> C(z~1)                         k1
+    repeat_site:   {MatchOnce}N(b,s~0) -> N(b,s~1)                     k1
+    chain_site:    {MatchOnce}U(s~0) -> U(s~1)                         k1
+    arrh_center:   F(a) + {MatchOnce}B(a) -> F(a!1).B(a!1)             Arrhenius(phi,Ea0)
+    rev_flip:      Z(s~0) <-> {MatchOnce}Z(s~1)                        k1, k1
+    hub_both:      {MatchOnce}Hb(p!1,s~0).Pb(h!1,s~0) -> Hb(p!1,s~1).Pb(h!1,s~1)  k1
+    tag_ctx:       {MatchOnce}Yt(p~0,x!1).Xt(y!1)%t -> Yt(p~1,x!1).Xt(y!1)%t  ftag(t)
+    tag_bi:        E() + {MatchOnce}Yt(p~0,x!1).Xt(y!1)%t -> E() + Yt(p~1,x!1).Xt(y!1)%t  ftag(t)
+
+    free_flip:     {MatchOnce}A(b,s~0) -> A(b,s~1)                     k1
+    catalyst:      {MatchOnce}A(b!+) + T(s~0) -> A(b!+) + T(s~1)       k2
+    whole_delete:  {MatchOnce}A(s~1) -> 0                              k2
+    mono_flip:     {MatchOnce}M(s~0) -> M(s~1)                         k1
+    repeat_center: {MatchOnce}S(b~0,t~0) -> S(b~0,t~1)                 k1
+    addbond_free:  {MatchOnce}G(h,s~0) -> G(h,s~1)                     k1
+    repeat_free:   {MatchOnce}N(b,b,s~0) -> N(b,b,s~1)                 k1
+    synth_end:     {MatchOnce}K(s~0) -> K(s~1)                         k1
+    receptor:      {MatchOnce}R(Y~0) -> R(Y~P)                         k1
+    ring_flip:     {MatchOnce}Q(s~0) -> Q(s~1)                         k1
+    seed_ring:     {MatchOnce}W(s~0) -> W(s~1)                         k1
+    multi_mol:     {MatchOnce}X(y!1).Y(x!1,p~0) -> X(y!1).Y(x!1,p~1)   k1
+    lr_flip:       {MatchOnce}L(r!1).R(l!1,Y~0) -> L(r!1).R(l!1,Y~P)   k1
+    lr_unbind:     {MatchOnce}L(r!1).R(l!1) -> L(r) + R(l)             k2
+    arrh_run:      F(a) + {MatchOnce}Bo(a) -> F(a!1).Bo(a!1)           Arrhenius(phi,Ea0)
+    tag_lr:        {MatchOnce}R(l!1,Y~0).L(r!1)%t -> R(l!1,Y~P).L(r!1)%t  fl(t)
+    tag_other:     {MatchOnce}T(s~0) + Yt(x!1).Xt(y!1)%t -> T(s~1) + Yt(x!1).Xt(y!1)%t  ftag(t)
+
+    bind:          G(h) + H(g) -> G(h!1).H(g!1)                        k2
+    synth:         K(c,s~1) -> K(c!1,s~1).C(k!1,z~0)                   k1
+    link:          V(c) + U(a) -> V(c!1).U(a!1)                        k2
+    close:         Q(x,y) -> Q(x!1,y!1)                                k1
+    plain_flip:    A(s~1) -> A(s~0)                                    k1
+end reaction rules
+end model
+
+begin actions
+writeXML()
+end actions

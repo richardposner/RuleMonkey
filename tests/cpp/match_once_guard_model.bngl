@@ -1,0 +1,57 @@
+# Fixture for tests/cpp/match_once_test.cpp — the runtime side of issue #153.
+# No seed or rule bonds M(b), so a complex holds at most one M and RM runs
+# the MatchOnce rule flip as BNG2 does.  A species added at run time, or a
+# state loaded, that bonds M(b) to M(b) would let a complex hold two
+# matches of it, and is refused.  P(q) carries no MatchOnce reactant:
+# bonding it is fine.
+#
+# W(x) bonded to W(y) within one W is a ring, which holds one W; two W
+# bonded to each other are refused for wflip.
+#
+# Rule join bonds V(c) to J(d).  A species U(a!1).V(b!1,c) alone holds one
+# U, and so does J(d,e!1).U(a!1); but once the session holds both, join
+# can link them into U.V.J.U, two matches of uflip, so the second is
+# refused.
+#
+# match_once_guard_bonded_model.bngl is this model with a seed that bonds
+# M(b); its saved state is the one load_state must refuse here.
+
+begin model
+begin parameters
+    k1   1
+end parameters
+
+begin molecule types
+    M(b,s~0~1)
+    P(q)
+    W(x,y,s~0~1)
+    U(a,s~0~1)
+    V(b,c)
+    J(d,e)
+end molecule types
+
+begin seed species
+    M(b,s~0)   100
+    P(q)       10
+    W(x,y,s~0) 10
+    U(a,s~0)   10
+    V(b,c)     10
+    J(d,e)     10
+end seed species
+
+begin observables
+    Molecules M1  M(s~1)
+    Molecules Mb  M(b!+)
+end observables
+
+begin reaction rules
+    flip:  {MatchOnce}M(s~0) -> M(s~1)  k1
+    wflip: {MatchOnce}W(s~0) -> W(s~1)  k1
+    uflip: {MatchOnce}U(s~0) -> U(s~1)  k1
+    join:  V(c) + J(d) -> V(c!1).J(d!1)  k1
+end reaction rules
+end model
+
+begin actions
+writeXML()
+end actions

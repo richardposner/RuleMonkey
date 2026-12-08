@@ -1,0 +1,166 @@
+# MatchOnce on a reactant the rule transforms, in the shapes RuleMonkey runs
+# (issue #153).
+#
+# BNG2 makes one reaction per species from a MatchOnce reactant, at the first
+# match it finds; RuleMonkey counts one per placement of the rule's reaction
+# center.  The two agree wherever one complex holds at most one placement,
+# and there RuleMonkey runs the rule; elsewhere it refuses it at load
+# (tests/cpp/match_once_test.cpp pins which).  Every rule below is one RM
+# runs, so each column follows BNG2's network:
+#
+#   Lone       `A(b,s~0)` lists A's only bond site free: it flips lone A at k
+#              and never an A of the dimers beside them (Adim stays 0)
+#   Cat        the MatchOnce reactant `Ac(b!+)` is context, on catalyst
+#              dimers: T flips at kcat per dimer, not per match
+#   Whole      `D() -> 0` deletes the whole species: D dimers decay at k
+#   Mol        `R(b~0) -> 0 DeleteMolecules` on R(b~0,b~0): the molecule is
+#              the reaction center, one per molecule however many b match
+#   Center     `S(b~0,t~0)` on S(b~0,b~0,t~0): two matches, one reaction
+#              center, t, which S declares once
+#   NFree      `N(b,b,s~0)` lists both of N's bond sites free: lone N flip,
+#              N in dimers never
+#   Gfree      `G(h,s~0)` lists G(h) free, where rule Bind bonds it as the
+#              run goes: only G not yet bound flips
+#   Bimol      `W(x) + B(a)` binds, the MatchOnce reactant W listing its bond
+#              site free
+#   Synth      `K(c,s~0) -> K(c!1,s~0).C(k!1)` makes a C bound to K, once
+#              per K
+#   Mono       `M(s~0)` on a type with no bond site at all
+#   Rec        `Rec(Y~0)` on receptors bound to a ligand: Rec(l) bonds only
+#              Lig(r), and Lig has no other site, so a complex holds one Rec
+#   Hub        `Hub(s~0)` on a Hub bound at both of its p sites, each to an
+#              Sp with no other site: one Hub per complex
+#   Ring       `Q(s~0)`, where rule Close bonds Q(x) to Q(y) within one Q:
+#              a ring holds one Q
+#   SeedRing   `Rg(s~0)` on seeds whose one bond is within one Rg
+#   LR         `Lc(r!1).Rk(l!1,Y~0)`, two molecules: the rule changes Rk(Y),
+#              and a complex holds one Rk
+#   XY         `Xa(y!1).Ya(x!1,p~0)` on a Ya bound to two Xa: two matches,
+#              one placement of the center, Ya(p)
+#   Off        `Lu(r!1).Ru(l!1) -> Lu(r) + Ru(l)`: the center is on both, and
+#              a complex holds one of each
+#   Tag        `Rt(l!1,Y~0).Lt(r!1)%t`, a local rate law tagged on Lt: RM
+#              counts one instance per tagged Lt, and a complex holds one
+#
+# MatchOnce changes nothing in BNG2's network for any of these shapes, which
+# is why RM may run them: the network is the one the same rules give without
+# it.  So a column here would read the same had RM ignored the attribute;
+# what the suite pins is that RM runs each shape, and runs it at BNG2's rate.
+begin model
+begin parameters
+  N     2000
+  Nc    20
+  k     1.0e-3
+  kcat  5.0e-5
+  kon   5.0e-7
+end parameters
+begin molecule types
+  A(b,s~0~1)
+  Ac(b)
+  T(s~0~1)
+  D(b)
+  R(b~0~1,b~0~1)
+  S(b~0~1,b~0~1,t~0~1)
+  N(b,b,s~0~1)
+  G(h,s~0~1)
+  H(g)
+  W(x)
+  B(a)
+  K(c,s~0~1)
+  C(k)
+  M(s~0~1)
+  Rec(l,Y~0~P)
+  Lig(r)
+  Hub(p,p,s~0~1)
+  Sp(h)
+  Q(x,y,s~0~1)
+  Rg(x,y,s~0~1)
+  Lc(r)
+  Rk(l,Y~0~P)
+  Xa(y)
+  Ya(x,x,p~0~1)
+  Lu(r)
+  Ru(l)
+  Rt(l,Y~0~P)
+  Lt(r)
+end molecule types
+begin seed species
+  A(b,s~0)                       N
+  A(b!1,s~0).A(b!1,s~0)          N
+  Ac(b!1).Ac(b!1)                Nc
+  T(s~0)                         N
+  D(b!1).D(b!1)                  N
+  R(b~0,b~0)                     N
+  S(b~0,b~0,t~0)                 N
+  N(b,b,s~0)                     N
+  N(b!1,b,s~0).N(b!1,b,s~0)      N
+  G(h,s~0)                       N
+  H(g)                           N
+  W(x)                           N
+  B(a)                           N
+  K(c,s~0)                       N
+  M(s~0)                         N
+  Rec(l!1,Y~0).Lig(r!1)          N
+  Hub(p!1,p!2,s~0).Sp(h!1).Sp(h!2)  N
+  Q(x,y,s~0)                     N
+  Rg(x!1,y!1,s~0)                N
+  Lc(r!1).Rk(l!1,Y~0)            N
+  Ya(x!1,x!2,p~0).Xa(y!1).Xa(y!2)  N
+  Lu(r!1).Ru(l!1)                N
+  Rt(l!1,Y~0).Lt(r!1)            N
+end seed species
+begin observables
+  Molecules Lone    A(b,s~1)
+  Molecules Adim    A(b!+,s~1)
+  Molecules Cat     T(s~1)
+  Molecules Whole   D()
+  Molecules Mol     R()
+  Molecules Center  S(t~1)
+  Molecules NFree   N(s~1)
+  Molecules Ndim    N(b!+,s~1)
+  Molecules Gfree   G(s~1)
+  Molecules Gbound  G(h!+)
+  Molecules Bimol   W(x!+)
+  Molecules Synth   C()
+  Molecules Mono    M(s~1)
+  Molecules Rec     Rec(Y~P)
+  Molecules Hub     Hub(s~1)
+  Molecules Ring    Q(s~1)
+  Molecules Closed  Q(x!1,y!1)
+  Molecules SeedRing Rg(s~1)
+  Molecules LR      Rk(Y~P)
+  Molecules XY      Ya(p~1)
+  Molecules Off     Ru(l)
+  Molecules Tag     Rt(Y~P)
+  Molecules Lts     Lt()
+end observables
+begin functions
+  ft(t) = k*Lts(t)
+end functions
+begin reaction rules
+  Lone:    {MatchOnce}A(b,s~0) -> A(b,s~1)                  k
+  Cat:     {MatchOnce}Ac(b!+) + T(s~0) -> Ac(b!+) + T(s~1)  kcat
+  Whole:   {MatchOnce}D() -> 0                              k
+  Mol:     {MatchOnce}R(b~0) -> 0                           k DeleteMolecules
+  Center:  {MatchOnce}S(b~0,t~0) -> S(b~0,t~1)              k
+  NFree:   {MatchOnce}N(b,b,s~0) -> N(b,b,s~1)              k
+  Gfree:   {MatchOnce}G(h,s~0) -> G(h,s~1)                  k
+  Bind:    G(h) + H(g) -> G(h!1).H(g!1)                     kon
+  Bimol:   {MatchOnce}W(x) + B(a) -> W(x!1).B(a!1)          kon
+  Synth:   {MatchOnce}K(c,s~0) -> K(c!1,s~0).C(k!1)         k
+  Mono:    {MatchOnce}M(s~0) -> M(s~1)                      k
+  Rec:     {MatchOnce}Rec(Y~0) -> Rec(Y~P)                  k
+  Hub:     {MatchOnce}Hub(s~0) -> Hub(s~1)                  k
+  Close:   Q(x,y) -> Q(x!1,y!1)                             k
+  Ring:    {MatchOnce}Q(s~0) -> Q(s~1)                      k
+  SeedRing: {MatchOnce}Rg(s~0) -> Rg(s~1)                   k
+  LR:      {MatchOnce}Lc(r!1).Rk(l!1,Y~0) -> Lc(r!1).Rk(l!1,Y~P)  k
+  XY:      {MatchOnce}Xa(y!1).Ya(x!1,p~0) -> Xa(y!1).Ya(x!1,p~1)  k
+  Off:     {MatchOnce}Lu(r!1).Ru(l!1) -> Lu(r) + Ru(l)      k
+  Tag:     {MatchOnce}Rt(l!1,Y~0).Lt(r!1)%t -> Rt(l!1,Y~P).Lt(r!1)%t  ft(t)
+end reaction rules
+end model
+begin actions
+  generate_network({overwrite=>1})
+  simulate({method=>"ode",t_end=>500,n_steps=>2})
+end actions

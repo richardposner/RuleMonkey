@@ -5219,37 +5219,12 @@ struct Engine::Impl {
 
   // --- Initialization ---
 
-  // Build a mapping from species-XML component index to MoleculeType component
-  // index for a single molecule.  Handles duplicate component names by matching
-  // the N-th occurrence in the species to the N-th occurrence in the type.
-  static std::vector<int> build_comp_mapping(const SpeciesInitMol& sim, const MoleculeType& mtype) {
-    std::vector<int> mapping(sim.comp_states.size(), -1);
-    std::unordered_map<std::string, int> name_count;
-
-    for (int ci = 0; ci < static_cast<int>(sim.comp_states.size()); ++ci) {
-      auto& cname = sim.comp_states[ci].first;
-      int const occurrence = name_count[cname]++;
-
-      int found = 0;
-      for (int mi = 0; mi < static_cast<int>(mtype.components.size()); ++mi) {
-        if (mtype.components[mi].name == cname) {
-          if (found == occurrence) {
-            mapping[ci] = mi;
-            break;
-          }
-          ++found;
-        }
-      }
-    }
-    return mapping;
-  }
-
   // One seed species with every per-copy decision already made: which
   // molecule types to create, which component slots to set to which
   // state index, and which component slots to bond.  Everything here is
   // a function of the SpeciesInit and the model alone, so it is the same
   // for all `count` copies — resolving it per copy is what made
-  // `build_comp_mapping` (an unordered_map keyed by component name,
+  // `seed_component_mapping` (an unordered_map keyed by component name,
   // built and thrown away per molecule) about a sixth of session build
   // on a million-molecule pool (issue #67).
   struct SeedTemplate {
@@ -5288,7 +5263,7 @@ struct Engine::Impl {
     for (const auto& sim : si.molecules) {
       const auto& mtype = model.molecule_types[sim.type_index];
       auto const n_type_comps = static_cast<int>(mtype.components.size());
-      auto cmap = build_comp_mapping(sim, mtype);
+      auto cmap = seed_component_mapping(sim, mtype);
 
       SeedTemplate::Mol m;
       m.type_index = sim.type_index;
@@ -13330,6 +13305,33 @@ long Engine::total_complex_count() const {
     if (!cx.second.empty())
       ++n;
   return n;
+}
+
+std::vector<std::array<int, 4>> Engine::intermolecular_bonds() const {
+  std::set<std::array<int, 4>> seen;
+  const auto& pool = impl_->pool;
+  for (int m = 0; m < pool.molecule_count(); ++m) {
+    const auto& mol = pool.molecule(m);
+    if (!mol.active)
+      continue;
+    for (int c = 0; c < static_cast<int>(mol.comp_ids.size()); ++c) {
+      int const partner = pool.component(mol.comp_ids[c]).bond_partner;
+      if (partner < 0)
+        continue;
+      int const pm = pool.mol_of_comp(partner);
+      if (pm == m)
+        continue;
+      const auto& other = pool.molecule(pm);
+      auto const it = std::find(other.comp_ids.begin(), other.comp_ids.end(), partner);
+      if (it == other.comp_ids.end())
+        continue;
+      std::array<int, 4> a{mol.type_index, c, other.type_index,
+                           static_cast<int>(it - other.comp_ids.begin())};
+      std::array<int, 4> const b{a[2], a[3], a[0], a[1]};
+      seen.insert(std::min(a, b));
+    }
+  }
+  return {seen.begin(), seen.end()};
 }
 
 // --- Pattern-keyed species methods (issue #9 §1) ---------------------------

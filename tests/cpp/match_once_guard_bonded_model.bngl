@@ -1,0 +1,45 @@
+# Fixture for tests/cpp/match_once_test.cpp (issue #153):
+# match_once_guard_model.bngl with a seed that bonds M(b).  RM reports the
+# MatchOnce rule flip at load here, and a state saved from this model is
+# the one match_once_guard_model must refuse to load.
+
+begin model
+begin parameters
+    k1   1
+end parameters
+
+begin molecule types
+    M(b,s~0~1)
+    P(q)
+    W(x,y,s~0~1)
+    U(a,s~0~1)
+    V(b,c)
+    J(d,e)
+end molecule types
+
+begin seed species
+    M(b,s~0)   100
+    M(b!1,s~0).M(b!1,s~0)   10
+    P(q)       10
+    W(x,y,s~0) 10
+    U(a,s~0)   10
+    V(b,c)     10
+    J(d,e)     10
+end seed species
+
+begin observables
+    Molecules M1  M(s~1)
+    Molecules Mb  M(b!+)
+end observables
+
+begin reaction rules
+    flip:  {MatchOnce}M(s~0) -> M(s~1)  k1
+    wflip: {MatchOnce}W(s~0) -> W(s~1)  k1
+    uflip: {MatchOnce}U(s~0) -> U(s~1)  k1
+    join:  V(c) + J(d) -> V(c!1).J(d!1)  k1
+end reaction rules
+end model
+
+begin actions
+writeXML()
+end actions
