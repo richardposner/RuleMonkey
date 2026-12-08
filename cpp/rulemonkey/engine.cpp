@@ -4254,12 +4254,20 @@ struct Engine::Impl {
   // Scratch for product_constraints_hold, kept between events so that each
   // copy reuses the last one's buffers: the post-event graph, and each pool
   // molecule's place in it (an index, or kPostDeleted), valid where
-  // post_stamp holds the current post_epoch.
+  // post_stamp holds the current post_epoch; then the pool molecules copied,
+  // the complexes they came from, the bonds the rule breaks (as ordered
+  // pairs of components), and the molecules it adds (product-pattern
+  // molecule, post molecule).  A rule names a handful of each, so the last
+  // three are searched linearly.
   static constexpr int kPostDeleted = -2;
   mutable PostGraph post_graph{model};
   mutable std::vector<int> post_index;
   mutable std::vector<uint64_t> post_stamp;
   mutable uint64_t post_epoch = 0;
+  mutable std::vector<int> post_kept;
+  mutable std::vector<int> post_cx;
+  mutable std::vector<std::pair<int, int>> post_broken;
+  mutable std::vector<std::pair<int, int>> post_added;
 
   // Incremental observable tracking.  Originally molecules-only, extended
   // to Species observables in the record_at Step 2 sprint.
@@ -10485,7 +10493,8 @@ struct Engine::Impl {
     };
 
     // What the rule removes: the molecules it deletes, and the bonds it breaks.
-    std::set<std::pair<int, int>> broken;
+    auto& broken = post_broken;
+    broken.clear();
     for (const auto& op : rule.operations) {
       if (op.type == OpType::DeleteMolecule) {
         int const pi = op.delete_pattern_mol_idx;
@@ -10502,7 +10511,7 @@ struct Engine::Impl {
         int const ca = matched_comp(op.comp_flat_a);
         int const cb = (ca >= 0) ? pool.component(ca).bond_partner : -1;
         if (cb >= 0)
-          broken.insert({std::min(ca, cb), std::max(ca, cb)});
+          broken.emplace_back(std::min(ca, cb), std::max(ca, cb));
       }
     }
 
@@ -10510,8 +10519,10 @@ struct Engine::Impl {
     // states, then the bonds the rule keeps between them.
     PostGraph& post = post_graph;
     post.clear();
-    std::vector<int> kept;
-    std::vector<int> copied_cx; // the match names a handful of molecules
+    auto& kept = post_kept;
+    auto& copied_cx = post_cx; // the match names a handful of molecules
+    kept.clear();
+    copied_cx.clear();
     for (int const mid : match.mol_ids) {
       if (mid < 0)
         continue;
@@ -10549,7 +10560,9 @@ struct Engine::Impl {
     for (int const m : kept) {
       for (int const cid : pool.molecule(m).comp_ids) {
         int const partner = pool.component(cid).bond_partner;
-        if (partner < 0 || broken.count({std::min(cid, partner), std::max(cid, partner)}) != 0)
+        if (partner < 0 || std::find(broken.begin(), broken.end(),
+                                     std::make_pair(std::min(cid, partner),
+                                                    std::max(cid, partner))) != broken.end())
           continue;
         int const here = comp_in_post(cid);
         int const there = comp_in_post(partner);
@@ -10559,12 +10572,14 @@ struct Engine::Impl {
     }
 
     // The rule's own changes.
-    std::unordered_map<int, int> added; // product-pattern molecule -> post molecule
+    auto& added = post_added; // (product-pattern molecule, post molecule)
+    added.clear();
     auto post_comp = [&](int flat, int product_mol, int product_comp) {
       int const cid = matched_comp(flat);
       if (cid >= 0)
         return comp_in_post(cid);
-      auto it = added.find(product_mol);
+      auto it = std::find_if(added.begin(), added.end(),
+                             [&](const std::pair<int, int>& a) { return a.first == product_mol; });
       if (it == added.end() || product_comp < 0)
         return -1;
       const auto& comps = post.molecule(it->second).comp_ids;
@@ -10599,7 +10614,7 @@ struct Engine::Impl {
             post.set_state(comps[ci], si);
         }
         if (op.add_product_mol_idx >= 0)
-          added[op.add_product_mol_idx] = pm;
+          added.emplace_back(op.add_product_mol_idx, pm);
         break;
       }
       case OpType::DeleteBond:
