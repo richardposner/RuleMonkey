@@ -498,6 +498,24 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/error_paths_malformed.xml
 )
 
+# A rule operation that names nothing its rule holds (a site, molecule or
+# state of no pattern of the rule, a product molecule the rule does not add,
+# or no operation at all) is refused at load as malformed XML, as is the
+# state "?" BNG2 writes for a product `~?`.  The loader used to drop it, in
+# whole or in part, and run the rule doing other than the XML said, or index
+# component -1, or end the run with "vector".  Pins that BNG2's own XML loads
+# and runs, that each kind of edit is refused with a message naming the
+# rule, the operation and the id, and that PLUS, MINUS and ChangeCompartment
+# still load.
+add_executable(malformed_operations_test cpp/malformed_operations_test.cpp)
+target_link_libraries(malformed_operations_test PRIVATE rulemonkey)
+
+add_test(
+    NAME malformed_operations_test
+    COMMAND malformed_operations_test ${_rulemonkey_test_dir}/cpp/malformed_operations_model.xml
+            ${_rulemonkey_test_dir}/cpp/malformed_operations_label_model.xml
+)
+
 # A rate law that evaluates negative, NaN or infinite is refused (issue
 # #147), as BioNetGen's stochastic simulators refuse a negative rate; it used
 # to be clamped to 0 with one warning.  Pins the refusal from run(),
@@ -997,8 +1015,11 @@ if(TARGET rm_driver)
         NAME rm_driver_refuses_compartments
         COMMAND rm_driver ${_rulemonkey_test_dir}/cpp/compartment_model.xml 1 2 1
     )
+    # The message alone would pass a run that only warned, so the run's
+    # table must not appear either.
     set_tests_properties(rm_driver_refuses_compartments PROPERTIES
-        PASS_REGULAR_EXPRESSION "Compartments declared")
+        PASS_REGULAR_EXPRESSION "Compartments declared"
+        FAIL_REGULAR_EXPRESSION "Tcp")
 
     # …and --ignore-unsupported runs it, well mixed.
     add_test(

@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -45,11 +46,16 @@ int main(int argc, char* argv[]) {
     return 2;
   }
 
+  // Fixtures the loader refuses as malformed XML, by design.  The test that
+  // uses each one checks the refusal.
+  const std::set<std::string> refused_at_load = {"malformed_operations_label_model.xml"};
+
   // Deterministic order: directory iteration order is unspecified.
   std::vector<std::string> xmls;
   std::error_code ec;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(argv[1], ec)) {
-    if (entry.is_regular_file() && entry.path().extension() == ".xml")
+    if (entry.is_regular_file() && entry.path().extension() == ".xml" &&
+        refused_at_load.count(entry.path().filename().string()) == 0)
       xmls.push_back(entry.path().string());
   }
   if (ec) {
