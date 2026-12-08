@@ -358,12 +358,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - a `StateChange` to the state `?`, for a product component written `~?`
     where the reactant gives it none (`A(s~0) -> A(s~?)`, `A(s) ->
     A(s~?)`). BNG2's network then holds species in the state `?`, which the
-    type does not declare; NFsim 2.0.1 exits on the XML; RuleMonkey ran it
-    leaving the component in no state.
+    type does not declare (RuleWorld/bionetgen#368); NFsim 2.0.1 exits on
+    the XML; RuleMonkey ran it leaving the component in no state.
   - an `AddBond` naming, by its product id, a component the product lists
     and its labeled reactant does not, or lists fewer of (`A%1(x) + B(a) ->
-    A%1(x,y!1).B(a!1)`). BNG2's network binds `A(x)` instead, NFsim 2.0.1
-    exits on the XML, and RuleMonkey bonded nothing.
+    A%1(x,y!1).B(a!1)`). BNG2's network binds `A(x)` instead
+    (RuleWorld/bionetgen#369), NFsim 2.0.1 exits on the XML, and RuleMonkey
+    bonded nothing.
 
   New test `malformed_operations_test` edits each kind of operation of a
   model BNG2 wrote, and loads BNG2's XML of the labeled rule; it fails on

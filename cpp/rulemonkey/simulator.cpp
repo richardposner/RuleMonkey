@@ -2801,7 +2801,8 @@ Model load_model(const std::string& xml_path,
                         rule.reactant_mol_to_product_mol.end(),
                         mol) != rule.reactant_mol_to_product_mol.end())
             // BNG2 writes this for `A%1(x) + B(a) -> A%1(x,y!1).B(a!1)`, and
-            // its network binds A(x), the component the reactant names.
+            // its network binds A(x), the component the reactant names
+            // (RuleWorld/bionetgen#369).
             return "names " + pm.type_name + "(" + pm.components[comp].name +
                    "), which the product lists and its labeled reactant does not (or lists "
                    "fewer of): BNG2 writes this for a rule such as A%1(x) + B(a) -> "
@@ -2844,7 +2845,7 @@ Model load_model(const std::string& xml_path,
               // BNG2 writes this for a product component written `s~?` where
               // the reactant writes `s` or `s~u`, not `s~?`, and its network
               // then holds species whose component is in the state "?",
-              // which the type does not declare.
+              // which the type does not declare (RuleWorld/bionetgen#368).
               throw bad_op(opn, attrs,
                            "sets " + comp_text +
                                " to no declared state: BNG2 writes this for a product "

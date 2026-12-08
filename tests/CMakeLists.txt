@@ -528,12 +528,12 @@ add_test(
 # A rule operation that names nothing its rule holds (a site, molecule or
 # state of no pattern of the rule, a product molecule the rule does not add,
 # or no operation at all) is refused at load as malformed XML, as is the
-# state "?" BNG2 writes for a product `~?`.  The loader used to drop it, in
-# whole or in part, and run the rule doing other than the XML said, or index
-# component -1, or end the run with "vector".  Pins that BNG2's own XML loads
-# and runs, that each kind of edit is refused with a message naming the
-# rule, the operation and the id, and that PLUS, MINUS and ChangeCompartment
-# still load.
+# state "?" BNG2 writes for a product `~?` (RuleWorld/bionetgen#368).  The
+# loader used to drop it, in whole or in part, and run the rule doing other
+# than the XML said, or index component -1, or end the run with "vector".
+# Pins that BNG2's own XML loads and runs, that each kind of edit is refused
+# with a message naming the rule, the operation and the id, and that PLUS,
+# MINUS and ChangeCompartment still load.
 add_executable(malformed_operations_test cpp/malformed_operations_test.cpp)
 target_link_libraries(malformed_operations_test PRIVATE rulemonkey)
 
