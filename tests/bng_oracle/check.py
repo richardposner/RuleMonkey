@@ -35,7 +35,9 @@ REF_DIR = os.path.join(SUITE_DIR, "reference")
 # handful of seeds already separates by tens of sigma; for context_sampler it
 # is a 34% shift on 8 molecules, which needs a few hundred.  flags: extra
 # rm_driver arguments, after the seed; BNG2's reference takes none, since its
-# network has no switch.  Leave it out to run RuleMonkey as shipped.
+# network has no switch.  Leave it out to run RuleMonkey as shipped.  z: the
+# model's own threshold, in place of Z_THRESHOLD; leave it out for the
+# default.
 MODELS = {
     "context_symmetry": {"t_end": 2000, "n_steps": 2, "seeds": 24},
     "context_sampler": {"t_end": 500, "n_steps": 5, "seeds": 400},
@@ -51,6 +53,12 @@ MODELS = {
     "arrhenius_context_bind": {"t_end": 60, "n_steps": 2, "seeds": 48},
     "context_remote_move": {"t_end": 100, "n_steps": 2, "seeds": 96},
     "product_split_rings": {"t_end": 5, "n_steps": 2, "seeds": 24},
+    "delete_split": {"t_end": 0.5, "n_steps": 2, "seeds": 96, "z": 4.0},
+    "delete_gone": {"t_end": 0.5, "n_steps": 2, "seeds": 96, "z": 4.0},
+    "reactant_constraints": {"t_end": 2, "n_steps": 2, "seeds": 96, "z": 4.0},
+    "constraint_embedding": {"t_end": 2, "n_steps": 2, "seeds": 96, "z": 4.0},
+    "include_or": {"t_end": 2, "n_steps": 2, "seeds": 96, "z": 4.0},
+    "product_constraints": {"t_end": 2, "n_steps": 2, "seeds": 96, "z": 4.0},
 }
 
 Z_THRESHOLD = 6.0
@@ -132,7 +140,7 @@ def check_model(driver: str, model: str, spec: dict) -> tuple[bool, str]:
                     f"{name} @ t={ref_mean[ti][0]:g}: rm {mean:.4g} +/- {rm_sem:.3g} "
                     f"vs bng {ref_mean[ti][ci]:.4g} +/- {ref_sem[ti][ci]:.3g}",
                 )
-    return worst[0] <= Z_THRESHOLD, f"max z {worst[0]:.2f}  [{worst[1]}]"
+    return worst[0] <= spec.get("z", Z_THRESHOLD), f"max z {worst[0]:.2f}  [{worst[1]}]"
 
 
 def main() -> int:

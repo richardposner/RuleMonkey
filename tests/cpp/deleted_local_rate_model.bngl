@@ -1,0 +1,35 @@
+# Fixture for deleted_local_rate_test: a local-rate rule over molecules
+# another rule deletes.  Each A is deleted at kdel and, while it lasts, flips
+# at f(x) = k1*Aloc(x), its own complex's count of A -- 1, since every A is a
+# monomer.  The two channels are independent per molecule, so at time t
+#
+#   A(s~1) is Binomial(N, exp(-kdel*t)*(1 - exp(-k1*t)))
+#   A()    is Binomial(N, exp(-kdel*t))
+begin model
+begin parameters
+  N    1000
+  kdel 5
+  k1   1
+end parameters
+begin molecule types
+  A(s~0~1)
+end molecule types
+begin seed species
+  A(s~0) N
+end seed species
+begin observables
+  Molecules A1   A(s~1)
+  Molecules Atot A()
+  Molecules Aloc A()
+end observables
+begin functions
+  f(x) = k1*Aloc(x)
+end functions
+begin reaction rules
+  Rdel: A() -> 0  kdel DeleteMolecules
+  Rloc: %x:A(s~0) -> %x:A(s~1)  f(x)
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

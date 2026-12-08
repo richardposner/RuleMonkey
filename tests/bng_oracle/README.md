@@ -63,6 +63,12 @@ and free C, that deplete together.
 | `arrhenius_rt` | ode | **A parameter named `RT` is ordinary** (issue #107): energies in kJ/mol, divided by the model's own `RT` where they are used, as BNG2's `Models2/energy_example1.bngl` does. The same rates as `arrhenius_formula`'s reversible rule and bond-breaking rule. |
 | `arrhenius_context` | ode | **Arrhenius rules whose energy patterns or reactant context the load-time expansion cannot price** (issue #109), run on the exact path, with dG counted at each firing. Unidirectional unbinding of seeded complexes, one column pair per shape: a state in a pattern; a site it requires free; wildcard bonds only; a `!+` and a context bond on a second site named like the reaction site; a context site with two partners, one of them made only by a rule; context two bonds out; two context bonds; a context site declared twice; a `!?` BNG2 counts twice; a ring opened by a rule written with `.`; and a state, a third molecule and a free site in the rule's own reactant pattern. RuleMonkey 3.11.0 missed the issue's eight cases by 48-52 standard errors. |
 | `arrhenius_context_bind` | ssa | **The same for reversible binding**, both halves on the exact path, phi = 0.35: cooperativity across the bond, favourable and not, where the rate is not a product of the two sides'; wildcard bonds only; the pair named twice on a trivalent molecule; a state and a free site in a pattern; and a state and a bond in the rule's own reactant pattern. The bond is weak, so a third of each pool binds and every energy moves its columns. |
+| `delete_split` | ode | **A molecule deleted out of a complex splits it** (issue #148). Deleting the middle of a chain leaves two complexes, so a rule with a `.` between two molecules (`A(s~0).B(t~0)`) must lose every match that now spans them. RuleMonkey 3.13.0 left those matches counted and fired the rule on molecules in different complexes: A1(0.5) read 1312, 1256 and 1263 at seeds 1-3, for BNG2's 788. And a complex that shrinks without coming apart: its `.` matches drop with each molecule deleted from it, on a molecule beyond the deleted one's neighbours too, where RuleMonkey 3.13.0 read P1(0.5) 602, for 532. |
+| `delete_gone` | ode | **A deleted molecule leaves no count behind** (issue #148). A rule that deletes molecules with `DeleteMolecules` and keeps the rest; one that deletes without the keyword; and a `.` rule beside them. RuleMonkey 3.13.0 kept the deleted Y's rows: Ytot(0.5) read 1000, for BNG2's 82. |
+| `reactant_constraints` | ode | **`include_reactants` and `exclude_reactants` test the reactant species** (issue #149): the whole complex the reactant pattern matched, not its first molecule. An include and an exclude on a partner bound to the reactant molecule, and an include on one two bonds away. RuleMonkey 3.13.0 never fired the includes and never excluded. |
+| `constraint_embedding` | ode | **A constraint pattern of several molecules is one embedding.** A bonded pattern (`B(e!1).E(b!1)`) and a `.` pattern (`B2(t~1).E2()`), each on species where the pattern's molecules are all present but not as the pattern joins them. RuleMonkey 3.13.0 dropped the constraint pattern's bonds at load and matched its molecules one at a time. |
+| `include_or` | ode | **The patterns of one constraint list are alternatives.** `include_reactants(1,Bi,Ei)` fires on a species holding either; RuleMonkey 3.13.0 required both, and so never fired. The same list as an exclude, which was right either way, as a control. |
+| `product_constraints` | ode | **`include_products` and `exclude_products` test the product species, after the event.** A state the rule writes, a split that takes the excluded molecule away or leaves it, a molecule and a bond the rule adds, a bond it makes inside a complex (a two-molecule constraint pattern), and a molecule it deletes. RuleMonkey 3.13.0 tested one reactant molecule before the event, and got all five wrong. |
 
 ## Running
 
@@ -81,7 +87,12 @@ worth committing; that one guards the default `+` on rings.
 A model's entry in `check.py`'s `MODELS` may carry `"flags"`, extra
 `rm_driver` arguments passed after the seed. BNG2's reference takes none, as
 its network has no switch. No model sets it today, so every model runs
-RuleMonkey's defaults.
+RuleMonkey's defaults. It may also carry `"z"`, its own pass threshold in
+place of the default 6. The deletion and constraint models use 4, and run
+96 seeds so that a correct engine clears 4 standard errors with room to
+spare: at 24 seeds the estimated standard error widens the tail enough
+that one cell in a hundred-odd could cross 4 by chance on a platform whose
+trajectories differ.
 
 ## Regenerating
 

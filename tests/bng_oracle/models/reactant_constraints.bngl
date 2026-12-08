@@ -1,0 +1,64 @@
+# include_reactants and exclude_reactants test the reactant SPECIES
+# (issue #149).
+#
+# BNG2 applies a reactant constraint to each species the reactant pattern
+# could match, before it looks for the pattern in it (RxnRule::find_embeddings:
+# isomorphicToSubgraph of the constraint into the species graph).  So
+# `include_reactants(1,B)` lets the rule act on an A only if A's complex holds
+# a B somewhere, and `exclude_reactants(1,B)` only if it holds none.
+# RuleMonkey tested the constraint against the reactant pattern's first
+# molecule alone, the A, where a B can never be: the include never fired, and
+# the exclude never excluded.
+#
+# Every A starts at s~0 and the rule flips it at k1 when the constraint
+# allows, so a flipping pool reads 1000*(1-exp(-k1*t)) and a blocked one
+# stays 0.  Each channel is linear, so the BNG2 ODE is the mean of the SSA.
+#
+#   Inc   `include_reactants(1,Bi)` on Ai.Bi (flips) and Ai.Ei (blocked).
+#         Issue #149's model: IB(2) read 0 at seeds 1-3, for BNG2's 865.
+#   Exc   `exclude_reactants(1,Bx)` on Ax.Bx (blocked) and Ax.Ex (flips).
+#         XB(2) read 882, 868 and 860 at seeds 1-3, for BNG2's 0.
+#   Far   `include_reactants(1,Bf)` with the Bf two bonds from the A, on
+#         Af.Lf.Bf (flips) and Af.Lf.Ef (blocked): the species, not the
+#         neighbourhood.  FB(2) read 0.
+begin model
+begin parameters
+  k1 1
+end parameters
+begin molecule types
+  Ai(c,s~0~1)
+  Bi(c)
+  Ei(c)
+  Ax(c,s~0~1)
+  Bx(c)
+  Ex(c)
+  Af(c,s~0~1)
+  Lf(a,b)
+  Bf(l)
+  Ef(l)
+end molecule types
+begin seed species
+  Ai(c!1,s~0).Bi(c!1)  1000
+  Ai(c!1,s~0).Ei(c!1)  1000
+  Ax(c!1,s~0).Bx(c!1)  1000
+  Ax(c!1,s~0).Ex(c!1)  1000
+  Af(c!1,s~0).Lf(a!1,b!2).Bf(l!2)  1000
+  Af(c!1,s~0).Lf(a!1,b!2).Ef(l!2)  1000
+end seed species
+begin observables
+  Molecules IB Ai(c!1,s~1).Bi(c!1)
+  Molecules IE Ai(c!1,s~1).Ei(c!1)
+  Molecules XB Ax(c!1,s~1).Bx(c!1)
+  Molecules XE Ax(c!1,s~1).Ex(c!1)
+  Molecules FB Af(c!1,s~1).Lf(a!1,b!2).Bf(l!2)
+  Molecules FE Af(c!1,s~1).Lf(a!1,b!2).Ef(l!2)
+end observables
+begin reaction rules
+  Rinc: Ai(s~0) -> Ai(s~1)  k1  include_reactants(1,Bi)
+  Rexc: Ax(s~0) -> Ax(s~1)  k1  exclude_reactants(1,Bx)
+  Rfar: Af(s~0) -> Af(s~1)  k1  include_reactants(1,Bf)
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

@@ -1,0 +1,66 @@
+# A constraint pattern with several molecules is ONE pattern.
+#
+# BNG2 tests a reactant constraint by embedding the whole constraint pattern
+# in the reactant species (RxnRule::find_embeddings, isomorphicToSubgraph):
+# `include_reactants(1,B(e!1).E(b!1))` asks for a B bound to an E, and
+# `exclude_reactants(1,B2(t~1).E2())` for a B2 in t~1 and an E2 in the same
+# species.  RuleMonkey lost the pattern twice over.  The loader parsed a
+# constraint pattern without the map that resolves its bonds, so the bond
+# was dropped, silently; and the engine tried each molecule of the pattern
+# on its own and took any one match as a match of the pattern: a B bound to
+# anything, or an E2 next to a B2 in t~0.
+#
+# Every A starts at s~0 and the rule flips it at k1 when the constraint
+# allows, so a flipping pool reads 1000*(1-exp(-k1*t)) and a blocked one
+# stays 0.  Each channel is linear, so the BNG2 ODE is the mean of the SSA.
+#
+#   Bond   `include_reactants(1,B(e!1).E(b!1))` on
+#            A.B.E     the B bound to the E: flips      (BondBE)
+#            A.B.X.E   B and E both bound, to the X
+#                      between them: blocked            (BondBXE)
+#   Dot    `exclude_reactants(1,B2(t~1).E2())` on
+#            A2.B2(t~1).E2   both there: blocked        (DotBoth)
+#            A2.B2(t~1)      no E2: flips               (DotNoE)
+#            A2.B2(t~0).E2   the B2 in t~0: flips       (DotT0)
+#
+# RuleMonkey 3.13 tested only the A itself, where no B or E is ever found:
+# BondBE(2) read 0 at seeds 1-3, for BNG2's 865, and DotBoth(2) read 847,
+# 855 and 863, for BNG2's 0.  Testing each molecule of the pattern across
+# the species instead, as #149's fix does on its own, flips A.B.X.E
+# (BondBXE(2) 861, 867, 864, for 0) and blocks the two A2 pools that should
+# flip (DotNoE(2) and DotT0(2) 0, for 865).
+begin model
+begin parameters
+  k1 1
+end parameters
+begin molecule types
+  A(c,s~0~1)
+  B(a,e)
+  X(b,e)
+  E(b)
+  A2(c,s~0~1)
+  B2(a,e,t~0~1)
+  E2(b)
+end molecule types
+begin seed species
+  A(c!1,s~0).B(a!1,e!2).E(b!2)  1000
+  A(c!1,s~0).B(a!1,e!2).X(b!2,e!3).E(b!3)  1000
+  A2(c!1,s~0).B2(a!1,e!2,t~1).E2(b!2)  1000
+  A2(c!1,s~0).B2(a!1,e,t~1)  1000
+  A2(c!1,s~0).B2(a!1,e!2,t~0).E2(b!2)  1000
+end seed species
+begin observables
+  Molecules BondBE   A(c!1,s~1).B(a!1,e!2).E(b!2)
+  Molecules BondBXE  A(c!1,s~1).B(a!1,e!2).X(b!2)
+  Molecules DotBoth  A2(c!1,s~1).B2(a!1,e!+,t~1)
+  Molecules DotNoE   A2(c!1,s~1).B2(a!1,e,t~1)
+  Molecules DotT0    A2(c!1,s~1).B2(a!1,t~0)
+end observables
+begin reaction rules
+  Rbond: A(s~0) -> A(s~1)  k1  include_reactants(1,B(e!1).E(b!1))
+  Rdot:  A2(s~0) -> A2(s~1)  k1  exclude_reactants(1,B2(t~1).E2())
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions
