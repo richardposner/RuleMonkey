@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <limits>
 #include <memory>
@@ -621,16 +622,26 @@ struct SpeciesInit {
 // past INT_MAX is refused too: the cast saturated to INT_MAX on arm64 and
 // gave INT_MIN on x86-64, so the same model ran at about 2^31 copies on one
 // and none on the other.
-inline int seed_copies(double amount, const std::string& species_name) {
+// `v` for a message, as %g, except that NaN is "NaN" whatever its sign:
+// printf spells a NaN "nan", "-nan" or "-nan(ind)" by platform and by the
+// sign bit it carries (sqrt(-1) sets it on x86-64).
+inline std::string format_number(double v) {
+  if (std::isnan(v))
+    return "NaN";
   std::array<char, 32> num{};
-  std::snprintf(num.data(), num.size(), "%g", amount);
+  std::snprintf(num.data(), num.size(), "%g", v);
+  return num.data();
+}
+
+inline int seed_copies(double amount, const std::string& species_name) {
   if (!(amount >= 0.0))
-    throw std::runtime_error("seed species '" + species_name + "': amount " + num.data() +
+    throw std::runtime_error("seed species '" + species_name + "': amount " +
+                             format_number(amount) +
                              " is not a molecule count (it must be a finite, non-negative "
                              "number)");
   if (amount >= 2147483648.0)
-    throw std::runtime_error("seed species '" + species_name + "': amount " + num.data() +
-                             " is more copies than can be seeded (" +
+    throw std::runtime_error("seed species '" + species_name + "': amount " +
+                             format_number(amount) + " is more copies than can be seeded (" +
                              std::to_string(std::numeric_limits<int>::max()) + " at most)");
   return static_cast<int>(amount);
 }

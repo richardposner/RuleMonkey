@@ -4696,10 +4696,9 @@ struct Engine::Impl {
 
   [[noreturn]] void refuse_rate(const Rule& rule, const std::string& what, double v) {
     refused = true;
-    std::array<char, 64> num{};
-    std::snprintf(num.data(), num.size(), "%g at t=%g", v, current_time);
     throw std::runtime_error("rule '" + rule.id + "' (" + rule.name + "): " + what +
-                             " evaluated to " + num.data() +
+                             " evaluated to " + format_number(v) +
+                             " at t=" + format_number(current_time) +
                              "; a rate must be a finite, non-negative number");
   }
 
@@ -4736,9 +4735,8 @@ struct Engine::Impl {
         // negative at load is refused there; this is one that set_param or a
         // scan moved below 0.
         refused = true;
-        std::array<char, 64> num{};
-        std::snprintf(num.data(), num.size(), "%g", rule.rate_law.mm_Km);
-        throw std::runtime_error("rule '" + rule.id + "' (" + rule.name + "): MM Km=" + num.data() +
+        throw std::runtime_error("rule '" + rule.id + "' (" + rule.name +
+                                 "): MM Km=" + format_number(rule.rate_law.mm_Km) +
                                  " is outside the rate law's domain (Km must be > 0)");
       } else {
         refuse_rate(rule, "propensity", new_value);

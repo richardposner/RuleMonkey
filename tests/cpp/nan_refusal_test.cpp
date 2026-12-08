@@ -121,7 +121,7 @@ void expect(const std::string& what, const std::string& part, const std::string&
 }
 
 const char* const kNanRate =
-    "rate function 'F' evaluated to nan at t=0; a rate must be a finite, non-negative number";
+    "rate function 'F' evaluated to NaN at t=0; a rate must be a finite, non-negative number";
 
 // The step table, with k moved by set_param.  c = sqrt(k) is a function, so
 // k = -1 is a valid parameter; the NaN reaches the table at run time.
@@ -223,7 +223,7 @@ void test_seed_amounts(const std::string& xml, const std::string& scratch) {
     return "seed species 'A()': amount " + shown +
            " is not a molecule count (it must be a finite, non-negative number)";
   };
-  for (const auto& [amount, shown] : {std::pair<std::string, std::string>{"sqrt(k)", "nan"},
+  for (const auto& [amount, shown] : {std::pair<std::string, std::string>{"sqrt(k)", "NaN"},
                                       std::pair<std::string, std::string>{"10*k", "-10"}}) {
     auto const plain = seeded(amount, "");
     rulemonkey::RuleMonkeySimulator sim(plain);
