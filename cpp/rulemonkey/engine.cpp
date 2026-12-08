@@ -10456,9 +10456,15 @@ struct Engine::Impl {
   // reactant molecule before the event instead missed everything the rule
   // itself changes and everything bonded to the molecule.  The complexes the
   // match touches are copied into a PostGraph and the rule's operations
-  // applied to the copy, in the order fire_rule applies them.  Only a rule
-  // with a product constraint pays for this, and only on an event it has
-  // already drawn, so rejecting here as a null event leaves its rate exact.
+  // applied to the copy.  Not in fire_rule's order: the molecules it deletes
+  // and the bonds it breaks are left out of the copy first, and the state
+  // changes, new molecules and new bonds then applied in fire_rule's order.
+  // That is the same graph because a deleted molecule or broken bond is gone
+  // whenever it goes, and because a whole-complex delete (delete_connected)
+  // names a reactant pattern the rule drops entirely, so no bond the rule
+  // makes can join anything to that complex.  Only a rule with a product
+  // constraint pays for this, and only on an event it has already drawn,
+  // so rejecting here as a null event leaves its rate exact.
   bool product_constraints_hold(const Rule& rule, const ReactionMatch& match) const {
     auto const n_comp = static_cast<int>(match.comp_ids.size());
     auto matched_comp = [&](int flat) {
