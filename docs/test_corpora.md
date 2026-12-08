@@ -4,18 +4,19 @@ RuleMonkey's correctness story rests on four independent test suites
 totalling 204 BNGL models. Every check compares the RM trajectory
 against a gold-standard reference:
 
-- an NFsim ensemble, BNG2 ODE or a hand-rolled Gillespie SSA for the first
-  three suites;
+- an NFsim ensemble, a BNG2 SSA ensemble, BNG2 ODE or a hand-rolled
+  Gillespie SSA for the first three suites;
 - BioNetGen's own reaction network, integrated by its ODE or SSA solver, for
   `bng_oracle`.
 
-A reference with a spread is scored by a z-score threshold. A
-`feature_coverage` model whose reference is a deterministic BNG2 ODE is
-scored by relative error instead.
+Every verdict is a z-score threshold. A deterministic BNG2 ODE reference is
+scored on RuleMonkey's own ensemble spread, and only where it is the exact
+mean; elsewhere in `feature_coverage` it is a coarse second check (25%
+relative error) behind a BNG2 SSA ensemble.
 
 | Suite | Models | Reference | Driver | Wall time |
 |---|---:|---|---|---|
-| `feature_coverage` | 90 | NFsim 20-rep + BNG2 ODE | `harness/benchmark_feature_coverage.py` | ~3 min |
+| `feature_coverage` | 90 | NFsim 20-rep; BNG2 SSA 10000-rep or ODE where NFsim is wrong | `harness/benchmark_feature_coverage.py` | ~3 min |
 | `corpus` | 71 | NFsim 100-rep ensemble (with 2 SSA exceptions) | `harness/benchmark_full.py` | smoke 2 min / guard 15 min / full 3 h |
 | `nfsim_basicmodels` | 29 | NFsim 100-rep ensemble | `harness/basicmodels.py` | ~5 min |
 | `bng_oracle` | 14 | BNG2 network: ODE, or an SSA ensemble | `tests/bng_oracle/check.py` (ctest `bng_oracle`) | ~40 s |
@@ -45,9 +46,13 @@ Models break down by family:
 | `ss_*` | 5 | Steady-state / longer-time-scale variants |
 | `nf_*` | 4 | Network-free-only constructs (NFsim ref only) |
 
-Each model carries its own NFsim reference (or BNG2 ODE reference
-where NFsim refuses the model — the `--full` mode of the harness
-cross-checks both).  Per-model rationale lives in `EDG_RATIONALE.md`
+Each model carries its own NFsim reference. The 14 models NFsim gets
+wrong or refuses (`NFSIM_UNRELIABLE` in the harness) are scored on BioNetGen's
+own network instead: the same time-integrated z against a 10000-rep BNG2 SSA
+ensemble, with the BNG2 ODE as a 25% relative-error second check, or against
+the ODE alone for the two models BNG2's SSA cannot run (`time()` and `tfun()`
+rates). The `--full` mode of the harness cross-checks every model against
+ODE and SSA references.  Per-model rationale lives in `EDG_RATIONALE.md`
 inside the model directory.
 
 ```bash
@@ -223,8 +228,8 @@ The BNG2 references, and the XML BNG2 writes for `feature_coverage` and
 `bng_oracle`, come from BioNetGen 2.9.5, the current release. There are three
 exceptions, two of them for defects in 2.9.5:
 
-- **No SSA reference comes from 2.9.5.** `bng_oracle`'s `ssa` references are
-  BioNetGen 2.9.3's, and `feature_coverage/reference/ssa/` is unchanged. In
+- **No SSA reference comes from 2.9.5.** `bng_oracle`'s `ssa` references, and
+  those under `feature_coverage/reference/ssa/`, are BioNetGen 2.9.3's. In
   2.9.5's network SSA (`run_network -p ssa`), runs started from different seeds
   are not independent, so the mean of an ensemble over seeds is wrong. For
   `0 -> A()` at rate 1 on a 0.01 output grid, seeds 2, 3, 4, 5, 7, 8, 9, 10, 14
@@ -238,8 +243,9 @@ exceptions, two of them for defects in 2.9.5:
   the first `rand()` after `srand(seed)` is 16807·seed for small seeds, so the
   first waiting time is set by the seed rather than drawn, and the seeds 1..N
   our generators use are exactly the case that goes wrong. Linux is untested.
-  `tests/bng_oracle/generate_references.py` therefore takes the SSA install
-  separately, as `BNG2_SSA`, and refuses 2.9.4 and 2.9.5 for it.
+  `tests/bng_oracle/generate_references.py` and
+  `harness/benchmark_feature_coverage.py` therefore take the SSA install
+  separately, as `BNG2_SSA`, and refuse 2.9.4 and 2.9.5 for it.
 - **`ft_mm_ratelaw_sym`'s ODE reference is 2.9.3's.** 2.9.5's `run_network`
   refuses a Michaelis-Menten reaction with other than two products ("Incorrect
   number of reactants or products for reaction type"), and this model's has

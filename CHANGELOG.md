@@ -111,6 +111,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Test infrastructure only: no engine, API or build-system behaviour
   changes for a consumer of the library.
 
+- **The 14 models NFsim cannot score are scored on a z (issue #156).**
+  `benchmark_feature_coverage.py` took the verdict for the models in
+  `NFSIM_UNRELIABLE` from the BNG2 ODE, and passed a model when the largest
+  gap between RuleMonkey's mean and the ODE was under 25% of the largest
+  value any observable reached. That computed no z, and an engine error of
+  10-20% passed. These models now get the time-integrated z (`tz_max` < 5)
+  the NFsim models get, in the default mode as well as `--full`, against a
+  10000-rep BioNetGen SSA ensemble in `reference/ssa/` (seeds 1-10000). The
+  z divides by RuleMonkey's own standard error, as it does for NFsim, so
+  the reference's error enters it as noise of standard deviation
+  sqrt(10/10000) = 0.03 at the 10 reps CI runs. The ODE check stays as a
+  second gate at 25%: it cannot see a small error, but it is independent of
+  the SSA reference, which BNG2 can get wrong where its ODE is right. Two
+  models BNG2's SSA cannot run are scored on the same z against the ODE
+  alone, as the exact mean (`BNG2_SSA_UNUSABLE`):
+  - `edg_time_dependent_rate`: BNG2 2.9.3's SSA holds a `time()` rate at
+    its value at the last output step, and reads A(19) 3.8% high (z = +5.1
+    over 1000 reps). Every channel is first order, so the ODE is the mean.
+  - `ft_tfun`: BNG2 2.9.3 cannot parse `tfun()`, and 2.9.5's SSA reads the
+    rate as zero for the whole run. The master equation of this
+    birth-death process, solved exactly, puts the mean 0.24% above the ODE
+    over the run: 0.15 standard errors at 10 reps. RuleMonkey matches the
+    exact mean (z = -0.05 over 10000 reps).
+
+  The SSA references are made with BioNetGen 2.9.3, set by `BNG2_SSA` as
+  in `bng_oracle`, and the generator refuses 2.9.4 and 2.9.5 for the
+  reasons in the entry above. Here 2.9.5 shifted every trajectory late by
+  up to one output step: on `edg_deep_param_chain`, where A is Poisson with
+  mean 5t, it read A(0.5) = 0 in all 10000 reps and the time integral of A
+  2.6% low (z = -29). Over the 10000 reps of 2.9.3, the two models whose
+  ODE is the exact mean (`edg_deep_param_chain`,
+  `ft_clamped_species_strict`) agree with it to a worst |z| of 1.6, and
+  `ft_local_fcn_mixed_scope`'s Aoff agrees with the closed form
+  200*exp(-0.01t) (z = +0.11 at t = 50, -0.52 at t = 100).
+
+  On `main` (cea95d3), at `--reps 10` with `NFSIM_BIN` and `BNG2` set, all
+  90 models pass, and every model outside the 14 has the same verdict, max_z
+  and tz_max as before. The 14 read tz_max: `ft_include_reactants` 1.30,
+  `ft_exclude_reactants` 1.63, `ft_exclude_products` 1.63,
+  `combo_exclude_with_complex` 1.23, `ft_nested_functions` 1.35,
+  `edg_deep_param_chain` 0.01, `edg_time_dependent_rate` 0.36 (ODE),
+  `ft_tfun` 0.09 (ODE), `ft_clamped_species_strict` 0.49,
+  `ft_energy_arrhenius` 0.97, `ft_energy_arrhenius_coop` 1.97,
+  `ft_local_fcn_bimol_sym` 1.49, `ft_mm_ratelaw_sym` 0.86,
+  `ft_local_fcn_mixed_scope` 0.75.
+
+  The check does not catch the bias that prompted it at the harness's
+  reps. On 5ac0249, `main` before #155, `ft_local_fcn_mixed_scope` still
+  passes at 5 and 10 reps (tz 1.04 and 1.18): the bias is 0.52% of Aoff's
+  time integral, 0.13 standard deviations of one run's, so the expected tz
+  reaches 5 at about 1400 reps. At `--reps 3000` the harness fails it (SSA
+  tz 6.76, where the old check read a relative error of 0.005) and passes
+  cea95d3 on the same seeds (tz 0.46). At 10 reps the expected tz reaches 5
+  at an error of 1.6 standard deviations of one run's time integral: 6% of
+  Aoff's on this model, which the 25% check let through.
+
+  The SSA generator runs 250 reps in each BNG2 call, so a rep costs one
+  `run_network` rather than a Perl start and a network generation, and it
+  writes nothing unless every rep reached `t_end`. The report gains an "RM
+  vs SSA" column, names each model's verdict reference, and prints the ODE
+  check as a relative error rather than as `max_z=0.00, tz_max=0.00`.
+
+  Test infrastructure only: no engine, API or build-system behaviour
+  changes for a consumer of the library.
+
 ### Fixed
 
 - **A slow channel fired at the running total's rounding error once a fast
