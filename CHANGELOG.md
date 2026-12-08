@@ -182,9 +182,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   BNG2-oracle models `delete_split` and `delete_gone` pin both halves. On
   `main`, `delete_split`'s A1(0.5) reads 1266 over the test's 96 seeds,
   for BNG2's 788, and `delete_gone`'s Ytot never leaves the seed. Ten
-  models already in the four suites delete a bonded
-  molecule, `machine` and `ensemble` among them, and none changes output
-  at seeds 1 and 2.
+  models already in the four suites delete a bonded molecule, `machine`
+  and `ensemble` among them, and none changes output at seeds 1 and 2.
   New audit `kDeletedRowSelfCheck`, on in Debug and ASan builds, checks
   after every event that each molecule the event deleted holds no count,
   no local propensity and no observable contribution in any rule, and

@@ -399,9 +399,9 @@ rules need the expansion; pure StateChange rules do not. A molecule the
 event deleted stays in the affected set through every expansion, so the
 per-molecule pass of `incremental_update` takes its counts out of each
 rule's totals. `kDeletedRowSelfCheck` (Debug and ASan builds, gated from
-CMakeLists.txt) checks that after every event those builds run: each molecule the event
-deleted, unless its slot was reused, holds no count, no local propensity
-and no observable contribution in any rule.
+CMakeLists.txt) checks that after every event those builds run: each
+molecule the event deleted, unless its slot was reused, holds no count,
+no local propensity and no observable contribution in any rule.
 
 ## Schema fingerprint
 
