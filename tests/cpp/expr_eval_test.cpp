@@ -7,7 +7,8 @@
 //
 //   1. expr::collect_variables — RM's own code: every genuine identifier
 //      is returned, numeric literals (incl. scientific notation) never
-//      leak a spurious variable.
+//      leak a spurious variable.  Likewise expr::strip_slot_call_args and
+//      expr::reads_clock, which tell the loader what the evaluator reads.
 //
 //   2. ExprTk semantics that the BNGL parity ladder only exercises
 //      indirectly.  These were the migration's feared landmines
@@ -87,6 +88,51 @@ void test_collect_variables() {
 }
 
 // ---------------------------------------------------------------------------
+// expr::strip_slot_call_args and expr::reads_clock — what the evaluator
+// compiles, and whether that text reads the clock.  The loader's dependency
+// walk asks both questions, so its verdict is the evaluator's.
+// ---------------------------------------------------------------------------
+std::string strip(const std::string& expr, const std::vector<std::string>& slots) {
+  return rulemonkey::expr::strip_slot_call_args(expr, [&slots](const std::string& ident) {
+    return std::find(slots.begin(), slots.end(), ident) != slots.end();
+  });
+}
+
+void test_strip_and_reads_clock() {
+  using rulemonkey::expr::reads_clock;
+
+  // A call of a slot name is the slot's value; the argument list goes.
+  check(strip("k1*As(t)", {"k1", "As"}) == "k1*As", "strip: observable read at a tag");
+  check(strip("f(t)", {"f"}) == "f", "strip: call of a function");
+  check(strip("g(h(x),y)+1", {"g", "h"}) == "g+1", "strip: nested argument lists go whole");
+  check(strip("frac_P()", {"frac_P"}) == "frac_P", "strip: empty argument list");
+  // A name that is not a slot is left as written, argument list and all.
+  check(strip("exp(-J*N(z))", {"J", "N"}) == "exp(-J*N)", "strip: builtin call kept");
+  // `time()` stays the clock call even beside a model symbol named `time`.
+  check(strip("k*(time()+time)", {"k", "time"}) == "k*(time()+time)", "strip: time() is kept");
+  // An identifier only counts from its start, so `xAs(` is not `As(`.
+  check(strip("xAs(t)", {"As"}) == "xAs(t)", "strip: no match inside an identifier");
+
+  // The tag of a local function names a molecule, not the time.
+  check(!reads_clock(strip("k1*As(t)", {"k1", "As"}), true), "clock: a tag `t` is not the time");
+  check(!reads_clock(strip("f(t)", {"f"}), true), "clock: nor is it passed on to a callee");
+  // The bare alias is the clock, unless a model symbol takes the name.
+  check(reads_clock("kl*t", true), "clock: bare `t`");
+  check(!reads_clock("kl*t", false), "clock: bare `t` that a symbol owns");
+  check(reads_clock(strip("(kl*t)*Aobs(t)", {"kl", "Aobs"}), true),
+        "clock: bare `t` beside a tag `t`");
+  // `time()` is the clock; a bare `time` is a model symbol or nothing.
+  check(reads_clock("k*time()", true), "clock: time()");
+  check(reads_clock("k*time()", false), "clock: time() beside a symbol named `t`");
+  check(reads_clock("k*time ( )", true), "clock: time with spaces before the parens");
+  check(!reads_clock("k*(time+1)", true), "clock: a bare `time` is a symbol");
+  // Only whole identifiers count, and a literal never yields one.
+  check(!reads_clock("tt*t1*time_x*timer()", true), "clock: `t` / `time` inside a longer name");
+  check(!reads_clock("2.5e3*k", true), "clock: an exponent is not an identifier");
+  check(reads_clock("2t", true), "clock: `2t` is the implicit product 2*t");
+}
+
+// ---------------------------------------------------------------------------
 // Unary minus vs. `^`, and `^` associativity.
 // ---------------------------------------------------------------------------
 void test_unary_minus_and_power() {
@@ -158,6 +204,7 @@ void test_builtins_and_variables() {
 int main() {
   try {
     test_collect_variables();
+    test_strip_and_reads_clock();
     test_unary_minus_and_power();
     test_double_equality_exact();
     test_if_lazy_ternary();
@@ -171,7 +218,8 @@ int main() {
     std::fprintf(stderr, "\n%d assertion(s) failed\n", g_failures);
     return 1;
   }
-  std::fprintf(stderr, "OK: expr layer (collect_variables, unary -, ^ assoc, "
-                       "bit-exact ==, lazy if, builtins, var binding) all pass\n");
+  std::fprintf(stderr,
+               "OK: expr layer (collect_variables, strip_slot_call_args, reads_clock, "
+               "unary -, ^ assoc, bit-exact ==, lazy if, builtins, var binding) all pass\n");
   return 0;
 }

@@ -1,0 +1,38 @@
+# Fixture for local_fcn_clock_names_test: a local rate that reads a
+# parameter named `t`.  RM aliases a bare `t` to the clock, but a model
+# symbol of that name wins (issue #87), so `t` here is the constant 1.
+#
+# local_fcn_clock_names_twin_model reads `k1` where fa reads `t`, and is
+# otherwise the same model.
+begin model
+begin parameters
+  k1 1
+  t  1
+end parameters
+begin molecule types
+  A(b,s~0~1)
+  C(b,s~0~1)
+  I()
+end molecule types
+begin seed species
+  A(b!1,s~0).A(b!1,s~0) 100
+  C(b!1,s~0).C(b!1,s~0) 100
+  I() 1
+end seed species
+begin observables
+  Molecules As A(s~0)
+  Molecules Cs C(s~0)
+  Molecules Vol I()
+end observables
+begin functions
+  fa(x) = t*As(x)
+  fc(x) = k1*Vol*Cs(x)
+end functions
+begin reaction rules
+  A(s~0)%x -> 0 fa(x)
+  C(s~0)%x -> 0 fc(x)
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

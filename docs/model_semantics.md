@@ -175,8 +175,8 @@ The runtime severity model is two-level:
     the rescan on events where none of them changed, since a per-instance
     rate cannot move if nothing the rate reads moved. That matters because
     a bare observable is usually a volume proxy, a total or a clock and is
-    constant for most or all of a run; a rule reading `time` has no value
-    to compare and is rescanned unconditionally. And an
+    constant for most or all of a run; a rule reading the clock has no
+    value to compare and is rescanned unconditionally. And an
     observable used *both ways inside one function* (`O + O(x)`) cannot be
     represented — RM holds one value slot per observable — so RM resolves
     it at local scope and emits a load-time warning naming the function.
@@ -197,14 +197,18 @@ The runtime severity model is two-level:
     A rate that is 0 at the start (`k*time()`) was taken as an absorbing
     state and never fired, and one that was merely small when held
     outlasted the run (issue #86). A rule takes this path when its
-    function chain reads `time` or `t`, directly, through another
-    function, or as a TFUN counter. A dependency RM cannot enumerate is
-    counted as reading it. Local rates are included. Each panel node
-    rescans such a rule in full, so a local rate over many instances
-    pays several rescans per event. A global function that reads `time`
-    is reported at each sample's own time. The clock is the model's: a
-    run from `t_start = 5` reads `time() = 5` on its first row (see
-    "Where a run starts" below).
+    function chain reads the clock, directly, through another function,
+    or as a TFUN counter. A dependency RM cannot enumerate is counted as
+    reading it. The clock is read where the evaluator reads it: the call
+    `time()`, or a bare `t` that no model symbol takes. A local
+    function's tag is not the clock whatever it is named: `f(t) =
+    k*Obs(t)` reads none, since the evaluator drops the argument list
+    and reads the observable's slot. Local rates are included. Each
+    panel node rescans such a rule in full, so a local rate over many
+    instances pays several rescans per event. A global function that
+    reads `time` is reported at each sample's own time. The clock is the
+    model's: a run from `t_start = 5` reads `time() = 5` on its first
+    row (see "Where a run starts" below).
   - **Global function of a local function is ill-defined.** A global
     (no-argument) function that references a *local* function has no
     molecule context at global scope, so its exposed value (`.gdat`

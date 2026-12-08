@@ -297,6 +297,31 @@ add_test(
         ${_rulemonkey_test_dir}/cpp/local_fcn_const_global_folded_model.xml
 )
 
+# What a local rate reads as the clock.  The loader matched names, so a tag
+# named `t`, an observable named `time` and a parameter named `t` each put
+# their rule on the clock-driven path or the global-rescan path, and the rule
+# repriced every instance at every event and every integration node: 1000x
+# the constant-rate cost on 1,000 dimers.  Each fixture runs against a twin
+# that only renames the symbol, and must match it exactly in trajectory and
+# in the per-rule count of local-rate evaluations (the RM_PRINT_TIMING
+# report).  A rate that does read the clock through the bare alias `t` must
+# still run exactly as `time()`, and the count must cover both factors of a
+# FunctionProduct rate law.
+add_executable(local_fcn_clock_names_test cpp/local_fcn_clock_names_test.cpp)
+target_link_libraries(local_fcn_clock_names_test PRIVATE rulemonkey)
+
+add_test(
+    NAME local_fcn_clock_names_test
+    COMMAND local_fcn_clock_names_test
+        ${_rulemonkey_test_dir}/cpp/local_fcn_clock_names_model.xml
+        ${_rulemonkey_test_dir}/cpp/local_fcn_clock_names_twin_model.xml
+        ${_rulemonkey_test_dir}/cpp/local_fcn_param_t_model.xml
+        ${_rulemonkey_test_dir}/cpp/local_time_rate_model.xml
+        ${_rulemonkey_test_dir}/cpp/local_time_rate_bare_t_model.xml
+        ${_rulemonkey_test_dir}/models/feature_coverage/xml/nf_function_product.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/local_fcn_clock_names_stderr.txt
+)
+
 # The non-local counterpart (issue #79): a rate law reading a *Species*
 # observable was excluded from the incremental tracker and full-walked the
 # pool after every event, so a one-rule model went quadratic in its seed

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <string_view>
 
 namespace rulemonkey::expr {
 
@@ -126,6 +127,77 @@ TagScopedNames classify_by_tag_application(const std::string& expr,
            ident);
   }
   return out;
+}
+
+std::string strip_slot_call_args(const std::string& expr,
+                                 const std::function<bool(const std::string&)>& is_slot) {
+  std::string out;
+  out.reserve(expr.size());
+  size_t i = 0;
+  const size_t n = expr.size();
+  while (i < n) {
+    const bool at_boundary =
+        (i == 0) || (!std::isalnum(static_cast<unsigned char>(expr[i - 1])) && expr[i - 1] != '_');
+    const bool ident_start = std::isalpha(static_cast<unsigned char>(expr[i])) || expr[i] == '_';
+    if (at_boundary && ident_start) {
+      size_t const start = i;
+      ++i;
+      while (i < n && (std::isalnum(static_cast<unsigned char>(expr[i])) || expr[i] == '_'))
+        ++i;
+      std::string const ident = expr.substr(start, i - start);
+      out += ident;
+      bool const clock_call = ident == "time" && i + 1 < n && expr[i + 1] == ')';
+      if (i < n && expr[i] == '(' && !clock_call && is_slot(ident)) {
+        int depth = 0;
+        for (; i < n; ++i) {
+          if (expr[i] == '(') {
+            ++depth;
+          } else if (expr[i] == ')') {
+            --depth;
+            if (depth == 0) {
+              ++i;
+              break;
+            }
+          }
+        }
+      }
+      continue;
+    }
+    out += expr[i];
+    ++i;
+  }
+  return out;
+}
+
+bool reads_clock(const std::string& compiled, bool t_is_clock) {
+  const size_t n = compiled.size();
+  size_t i = 0;
+  while (i < n) {
+    auto const c = static_cast<unsigned char>(compiled[i]);
+
+    // Anything else a character at a time, as classify_by_tag_application
+    // scans.  A numeric literal can leak only its exponent marker, `e3` of
+    // `2.5e3`, which is neither name.
+    if (std::isalpha(c) == 0 && c != '_') {
+      ++i;
+      continue;
+    }
+    size_t const start = i;
+    ++i;
+    while (i < n && (std::isalnum(static_cast<unsigned char>(compiled[i])) || compiled[i] == '_'))
+      ++i;
+    std::string_view const ident(compiled.data() + start, i - start);
+    if (ident == "t" && t_is_clock)
+      return true;
+    if (ident == "time") {
+      size_t j = i;
+      while (j < n && std::isspace(static_cast<unsigned char>(compiled[j])))
+        ++j;
+      if (j < n && compiled[j] == '(')
+        return true;
+    }
+  }
+  return false;
 }
 
 } // namespace rulemonkey::expr
