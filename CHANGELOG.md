@@ -84,8 +84,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   network SSA records no reaction in the first output interval, which
   shifts every trajectory late by up to one output step: on
   `edg_deep_param_chain`, where A is Poisson with mean 5t, it reads A(0.5)
-  = 0 in all 10000 reps and the time integral of A 2.6% low (z = -29). It
-  also refuses the MM reaction in `ft_mm_ratelaw_sym`. Over the 10000 reps
+  = 0 in all 10000 reps and the time integral of A 2.6% low (z = -29).
+  The cause is RuleWorld/bionetgen#367: from 2.9.4, `run_network` draws
+  from the C library's `rand()`, whose first value after `srand(seed)` on
+  macOS is 16807 times the seed, so with seeds 1-10000 the first waiting
+  time is set by the seed. 2.9.5 also refuses the MM reaction in
+  `ft_mm_ratelaw_sym`. Over the 10000 reps
   of 2.9.3, the two models whose ODE is the exact mean
   (`edg_deep_param_chain`, `ft_clamped_species_strict`) agree with it to a
   worst |z| of 1.6, and `ft_local_fcn_mixed_scope`'s Aoff agrees with the

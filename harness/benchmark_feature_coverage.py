@@ -80,7 +80,12 @@ BNG2 = os.environ.get(
 # trajectory late by up to one output step (edg_deep_param_chain, where A is
 # Poisson with mean 5t: A(0.5) = 0 in 10000 of 10000 reps, and the time
 # integral of A 2.6% low, z = -29), and it refuses an MM reaction without
-# exactly two products (ft_mm_ratelaw_sym).  2.9.3 has neither defect.
+# exactly two products (ft_mm_ratelaw_sym).  2.9.3 has neither defect.  The
+# first is RuleWorld/bionetgen#367: from 2.9.4, run_network draws from the C
+# library's rand(), whose first value after srand(seed) on macOS is
+# 16807*seed, so the first waiting time is set by the seed and the small
+# consecutive seeds generate_ssa_reference uses (1..n_reps) give correlated
+# streams.  2.9.3 draws from random(), where such seeds are fine.
 BNG2_SSA = os.environ.get(
     "BNG2_SSA",
     os.path.expanduser("~/Simulations/BioNetGen-2.9.3/BNG2.pl"),
