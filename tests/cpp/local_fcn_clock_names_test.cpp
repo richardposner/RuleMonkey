@@ -37,10 +37,12 @@
 //
 // The converse is pinned too, since it is what a narrower walk would break:
 // local_time_rate_bare_t_model reads the clock through the bare alias `t`
-// in a function whose tag is also `t` (`lf(t) = (kl*t)*Aobs(t)`), and must
-// run exactly as local_time_rate_model, which reads it through `time()`.
-// Held at its last value instead, that rate is 0 from t = 0 and the rule
-// never fires.  And the count is checked at session build on a
+// in a function whose tag is also `t` (`lf(t) = (kl*t)*Aobs(t)`), and
+// local_time_rate_bare_time_model through a bare `time` that no model
+// symbol takes, which ExprTk calls as its zero-argument built-in.  Each
+// must run exactly as local_time_rate_model, which reads the clock through
+// `time()`.  Held at its last value instead, that rate is 0 from t = 0 and
+// the rule never fires.  And the count is checked at session build on a
 // FunctionProduct rule, so that it covers both factors' instances.
 
 #include "rulemonkey/simulator.hpp"
@@ -171,11 +173,12 @@ void check_bounded(const Run& r, const std::string& what) {
 } // namespace
 
 int main(int argc, char* argv[]) {
-  if (argc < 8) {
+  if (argc < 9) {
     std::fprintf(stdout,
                  "Usage: local_fcn_clock_names_test <clock_names.xml> <clock_names_twin.xml>"
                  " <param_t.xml> <local_time_rate.xml> <local_time_rate_bare_t.xml>"
-                 " <nf_function_product.xml> <stderr_capture_path>\n");
+                 " <local_time_rate_bare_time.xml> <nf_function_product.xml>"
+                 " <stderr_capture_path>\n");
     return 2;
   }
   const std::string names_xml = argv[1];
@@ -183,8 +186,9 @@ int main(int argc, char* argv[]) {
   const std::string param_t_xml = argv[3];
   const std::string clock_xml = argv[4];
   const std::string bare_t_xml = argv[5];
-  const std::string product_xml = argv[6];
-  const std::string err_path = argv[7];
+  const std::string bare_time_xml = argv[6];
+  const std::string product_xml = argv[7];
+  const std::string err_path = argv[8];
 
   // Before the first run: the engine latches the gate into a function-local
   // static the first time a run finishes.  MSVC has no `setenv`, and the
@@ -217,14 +221,16 @@ int main(int argc, char* argv[]) {
       check_twins(param_t, twin, "param_t" + at);
       check_bounded(param_t, "param_t" + at);
 
-      // The clock itself, through `time()` and through the bare `t`.  Both
-      // are integrated, which reprices at every node, so only the twin check
-      // applies.  A rule that never fired would pass it vacuously against a
+      // The clock itself, through `time()`, the bare `t` and the bare
+      // `time`.  All are integrated, which reprices at every node, so only
+      // the twin check applies.  A rule that never fired would pass it vacuously against a
       // twin that never fired either; the clock fixture fires about 50
       // times by t = 1 (Lambda = 50 t^2).
       Run const clock = run(clock_xml, seed, err_path);
       Run const bare_t = run(bare_t_xml, seed, err_path);
       check_twins(bare_t, clock, "local_time_rate_bare_t" + at);
+      Run const bare_time = run(bare_time_xml, seed, err_path);
+      check_twins(bare_time, clock, "local_time_rate_bare_time" + at);
       check(!clock.rules.empty() && clock.rules[0].fires > 0,
             "local_time_rate" + at + ": the clock-driven rule never fired");
     }

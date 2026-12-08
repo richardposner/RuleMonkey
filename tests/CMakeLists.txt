@@ -300,13 +300,14 @@ add_test(
 # What a local rate reads as the clock.  The loader matched names, so a tag
 # named `t`, an observable named `time` and a parameter named `t` each put
 # their rule on the clock-driven path or the global-rescan path, and the rule
-# repriced every instance at every event and every integration node: 1000x
-# the constant-rate cost on 1,000 dimers.  Each fixture runs against a twin
-# that only renames the symbol, and must match it exactly in trajectory and
-# in the per-rule count of local-rate evaluations (the RM_PRINT_TIMING
-# report).  A rate that does read the clock through the bare alias `t` must
-# still run exactly as `time()`, and the count must cover both factors of a
-# FunctionProduct rate law.
+# repriced every instance at every event and every integration node: 565,082
+# local-rate evaluations by t = 1 where its twin makes 200.  Each fixture
+# runs against a twin that only renames the symbol, and must match it
+# exactly in trajectory and in the per-rule count of local-rate evaluations
+# (the RM_PRINT_TIMING report).  A rate that does read the clock through the
+# bare alias `t`, or a bare `time` no symbol takes, must still run exactly
+# as `time()`, and the count must cover both factors of a FunctionProduct
+# rate law.
 add_executable(local_fcn_clock_names_test cpp/local_fcn_clock_names_test.cpp)
 target_link_libraries(local_fcn_clock_names_test PRIVATE rulemonkey)
 
@@ -318,6 +319,7 @@ add_test(
         ${_rulemonkey_test_dir}/cpp/local_fcn_param_t_model.xml
         ${_rulemonkey_test_dir}/cpp/local_time_rate_model.xml
         ${_rulemonkey_test_dir}/cpp/local_time_rate_bare_t_model.xml
+        ${_rulemonkey_test_dir}/cpp/local_time_rate_bare_time_model.xml
         ${_rulemonkey_test_dir}/models/feature_coverage/xml/nf_function_product.xml
         ${CMAKE_CURRENT_BINARY_DIR}/local_fcn_clock_names_stderr.txt
 )
@@ -620,13 +622,15 @@ add_test(
 # to the clock instead, silently; a parameter named `t` lost to RM's `t`
 # alias the same way.  Pins each function column against its closed form at
 # every sample and the mean count each rate law produces, with the call form
-# `time()` still the clock beside the observable.
+# `time()` still the clock beside the observable -- also written `time( )`,
+# which the argument stripper took for a call of the observable.
 add_executable(time_symbol_test cpp/time_symbol_test.cpp)
 target_link_libraries(time_symbol_test PRIVATE rulemonkey)
 
 add_test(
     NAME time_symbol_test
     COMMAND time_symbol_test ${_rulemonkey_test_dir}/cpp/time_symbol_model.xml
+        ${_rulemonkey_test_dir}/cpp/time_symbol_spaced_model.xml
 )
 
 # A session advanced in calls short against its waiting times (issue #89):

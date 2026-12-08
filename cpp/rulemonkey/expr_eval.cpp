@@ -146,7 +146,15 @@ std::string strip_slot_call_args(const std::string& expr,
         ++i;
       std::string const ident = expr.substr(start, i - start);
       out += ident;
-      bool const clock_call = ident == "time" && i + 1 < n && expr[i + 1] == ')';
+      // `time()` is the clock however its empty argument list is spaced,
+      // as BNG2 and the evaluator read it, beside a symbol named `time` too.
+      bool clock_call = false;
+      if (ident == "time" && i < n && expr[i] == '(') {
+        size_t j = i + 1;
+        while (j < n && std::isspace(static_cast<unsigned char>(expr[j])))
+          ++j;
+        clock_call = j < n && expr[j] == ')';
+      }
       if (i < n && expr[i] == '(' && !clock_call && is_slot(ident)) {
         int depth = 0;
         for (; i < n; ++i) {
@@ -169,7 +177,7 @@ std::string strip_slot_call_args(const std::string& expr,
   return out;
 }
 
-bool reads_clock(const std::string& compiled, bool t_is_clock) {
+bool reads_clock(const std::string& compiled, bool bare_t_is_clock, bool bare_time_is_clock) {
   const size_t n = compiled.size();
   size_t i = 0;
   while (i < n) {
@@ -187,9 +195,11 @@ bool reads_clock(const std::string& compiled, bool t_is_clock) {
     while (i < n && (std::isalnum(static_cast<unsigned char>(compiled[i])) || compiled[i] == '_'))
       ++i;
     std::string_view const ident(compiled.data() + start, i - start);
-    if (ident == "t" && t_is_clock)
+    if (ident == "t" && bare_t_is_clock)
       return true;
     if (ident == "time") {
+      if (bare_time_is_clock)
+        return true;
       size_t j = i;
       while (j < n && std::isspace(static_cast<unsigned char>(compiled[j])))
         ++j;

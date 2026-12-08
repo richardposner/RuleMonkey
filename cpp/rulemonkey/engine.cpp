@@ -4545,8 +4545,8 @@ struct Engine::Impl {
     // model symbol of that name wins: emplace leaves a parameter's entry in
     // place, and an observable or function below overwrites the alias.  The
     // clock is not entered under `time` -- the call form `time()` reads it
-    // through the evaluator, and a bare `time` is a model symbol or nothing
-    // (issue #87).
+    // through the evaluator, and so does a bare `time` that no model symbol
+    // takes, which ExprTk calls as the zero-argument built-in (issue #87).
     eval_time_slot = next++;
     eval_layout_index.emplace("t", eval_time_slot);
 

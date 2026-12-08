@@ -80,8 +80,9 @@ TagScopedNames classify_by_tag_application(const std::string& expr,
 // variable, so `M_on(z)` would be misparsed as the implicit product
 // `M_on * (z)`.  Dropping the argument list reproduces the slot-value
 // semantics exactly.  Builtin calls (`exp`, `if`, `time`, ...) are not
-// slot names, so they pass through untouched, and `time()` stays the
-// clock even beside a model symbol named `time` (issue #87).
+// slot names, so they pass through untouched, and `time()` -- however its
+// empty argument list is spaced, `time( )` too -- stays the clock even
+// beside a model symbol named `time` (issue #87).
 //
 // The engine passes its eval-layout names (Engine::Impl::init_eval_layout);
 // the loader's dependency walk passes the same set, so that what it
@@ -90,18 +91,23 @@ std::string strip_slot_call_args(const std::string& expr,
                                  const std::function<bool(const std::string&)>& is_slot);
 
 // Whether `compiled` -- an expression as strip_slot_call_args leaves it --
-// reads the clock when the evaluator runs it.  Two forms do:
+// reads the clock when the evaluator runs it.  Three forms do:
 //
 //   - a call of `time`, `time()`, which is always the clock (issue #87);
-//   - a bare `t`, the evaluator's alias for the clock, when `t_is_clock`:
-//     that is, when no parameter, observable or function takes the name,
-//     since a model symbol named `t` wins the slot (issue #87).
+//   - a bare `t`, the evaluator's alias for the clock, when
+//     `bare_t_is_clock`: that is, when no parameter, observable or
+//     function takes the name, since a model symbol named `t` wins the
+//     slot (issue #87);
+//   - a bare `time`, when `bare_time_is_clock`: with no model symbol of
+//     that name, `time` is ExprTk's zero-argument built-in, which ExprTk
+//     calls without parentheses as well.  BNG2 refuses that form, but a
+//     hand-written XML reaches the evaluator with it.
 //
-// A bare `time` is a model symbol or nothing, never the clock.  Nor is an
-// identifier inside an argument list strip_slot_call_args dropped: the
-// tag `t` in a local function `f(t) = k*Obs(t)` names a molecule, not
-// the time, and reading it as the clock put every such rule on the
-// clock-driven path, with a full rescan at every integration node.
-bool reads_clock(const std::string& compiled, bool t_is_clock);
+// An identifier inside an argument list strip_slot_call_args dropped is
+// not read at all: the tag `t` in a local function `f(t) = k*Obs(t)`
+// names a molecule, not the time, and reading it as the clock put every
+// such rule on the clock-driven path, with a full rescan at every
+// integration node.
+bool reads_clock(const std::string& compiled, bool bare_t_is_clock, bool bare_time_is_clock);
 
 } // namespace rulemonkey::expr

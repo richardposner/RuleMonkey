@@ -3146,14 +3146,17 @@ Model load_model(const std::string& xml_path,
     // walk can leave both out, since the loader writes the TFUN name bare,
     // never called, and `t(...)` reads the clock whether or not its
     // argument list is dropped.  A model symbol named `t` takes the alias's
-    // slot, and the bare word is then that symbol rather than the clock.
+    // slot, and the bare word is then that symbol rather than the clock;
+    // one named `time` likewise takes the bare `time`, which is otherwise
+    // the evaluator's zero-argument built-in, the clock again.
     std::unordered_set<std::string> slot_names(model.parameter_names_ordered.begin(),
                                                model.parameter_names_ordered.end());
     for (const auto& obs : model.observables)
       slot_names.insert(obs.name);
     for (const auto& gf : model.functions)
       slot_names.insert(gf.name);
-    bool const t_is_clock = slot_names.count("t") == 0;
+    bool const bare_t_is_clock = slot_names.count("t") == 0;
+    bool const bare_time_is_clock = slot_names.count("time") == 0;
     auto const is_slot = [&slot_names](const std::string& ident) {
       return slot_names.count(ident) != 0;
     };
@@ -3217,7 +3220,8 @@ Model load_model(const std::string& xml_path,
       // owns is that symbol.  Matching tokens by name alone took both for
       // the clock, and the rule then paid a full rescan at every event and
       // at every node of the hazard integration that places the next one.
-      if (expr::reads_clock(expr::strip_slot_call_args(gf.expression_text, is_slot), t_is_clock))
+      if (expr::reads_clock(expr::strip_slot_call_args(gf.expression_text, is_slot),
+                            bare_t_is_clock, bare_time_is_clock))
         deps.time = true;
 
       for (const auto& tok : expr::collect_variables(gf.expression_text)) {

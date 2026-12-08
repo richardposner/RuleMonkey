@@ -110,26 +110,33 @@ void test_strip_and_reads_clock() {
   check(strip("exp(-J*N(z))", {"J", "N"}) == "exp(-J*N)", "strip: builtin call kept");
   // `time()` stays the clock call even beside a model symbol named `time`.
   check(strip("k*(time()+time)", {"k", "time"}) == "k*(time()+time)", "strip: time() is kept");
+  check(strip("k*(time( )+time)", {"k", "time"}) == "k*(time( )+time)",
+        "strip: time( ) is kept however it is spaced");
+  check(strip("k*time(x)", {"k", "time"}) == "k*time", "strip: a call of a symbol `time` is not");
   // An identifier only counts from its start, so `xAs(` is not `As(`.
   check(strip("xAs(t)", {"As"}) == "xAs(t)", "strip: no match inside an identifier");
 
   // The tag of a local function names a molecule, not the time.
-  check(!reads_clock(strip("k1*As(t)", {"k1", "As"}), true), "clock: a tag `t` is not the time");
-  check(!reads_clock(strip("f(t)", {"f"}), true), "clock: nor is it passed on to a callee");
+  check(!reads_clock(strip("k1*As(t)", {"k1", "As"}), true, true),
+        "clock: a tag `t` is not the time");
+  check(!reads_clock(strip("f(t)", {"f"}), true, true), "clock: nor is it passed on to a callee");
   // The bare alias is the clock, unless a model symbol takes the name.
-  check(reads_clock("kl*t", true), "clock: bare `t`");
-  check(!reads_clock("kl*t", false), "clock: bare `t` that a symbol owns");
-  check(reads_clock(strip("(kl*t)*Aobs(t)", {"kl", "Aobs"}), true),
+  check(reads_clock("kl*t", true, true), "clock: bare `t`");
+  check(!reads_clock("kl*t", false, true), "clock: bare `t` that a symbol owns");
+  check(reads_clock(strip("(kl*t)*Aobs(t)", {"kl", "Aobs"}), true, true),
         "clock: bare `t` beside a tag `t`");
-  // `time()` is the clock; a bare `time` is a model symbol or nothing.
-  check(reads_clock("k*time()", true), "clock: time()");
-  check(reads_clock("k*time()", false), "clock: time() beside a symbol named `t`");
-  check(reads_clock("k*time ( )", true), "clock: time with spaces before the parens");
-  check(!reads_clock("k*(time+1)", true), "clock: a bare `time` is a symbol");
+  // `time()` is the clock, and so is a bare `time` that no model symbol
+  // takes: ExprTk calls its zero-argument built-in without parentheses.
+  check(reads_clock("k*time()", true, false), "clock: time()");
+  check(reads_clock("k*time()", false, false), "clock: time() beside symbols named `t` and `time`");
+  check(reads_clock("k*time ( )", true, false), "clock: time with spaces before the parens");
+  check(!reads_clock("k*(time+1)", true, false), "clock: a bare `time` that a symbol owns");
+  check(reads_clock("k*(time+1)", false, true), "clock: a bare `time` that none owns");
   // Only whole identifiers count, and a literal never yields one.
-  check(!reads_clock("tt*t1*time_x*timer()", true), "clock: `t` / `time` inside a longer name");
-  check(!reads_clock("2.5e3*k", true), "clock: an exponent is not an identifier");
-  check(reads_clock("2t", true), "clock: `2t` is the implicit product 2*t");
+  check(!reads_clock("tt*t1*time_x*timer()", true, true),
+        "clock: `t` / `time` inside a longer name");
+  check(!reads_clock("2.5e3*k", true, true), "clock: an exponent is not an identifier");
+  check(reads_clock("2t", true, true), "clock: `2t` is the implicit product 2*t");
 }
 
 // ---------------------------------------------------------------------------
