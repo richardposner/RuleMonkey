@@ -190,6 +190,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   aborts if one does. Taking out this fix's half of the recount, or
   either of the two fixes above, makes it abort on `delete_gone`,
   `deleted_local_rate_test` and `deleted_fixed_species_test` respectively.
+- **`include_reactants` and `exclude_reactants` tested one molecule, not
+  the reactant species (issue #149).** BNG2 applies a reactant constraint
+  to each species the reactant pattern could match, before it looks for the
+  pattern in it (`RxnRule::find_embeddings`). RuleMonkey tested it against
+  the reactant pattern's first molecule alone, so on `A(s~0) -> A(s~1)`,
+  `include_reactants(1,B)` looked for a B inside the A: the include never
+  fired, and `exclude_reactants(1,B)` never excluded. #149's model read
+  IB(2) 0 at seeds 1–3, for BNG2's 865, and the exclude XB(2) 882, 868 and
+  860, for 0. The constraint is now tested over the whole complex the
+  reactant pattern matched. It is still checked on the event already
+  drawn, and a failing draw is a null event, so the rule's rate stays
+  exact. New BNG2-oracle model `reactant_constraints` adds a partner two
+  bonds from the A (FB(2) read 0, for 865). The five corpus models with a
+  reactant constraint name the reacting molecule's own type in it, and
+  run byte-identical at seeds 1 and 2. The scan
+  costs time in proportion to the complex: on 10,000 molecules in chains,
+  where every event is a reactant-constrained state flip, simulation time
+  went from 0.17 to 0.18 s on chains of 100 and to 0.22 s on chains of
+  1000.
 
 ## [3.13.0] — 2026-11-12
 

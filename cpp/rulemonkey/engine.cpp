@@ -10273,15 +10273,22 @@ struct Engine::Impl {
       if (mol_id < 0)
         continue;
 
-      // Check each molecule in the constraint pattern against the actual molecule.
-      // Constraint patterns are typically single-molecule.
+      // The constraint is on the reactant SPECIES, as BNG2 tests it
+      // (RxnRule::find_embeddings): the whole complex the reactant pattern
+      // matched, not only its first molecule (issue #149).
+      // `include_reactants(1,B)` on an A bound to a B looked for a B in the
+      // A and never found one.  Each molecule of the constraint pattern is
+      // still tried on its own here.
       bool matches = false;
-      for (auto& cpm : c.pattern.molecules) {
-        int const emb = count_embeddings_single(pool, mol_id, cpm, model);
-        if (emb > 0) {
-          matches = true;
-          break;
+      for (int const m : pool.molecules_in_complex(pool.complex_of(mol_id))) {
+        for (const auto& cpm : c.pattern.molecules) {
+          if (count_embeddings_single(pool, m, cpm, model) > 0) {
+            matches = true;
+            break;
+          }
         }
+        if (matches)
+          break;
       }
 
       if (c.is_exclude && matches)

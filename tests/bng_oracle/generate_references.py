@@ -67,6 +67,7 @@ MODELS = {
     "product_split_rings": {"kind": "ssa", "t_end": 5, "n_steps": 2, "reps": 1000},
     "delete_split": {"kind": "ode", "t_end": 0.5, "n_steps": 2},
     "delete_gone": {"kind": "ode", "t_end": 0.5, "n_steps": 2},
+    "reactant_constraints": {"kind": "ode", "t_end": 2, "n_steps": 2},
 }
 
 
