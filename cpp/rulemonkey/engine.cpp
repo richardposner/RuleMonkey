@@ -4179,6 +4179,14 @@ struct Engine::Impl {
   // Per-rule event counting for diagnostics
   std::vector<uint64_t> rule_fire_counts;
 
+  // Per-rule count of per-instance local-rate evaluations (evaluate_local_rate
+  // and evaluate_local_rate_b) since the rule states were last built, for
+  // the RM_PRINT_TIMING report.  An event should reprice only the instances it
+  // touched.  A count that grows by the rule's instance count per event is
+  // the rule being rescanned in full, which is what a local rate tagged `t`
+  // cost while the loader read that tag as the clock.
+  std::vector<uint64_t> rule_local_rate_evals;
+
   // SSA loop timing instrumentation (cumulative seconds).
   //   timing_sample : select_reactants (pick a rule's reactants)
   //   timing_select : currently unused
@@ -4537,8 +4545,8 @@ struct Engine::Impl {
     // model symbol of that name wins: emplace leaves a parameter's entry in
     // place, and an observable or function below overwrites the alias.  The
     // clock is not entered under `time` -- the call form `time()` reads it
-    // through the evaluator, and a bare `time` is a model symbol or nothing
-    // (issue #87).
+    // through the evaluator, and so does a bare `time` that no model symbol
+    // takes, which ExprTk calls as the zero-argument built-in (issue #87).
     eval_time_slot = next++;
     eval_layout_index.emplace("t", eval_time_slot);
 
@@ -4741,56 +4749,14 @@ struct Engine::Impl {
     }
   }
 
-  // Rewrite `name(...)` -> `name` for every identifier that names an
-  // eval-layout slot (parameter / observable / global function / tfun
-  // magic name).  RM's legacy AST evaluator treated a reference like
-  // `M_on(z)` or `frac_P()` as "the current value of the slot named
-  // M_on / frac_P" — the argument list was parsed but never evaluated
-  // (BNG2 emits observable-at-local-scope and function references this
-  // way).  ExprTk has no such notion: `M_on` is a scalar variable, so
-  // `M_on(z)` would be misparsed as the implicit product `M_on * (z)`.
-  // Stripping the balanced argument list reproduces the slot-value
-  // semantics exactly.  Builtin calls (`exp`, `if`, `time`, ...) are not
-  // eval-layout names, so they pass through untouched -- and `time()` stays
-  // the clock even beside a model symbol named `time` (issue #87).
+  // The text the evaluator compiles: `name(...)` -> `name` for every
+  // identifier that names an eval-layout slot (parameter / observable /
+  // global function / tfun magic name), so that `M_on(z)` or `frac_P()` is
+  // the current value of that slot.  See expr::strip_slot_call_args, which
+  // the loader's dependency walk shares so that it reads the same text.
   std::string strip_layout_call_args(const std::string& expr) const {
-    std::string out;
-    out.reserve(expr.size());
-    size_t i = 0;
-    const size_t n = expr.size();
-    while (i < n) {
-      const bool at_boundary =
-          (i == 0) ||
-          (!std::isalnum(static_cast<unsigned char>(expr[i - 1])) && expr[i - 1] != '_');
-      const bool ident_start = std::isalpha(static_cast<unsigned char>(expr[i])) || expr[i] == '_';
-      if (at_boundary && ident_start) {
-        size_t const start = i;
-        ++i;
-        while (i < n && (std::isalnum(static_cast<unsigned char>(expr[i])) || expr[i] == '_'))
-          ++i;
-        std::string const ident = expr.substr(start, i - start);
-        out += ident;
-        bool const clock_call = ident == "time" && i + 1 < n && expr[i + 1] == ')';
-        if (i < n && expr[i] == '(' && !clock_call && eval_layout_index.count(ident)) {
-          int depth = 0;
-          for (; i < n; ++i) {
-            if (expr[i] == '(') {
-              ++depth;
-            } else if (expr[i] == ')') {
-              --depth;
-              if (depth == 0) {
-                ++i;
-                break;
-              }
-            }
-          }
-        }
-        continue;
-      }
-      out += expr[i];
-      ++i;
-    }
-    return out;
+    return expr::strip_slot_call_args(
+        expr, [this](const std::string& ident) { return eval_layout_index.count(ident) != 0; });
   }
 
   // Uniform [0, 1)
@@ -5515,6 +5481,7 @@ struct Engine::Impl {
     rule_states.resize(n_rules);
     bind_infos.resize(n_rules);
     rule_fire_counts.assign(n_rules, 0);
+    rule_local_rate_evals.assign(n_rules, 0);
     // Before any propensity is set: set_rule_propensity reads it.
     for (int ri = 0; ri < n_rules; ++ri) {
       auto const& rule = model.rules[ri];
@@ -7333,7 +7300,7 @@ struct Engine::Impl {
         auto& md = rs.mol_data[mid];
         auto& ax = rs.mol_aux[mid];
         if (md.count_a > 0) {
-          ax.local_rate = evaluate_local_rate(rule, mid);
+          ax.local_rate = evaluate_local_rate(rule_idx, mid);
           ax.local_propensity = (md.count_a / rs.embedding_correction_a) * ax.local_rate;
         } else {
           ax.local_rate = 0;
@@ -7351,7 +7318,7 @@ struct Engine::Impl {
           auto& md = rs.mol_data[mid];
           auto& ax = rs.mol_aux[mid];
           if (md.count_b > 0) {
-            ax.local_rate_b = evaluate_local_rate_b(rule, mid);
+            ax.local_rate_b = evaluate_local_rate_b(rule_idx, mid);
             ax.local_propensity_b = (md.count_b / rs.embedding_correction_b) * ax.local_rate_b;
           } else {
             ax.local_rate_b = 0;
@@ -7381,7 +7348,7 @@ struct Engine::Impl {
         auto& md = rs.mol_data[mid];
         auto& ax = rs.mol_aux[mid];
         if (md.count_a > 0) {
-          ax.local_rate = evaluate_local_rate(rule, mid);
+          ax.local_rate = evaluate_local_rate(rule_idx, mid);
           ax.local_propensity = (md.count_a / rs.embedding_correction_a) * ax.local_rate;
         } else {
           ax.local_rate = 0;
@@ -8899,7 +8866,9 @@ struct Engine::Impl {
   // molecule's entire complex (complex-wide scope).
   // Each value is checked as a rate (issue #147): the rule's propensity is a
   // running sum of these, which set_rule_propensity can then trust.
-  double evaluate_local_rate(const Rule& rule, int mol_id) {
+  double evaluate_local_rate(int rule_idx, int mol_id) {
+    ++rule_local_rate_evals[rule_idx];
+    const Rule& rule = model.rules[rule_idx];
     if (rule.rate_law.arrhenius)
       return checked_rate(rule, arrhenius_weight(rule, mol_id, 0), "");
     // DOR1 (issue #34): this side carries no per-instance factor, so it
@@ -8914,7 +8883,9 @@ struct Engine::Impl {
   }
 
   // FunctionProduct B-side factor f2 evaluated at a reactant-B molecule.
-  double evaluate_local_rate_b(const Rule& rule, int mol_id) {
+  double evaluate_local_rate_b(int rule_idx, int mol_id) {
+    ++rule_local_rate_evals[rule_idx];
+    const Rule& rule = model.rules[rule_idx];
     if (rule.rate_law.arrhenius)
       return checked_rate(rule, arrhenius_weight(rule, mol_id, 1), "");
     if (rule.rate_law.unity_factor_b)
@@ -9617,12 +9588,12 @@ struct Engine::Impl {
               if (cit != local_rate_cache.end()) {
                 ndx.local_rate = cit->second;
               } else {
-                ndx.local_rate = evaluate_local_rate(rule, mid);
+                ndx.local_rate = evaluate_local_rate(ri, mid);
                 local_rate_cache[cx] = ndx.local_rate;
               }
             } else {
               // Molecule-level: evaluate per molecule
-              ndx.local_rate = evaluate_local_rate(rule, mid);
+              ndx.local_rate = evaluate_local_rate(ri, mid);
             }
             ndx.local_propensity = (nd.count_a / rs.embedding_correction_a) * ndx.local_rate;
           }
@@ -9636,11 +9607,11 @@ struct Engine::Impl {
               if (cit != local_rate_cache_b.end()) {
                 ndx.local_rate_b = cit->second;
               } else {
-                ndx.local_rate_b = evaluate_local_rate_b(rule, mid);
+                ndx.local_rate_b = evaluate_local_rate_b(ri, mid);
                 local_rate_cache_b[cx] = ndx.local_rate_b;
               }
             } else {
-              ndx.local_rate_b = evaluate_local_rate_b(rule, mid);
+              ndx.local_rate_b = evaluate_local_rate_b(ri, mid);
             }
             ndx.local_propensity_b = (nd.count_b / rs.embedding_correction_b) * ndx.local_rate_b;
           }
@@ -12866,9 +12837,15 @@ struct Engine::Impl {
       for (int ri = 0; ri < n_rules; ++ri) {
         auto& rule = model.rules[ri];
         auto& rs = rule_states[ri];
-        fprintf(stderr, "  %s (%s): fires=%llu  propensity=%.6g  a_total=%.6g\n", rule.id.c_str(),
+        fprintf(stderr, "  %s (%s): fires=%llu  propensity=%.6g  a_total=%.6g", rule.id.c_str(),
                 rule.name.c_str(), static_cast<unsigned long long>(rule_fire_counts[ri]),
                 rs.propensity, rs.a_total);
+        // Only a rule that prices its instances one by one has a count to
+        // show, so every other line reads as it always has.
+        if (rs.has_local_rates || rule_local_rate_evals[ri] != 0)
+          fprintf(stderr, "  local_rate_evals=%llu",
+                  static_cast<unsigned long long>(rule_local_rate_evals[ri]));
+        fprintf(stderr, "\n");
       }
     }
 

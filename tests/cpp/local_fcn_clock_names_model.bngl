@@ -1,0 +1,42 @@
+# Fixture for local_fcn_clock_names_test: two local rates that read a name
+# the clock goes by, neither of which is the clock.
+#
+#   fa(t)  the tag is named `t`.  It names the molecule the observable is
+#          read at, not the time; the evaluator never sees it.
+#   fc(x)  `time` is an observable, a count of the one inert I() that
+#          nothing touches, so it is 1 for the whole run.  `time()` is the
+#          clock; a bare `time` is the model symbol.
+#
+# local_fcn_clock_names_twin_model renames both and is otherwise the same
+# model, so the two run the same arithmetic on the same random stream.
+begin model
+begin parameters
+  k1 1
+end parameters
+begin molecule types
+  A(b,s~0~1)
+  C(b,s~0~1)
+  I()
+end molecule types
+begin seed species
+  A(b!1,s~0).A(b!1,s~0) 100
+  C(b!1,s~0).C(b!1,s~0) 100
+  I() 1
+end seed species
+begin observables
+  Molecules As A(s~0)
+  Molecules Cs C(s~0)
+  Molecules time I()
+end observables
+begin functions
+  fa(t) = k1*As(t)
+  fc(x) = k1*time*Cs(x)
+end functions
+begin reaction rules
+  A(s~0)%t -> 0 fa(t)
+  C(s~0)%x -> 0 fc(x)
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions
