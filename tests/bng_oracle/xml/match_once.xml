@@ -90,11 +90,6 @@
           <ComponentType id="r"/>
         </ListOfComponentTypes>
       </MoleculeType>
-      <MoleculeType id="Lt">
-        <ListOfComponentTypes>
-          <ComponentType id="r"/>
-        </ListOfComponentTypes>
-      </MoleculeType>
       <MoleculeType id="Lu">
         <ListOfComponentTypes>
           <ComponentType id="r"/>
@@ -174,17 +169,6 @@
         </ListOfComponentTypes>
       </MoleculeType>
       <MoleculeType id="Rk">
-        <ListOfComponentTypes>
-          <ComponentType id="l"/>
-          <ComponentType id="Y">
-            <ListOfAllowedStates>
-              <AllowedState id="0"/>
-              <AllowedState id="P"/>
-            </ListOfAllowedStates>
-          </ComponentType>
-        </ListOfComponentTypes>
-      </MoleculeType>
-      <MoleculeType id="Rt">
         <ListOfComponentTypes>
           <ComponentType id="l"/>
           <ComponentType id="Y">
@@ -570,24 +554,6 @@
         </ListOfMolecules>
         <ListOfBonds>
           <Bond id="S22_B1" site1="S22_M1_C1" site2="S22_M2_C1"/>
-        </ListOfBonds>
-      </Species>
-      <Species id="S23"  concentration="N" name="Lt(r!1).Rt(Y~0,l!1)">
-        <ListOfMolecules>
-          <Molecule id="S23_M1" name="Lt">
-            <ListOfComponents>
-              <Component id="S23_M1_C1" name="r" numberOfBonds="1"/>
-            </ListOfComponents>
-          </Molecule>
-          <Molecule id="S23_M2" name="Rt">
-            <ListOfComponents>
-              <Component id="S23_M2_C1" name="Y" state="0" numberOfBonds="0"/>
-              <Component id="S23_M2_C2" name="l" numberOfBonds="1"/>
-            </ListOfComponents>
-          </Molecule>
-        </ListOfMolecules>
-        <ListOfBonds>
-          <Bond id="S23_B1" site1="S23_M1_C1" site2="S23_M2_C2"/>
         </ListOfBonds>
       </Species>
     </ListOfSpecies>
@@ -1405,63 +1371,6 @@
           <DeleteBond site1="RR19_RP1_M1_C1" site2="RR19_RP1_M2_C1"/>
         </ListOfOperations>
       </ReactionRule>
-      <ReactionRule id="RR20" name="Tag" symmetry_factor="1">
-        <ListOfReactantPatterns>
-          <ReactantPattern id="RR20_RP1" matchOnce="1">
-            <ListOfMolecules>
-              <Molecule id="RR20_RP1_M1" name="Rt">
-                <ListOfComponents>
-                  <Component id="RR20_RP1_M1_C1" name="l" numberOfBonds="1"/>
-                  <Component id="RR20_RP1_M1_C2" name="Y" state="0" numberOfBonds="0"/>
-                </ListOfComponents>
-              </Molecule>
-              <Molecule id="RR20_RP1_M2" name="Lt" label="t">
-                <ListOfComponents>
-                  <Component id="RR20_RP1_M2_C1" name="r" numberOfBonds="1"/>
-                </ListOfComponents>
-              </Molecule>
-            </ListOfMolecules>
-            <ListOfBonds>
-              <Bond id="RR20_RP1_B1" site1="RR20_RP1_M1_C1" site2="RR20_RP1_M2_C1"/>
-            </ListOfBonds>
-          </ReactantPattern>
-        </ListOfReactantPatterns>
-        <ListOfProductPatterns>
-          <ProductPattern id="RR20_PP1">
-            <ListOfMolecules>
-              <Molecule id="RR20_PP1_M1" name="Rt">
-                <ListOfComponents>
-                  <Component id="RR20_PP1_M1_C1" name="l" numberOfBonds="1"/>
-                  <Component id="RR20_PP1_M1_C2" name="Y" state="P" numberOfBonds="0"/>
-                </ListOfComponents>
-              </Molecule>
-              <Molecule id="RR20_PP1_M2" name="Lt" label="t">
-                <ListOfComponents>
-                  <Component id="RR20_PP1_M2_C1" name="r" numberOfBonds="1"/>
-                </ListOfComponents>
-              </Molecule>
-            </ListOfMolecules>
-            <ListOfBonds>
-              <Bond id="RR20_PP1_B1" site1="RR20_PP1_M1_C1" site2="RR20_PP1_M2_C1"/>
-            </ListOfBonds>
-          </ProductPattern>
-        </ListOfProductPatterns>
-        <RateLaw id="RR20_RateLaw" type="Function" name="_rateLaw1" totalrate="0">
-          <ListOfArguments>
-            <Argument id="t" type="ObjectReference" value="RR20_RP1_M2"/>
-          </ListOfArguments>
-        </RateLaw>
-        <Map>
-          <MapItem sourceID="RR20_RP1_M1" targetID="RR20_PP1_M1"/>
-          <MapItem sourceID="RR20_RP1_M1_C1" targetID="RR20_PP1_M1_C1"/>
-          <MapItem sourceID="RR20_RP1_M1_C2" targetID="RR20_PP1_M1_C2"/>
-          <MapItem sourceID="RR20_RP1_M2" targetID="RR20_PP1_M2"/>
-          <MapItem sourceID="RR20_RP1_M2_C1" targetID="RR20_PP1_M2_C1"/>
-        </Map>
-        <ListOfOperations>
-          <StateChange site="RR20_RP1_M1_C2" finalState="P"/>
-        </ListOfOperations>
-      </ReactionRule>
     </ListOfReactionRules>
     <ListOfObservables>
       <Observable id="O1" name="Lone" type="Molecules" output="1">
@@ -1732,51 +1641,8 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O22" name="Tag" type="Molecules" output="1">
-        <ListOfPatterns>
-          <Pattern id="O22_P1" automorphisms="1">
-            <ListOfMolecules>
-              <Molecule id="O22_P1_M1" name="Rt">
-                <ListOfComponents>
-                  <Component id="O22_P1_M1_C1" name="Y" state="P" numberOfBonds="0"/>
-                </ListOfComponents>
-              </Molecule>
-            </ListOfMolecules>
-          </Pattern>
-        </ListOfPatterns>
-      </Observable>
-      <Observable id="O23" name="Lts" type="Molecules" output="1">
-        <ListOfPatterns>
-          <Pattern id="O23_P1" automorphisms="1">
-            <ListOfMolecules>
-              <Molecule id="O23_P1_M1" name="Lt"/>
-            </ListOfMolecules>
-          </Pattern>
-        </ListOfPatterns>
-      </Observable>
     </ListOfObservables>
     <ListOfFunctions>
-      <Function id="ft">
-        <ListOfArguments>
-          <Argument id="t"/>
-        </ListOfArguments>
-        <ListOfReferences>
-          <Reference name="k" type="Constant"/>
-          <Reference name="t" type="Local"/>
-          <Reference name="Lts" type="Observable"/>
-        </ListOfReferences>
-        <Expression> k*Lts(t) </Expression>
-      </Function>
-      <Function id="_rateLaw1">
-        <ListOfArguments>
-          <Argument id="t"/>
-        </ListOfArguments>
-        <ListOfReferences>
-          <Reference name="ft" type="Function"/>
-          <Reference name="t" type="Local"/>
-        </ListOfReferences>
-        <Expression> ft(t) </Expression>
-      </Function>
     </ListOfFunctions>
   </model>
 </sbml>
