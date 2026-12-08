@@ -14,7 +14,8 @@
 //   - A session that refuses mid-run ends: has_session() is false.
 //   - A negative, NaN or infinite rate constant is refused at the start.
 //   - A local rate law (isingspin_localfcn's rateFlipUp, made negative)
-//     is refused, naming the rule's rate-law function.
+//     is refused, naming the rule's rate-law function, and so is a
+//     FunctionProduct rule's second factor (nf_function_product's rateB).
 //   - A local rate law's propensity, a running sum of per-molecule terms
 //     that rounds a little below zero when every term is 0, is not refused:
 //     isingspin_localfcn reaches -2e-16 by t = 20 at seeds 1 and 2.
@@ -154,18 +155,36 @@ void test_local_rate(const std::string& ising, const std::string& scratch) {
   }
 }
 
+// A FunctionProduct rule's propensity is a running sum over both
+// reactants' factors; the second factor is checked where it is evaluated
+// too.
+void test_function_product(const std::string& fp, const std::string& scratch) {
+  write_file(scratch,
+             replace_once(read_file(fp),
+                          "<Expression> ((1+B_m1(y))+(2*B_m2(y)))+(3*B_m3(y)) </Expression>",
+                          "<Expression> -(((1+B_m1(y))+(2*B_m2(y)))+(3*B_m3(y))) </Expression>"));
+  rulemonkey::RuleMonkeySimulator sim(scratch);
+  auto const what = refusal([&] { (void)sim.run(span(1.0), 1); });
+  // BNG2 writes the second factor as `_localFuncR1(y) = rateB(y)`.
+  check(contains(what, "rule 'RR1' (_R1): rate function '_localFuncR1' evaluated to -") &&
+            contains(what, kValid),
+        "a negative FunctionProduct second factor is refused, naming it; got \"" + what + "\"");
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
-  if (argc != 5) {
+  if (argc != 6) {
     std::fprintf(stdout, "usage: negative_rate_test <negative_rate_model.xml> "
-                         "<isingspin_localfcn.xml> <scratch.xml> <stderr_capture_path>\n");
+                         "<isingspin_localfcn.xml> <nf_function_product.xml> <scratch.xml> "
+                         "<stderr_capture_path>\n");
     return 2;
   }
   std::string const xml = argv[1];
   std::string const ising = argv[2];
-  std::string const scratch = argv[3];
-  std::string const err_path = argv[4];
+  std::string const fp = argv[3];
+  std::string const scratch = argv[4];
+  std::string const err_path = argv[5];
 
   // stderr goes to a file, to check that nothing warns.  It is not
   // restored: this test's own output goes to stdout.
@@ -185,6 +204,7 @@ int main(int argc, char* argv[]) {
     // A NaN parameter does not get as far as the run.
     test_rate_constant(xml, scratch, "NaN", "parameter 'k_decay' (NaN) evaluates to NaN");
     test_local_rate(ising, scratch);
+    test_function_product(fp, scratch);
   } catch (const std::exception& e) {
     std::fflush(stderr);
     std::fprintf(stdout, "FAIL: exception: %s\n", e.what());

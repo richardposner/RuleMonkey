@@ -7270,7 +7270,13 @@ struct Engine::Impl {
 
   // --- Rate evaluation ---
 
+  // The rule's rate law, refused unless it is a valid rate (issue #147).
   double evaluate_rate(const Rule& rule) {
+    return checked_rate(rule, timed_rate(rule), rule.rate_law.function_name);
+  }
+
+  // evaluate_rate_impl, timed on a sample of calls in a dev-profile build.
+  double timed_rate(const Rule& rule) {
     if constexpr (kExprEvalProfile) {
       expr_eval_profile_.evaluate_rate_calls++;
       if (rule.rate_law.is_dynamic) {
@@ -7283,11 +7289,11 @@ struct Engine::Impl {
               static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                         std::chrono::steady_clock::now() - t0)
                                         .count());
-          return checked_rate(rule, r, rule.rate_law.function_name);
+          return r;
         }
       }
     }
-    return checked_rate(rule, evaluate_rate_impl(rule), rule.rate_law.function_name);
+    return evaluate_rate_impl(rule);
   }
 
   double evaluate_rate_impl(const Rule& rule) {

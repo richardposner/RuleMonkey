@@ -35,8 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refusal. The test `negative_rate_clamp_test` becomes
   `negative_rate_test`, which pins the refusal in `run()`,
   `run_ensemble()` and a session, for a rate constant of -1, Inf and NaN,
-  and for a local rate law, and pins that `isingspin_localfcn`'s rounding
-  is not refused.
+  for a local rate law and for a FunctionProduct rule's second factor, and
+  pins that `isingspin_localfcn`'s rounding is not refused.
 
 ### Fixed
 

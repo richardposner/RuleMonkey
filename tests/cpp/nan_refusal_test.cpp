@@ -25,6 +25,7 @@
 // Sanitizer reports land in the stderr capture file, whose path is printed
 // first.
 
+#include "model.hpp"
 #include "rulemonkey/simulator.hpp"
 
 #include <cmath>
@@ -254,6 +255,13 @@ void test_seed_amounts(const std::string& xml, const std::string& scratch) {
   expect(refusal([&] { (void)short_run(sim); }),
          "seed species 'A()': amount 3e+09 is more copies than can be seeded (2147483647 at most)",
          "a seed amount of 3e9");
+
+  // The edge, on seed_copies itself: a run seeded at INT_MAX would make
+  // 2^31 - 1 molecules, and one at 2^31 used to cast past int.
+  check(rulemonkey::seed_copies(2147483647.0, "A()") == 2147483647, "INT_MAX copies are seeded");
+  check(rulemonkey::seed_copies(2.9, "A()") == 2, "2.9 truncates to 2");
+  expect(refusal([] { (void)rulemonkey::seed_copies(2147483648.0, "A()"); }),
+         "amount 2.14748e+09 is more copies than can be seeded", "a seed amount of 2^31");
 }
 
 } // namespace

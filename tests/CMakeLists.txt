@@ -502,8 +502,8 @@ add_test(
 # #147), as BioNetGen's stochastic simulators refuse a negative rate; it used
 # to be clamped to 0 with one warning.  Pins the refusal from run(),
 # run_ensemble() and a session (which then ends), for a function rate, a rate
-# constant and a local rate law, and that rounding in a local-rate running
-# sum (isingspin_localfcn) is not refused.
+# constant, a local rate law and a FunctionProduct factor, and that rounding
+# in a local-rate running sum (isingspin_localfcn) is not refused.
 add_executable(negative_rate_test cpp/negative_rate_test.cpp)
 target_link_libraries(negative_rate_test PRIVATE rulemonkey)
 
@@ -512,6 +512,7 @@ add_test(
     COMMAND negative_rate_test
         ${_rulemonkey_test_dir}/cpp/negative_rate_model.xml
         ${_rulemonkey_test_dir}/reference/nfsim/xml/isingspin_localfcn.xml
+        ${_rulemonkey_test_dir}/models/feature_coverage/xml/nf_function_product.xml
         ${CMAKE_CURRENT_BINARY_DIR}/negative_rate_scratch.xml
         ${CMAKE_CURRENT_BINARY_DIR}/negative_rate_stderr.txt
 )
@@ -671,6 +672,8 @@ add_test(
 # table_function_test.
 add_executable(nan_refusal_test cpp/nan_refusal_test.cpp)
 target_link_libraries(nan_refusal_test PRIVATE rulemonkey)
+# seed_copies is checked directly at 2^31, which a run cannot reach safely.
+target_include_directories(nan_refusal_test PRIVATE ${_rulemonkey_private_include_dir})
 
 add_test(
     NAME nan_refusal_test
