@@ -41,9 +41,10 @@
 #              a complex holds one of each
 #   Tag        `Rt(l!1,Y~0).Lt(r!1)%x`, a local rate law tagged on Lt: RM
 #              counts one instance per tagged Lt, and a complex holds one.
-#              The tag is x rather than t: RuleMonkey has been reading a
-#              local function's argument t as the clock, repricing the rule
-#              at every event (12.9 s a run here, against 0.06 s)
+#              The tag is x rather than the usual t: before #167,
+#              RuleMonkey read a local function's argument t as the clock
+#              and repriced the rule at every event (12.9 s a run here,
+#              against 0.06 s)
 #
 # MatchOnce changes nothing in BNG2's network for any of these shapes, which
 # is why RM may run them: the network is the one the same rules give without

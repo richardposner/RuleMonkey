@@ -234,7 +234,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the eleven, a rate law tagged per molecule on a context molecule a complex
   holds twice, the two differ without MatchOnce too: BioNetGen makes one
   reaction there, and RuleMonkey one per tagged molecule. No model in the
-  test tree put MatchOnce on a reactant before: all 280 XMLs there, the 210
+  test tree put MatchOnce on a reactant before: all 286 XMLs there, the 210
   models of the four suites among them, run byte-identical to `main` at
   seeds 1 and 2. New test `match_once_test` pins the refused set, the
   attribute's forms and the run-time refusals; it fails on `main`. bngsim
