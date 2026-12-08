@@ -498,6 +498,24 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/error_paths_malformed.xml
 )
 
+# A rule operation that names nothing its rule holds (a site, molecule or
+# state of no pattern of the rule, a product molecule the rule does not add,
+# or no operation at all) is refused at load as malformed XML, as is the
+# state "?" BNG2 writes for a product `~?`.  The loader used to drop it, in
+# whole or in part, and run the rule doing other than the XML said, or index
+# component -1, or end the run with "vector".  Pins that BNG2's own XML loads
+# and runs, that each kind of edit is refused with a message naming the
+# rule, the operation and the id, and that PLUS, MINUS and ChangeCompartment
+# still load.
+add_executable(malformed_operations_test cpp/malformed_operations_test.cpp)
+target_link_libraries(malformed_operations_test PRIVATE rulemonkey)
+
+add_test(
+    NAME malformed_operations_test
+    COMMAND malformed_operations_test ${_rulemonkey_test_dir}/cpp/malformed_operations_model.xml
+            ${_rulemonkey_test_dir}/cpp/malformed_operations_label_model.xml
+)
+
 # A rate law that evaluates negative, NaN or infinite is refused (issue
 # #147), as BioNetGen's stochastic simulators refuse a negative rate; it used
 # to be clamped to 0 with one warning.  Pins the refusal from run(),
@@ -557,9 +575,9 @@ add_test(
 set_tests_properties(locale_number_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # Function settle order (issue #111): RM settled its function table in
-# declaration order, and BNG2 2.9.3 writes a chain declared top down out of
-# dependency order, so a function read another's stale value -- a plain
-# chain never fired, and a local chain started about 50 times too fast.
+# declaration order, and BNG2 (2.9.3 and 2.9.5 alike) writes a chain declared
+# top down out of dependency order, so a function read another's stale value:
+# a plain chain never fired, and a local chain started about 50 times too fast.
 # Each fixture is BNG2's own XML with a closed-form trajectory; also pins
 # that a cycle, including a function reading itself, is refused.
 add_executable(function_settle_order_test cpp/function_settle_order_test.cpp)
@@ -1034,6 +1052,27 @@ if(TARGET rm_driver)
     )
     set_tests_properties(rm_driver_match_once_ignore_unsupported PROPERTIES
         PASS_REGULAR_EXPRESSION "\n1\t[0-9]+\t[0-9]+\t[0-9]+")
+    # A model that declares compartments is refused: RM does not implement
+    # them.  BNG2 writes <compartment>, lowercase, which RM used to miss, so
+    # it ran such a model with no error and dropped its transport.
+    add_test(
+        NAME rm_driver_refuses_compartments
+        COMMAND rm_driver ${_rulemonkey_test_dir}/cpp/compartment_model.xml 1 2 1
+    )
+    # The message alone would pass a run that only warned, so the run's
+    # table must not appear either.
+    set_tests_properties(rm_driver_refuses_compartments PROPERTIES
+        PASS_REGULAR_EXPRESSION "Compartments declared"
+        FAIL_REGULAR_EXPRESSION "Tcp")
+
+    # …and --ignore-unsupported runs it, well mixed.
+    add_test(
+        NAME rm_driver_compartments_ignore_unsupported
+        COMMAND rm_driver ${_rulemonkey_test_dir}/cpp/compartment_model.xml 1 2 1
+            --ignore-unsupported
+    )
+    set_tests_properties(rm_driver_compartments_ignore_unsupported PROPERTIES
+        PASS_REGULAR_EXPRESSION "Tcp")
 
     # An ordinary TotalRate rule is NOT refused — RM and NFsim agree on it, and
     # refusing would take out NFsim's own validation models (v21-v26) and

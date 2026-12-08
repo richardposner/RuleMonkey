@@ -18,16 +18,16 @@
 | Reactant counts in a rate law (`reactant_N()`) | Function with an empty Expression | ft_reactant_count_rate | PASS (whole-rule rate functions; a local-function rate law, or an N the rule has no reactant pattern for, is refused at load) |
 | Local functions (tags) | Function with Arguments | ft_local_functions | PASS |
 | Local function on a bimolecular rule (DOR1) | Function with Arguments, 2 ReactantPatterns | ft_local_fcn_bimol | PASS |
-| symmetry_factor on a local-function rate law | @symmetry_factor + Function with Arguments | ft_local_fcn_bimol_sym | PASS (ODE verdict; NFsim 2.9.3 drops the factor) |
+| symmetry_factor on a local-function rate law | @symmetry_factor + Function with Arguments | ft_local_fcn_bimol_sym | PASS (BNG2 SSA verdict; NFsim 2.9.3 drops the factor) |
 | Michaelis-Menten rate law | RateLaw/@type="MM" | ft_mm_ratelaw | PASS |
-| symmetry_factor on an MM rate law | @symmetry_factor + RateLaw/@type="MM" | ft_mm_ratelaw_sym | PASS (ODE verdict; NFsim 2.9.3 drops the factor) |
+| symmetry_factor on an MM rate law | @symmetry_factor + RateLaw/@type="MM" | ft_mm_ratelaw_sym | PASS (BNG2 SSA verdict; NFsim 2.9.3 drops the factor) |
 | Bare (global) observable inside a local function | Function with Arguments, untagged Observable reference | ft_local_fcn_global_obs | PASS |
-| One observable at local scope in one function and global in another; bare observable moving mid-run | Function with Arguments, same Observable tagged and bare | ft_local_fcn_mixed_scope | PASS (ODE verdict; NFsim 2.9.3 never refreshes the bare observable) |
+| One observable at local scope in one function and global in another; bare observable moving mid-run | Function with Arguments, same Observable tagged and bare | ft_local_fcn_mixed_scope | PASS (BNG2 SSA verdict; NFsim 2.9.3 never refreshes the bare observable) |
 | Bare observable inside a local function that never moves, at scale | Function with Arguments, untagged Observable reference, 22000 instances | ss_local_fcn_const_global | PASS (cost guard: the per-event rescan must be skipped) |
 | FunctionProduct (DOR2) | RateLaw/@type="FunctionProduct" | nf_function_product | PASS |
 | Conditional if() | Expression with if() | ft_conditional_rate | PASS |
-| Rate law that reads the clock | Expression calling time() | edg_time_dependent_rate; zero-start, step, pulse and local shapes in tests/cpp/time_dependent_rate_model, local_time_rate_model | PASS (ODE verdict, integrated on a 100x grid because BNG2 2.9.3 refreshes time() only at output steps; NFsim rejects time()) |
-| Table functions (TFUN) | Function/@type="TFUN" | ft_tfun (observable counter); tests/cpp/tfun_time_rate_model (time counter) | PASS (ODE verdict; the NFsim in BioNetGen 2.9.3 reads the TFUN rate as zero, while NFsim 2.0.1 in 2.9.5 agrees with the ODE. Stock BNG2 2.9.3 cannot parse the lowercase tfun() syntax: ft_tfun's XML was written by the BNG dev branch, and the time-counter fixture is hand-edited) |
+| Rate law that reads the clock | Expression calling time() | edg_time_dependent_rate; zero-start, step, pulse and local shapes in tests/cpp/time_dependent_rate_model, local_time_rate_model | PASS (ODE verdict, scored on the z as the exact mean of these first-order channels, and integrated on a 100x grid because BNG2 2.9.3 refreshes time() only at output steps; BNG2 2.9.3's SSA holds a time() rate between output steps too, reading 3.8% high at t=19, and NFsim rejects time()) |
+| Table functions (TFUN) | Function/@type="TFUN" | ft_tfun (observable counter); tests/cpp/tfun_time_rate_model (time counter) | PASS (ODE verdict, scored on the z; BNG2 2.9.5's SSA and the NFsim in BioNetGen 2.9.3 both read the TFUN rate as zero, while NFsim 2.0.1 in 2.9.5 reads the table. The exact mean, from the master equation, is 0.24% above the ODE over the run, and RM matches it. Stock BNG2 2.9.3 cannot parse the lowercase tfun() syntax: ft_tfun's XML was written by the BNG dev branch, and the time-counter fixture is hand-edited) |
 | Energy patterns | compiled to local functions | ft_energy_patterns | PASS |
 | eBNGL Arrhenius (binding) | RateLaw/@type="Arrhenius" + energy patterns | ft_energy_arrhenius | PASS |
 | eBNGL Arrhenius (context) | cooperative energy-pattern context conditions | ft_energy_arrhenius_coop | PASS |
@@ -44,17 +44,19 @@
 | Ring closure | intramolecular bonds | ft_ring_closure | PASS |
 | Signaling cascade | multi-step recruitment | ft_signaling_cascade | PASS |
 | State continuation (save/load) | --save-state/--load-state | ft_continue | PASS |
-| exclude_reactants | ListOfExcludeReactants | ft_exclude_reactants, combo_exclude_with_complex | PASS (ODE verdict; NFsim ignores) |
-| include_reactants | ListOfIncludeReactants | ft_include_reactants | PASS (ODE verdict; NFsim ignores) |
-| exclude_products | ListOfExcludeProducts | ft_exclude_products | PASS (ODE verdict; NFsim ignores) |
-| include_products | ListOfIncludeProducts | (tested via reverse rule in exclude_products) | PASS (ODE verdict; NFsim ignores) |
+| exclude_reactants | ListOfExcludeReactants | ft_exclude_reactants, combo_exclude_with_complex | PASS (BNG2 SSA verdict; NFsim ignores) |
+| include_reactants | ListOfIncludeReactants | ft_include_reactants | PASS (BNG2 SSA verdict; NFsim ignores) |
+| exclude_products | ListOfExcludeProducts | ft_exclude_products | PASS (BNG2 SSA verdict; NFsim ignores) |
+| include_products | ListOfIncludeProducts | (tested via reverse rule in exclude_products) | PASS (BNG2 SSA verdict; NFsim ignores) |
 
-## RM-Supported but requires ODE verdict
+## RM-Supported but requires a BNG2 verdict
 
 NFsim ignores exclude/include reactant/product constraints in network-free mode.
-For these features, RM is tested against BNG2 ODE (via `generate_network`) as the verdict reference.
+For these features, RM is tested against BioNetGen's own network (via `generate_network`) as the verdict reference:
+an ensemble of BNG2 SSA runs, scored on the same time-integrated z as the NFsim models, with the BNG2 ODE as a coarse second check.
 The models are designed with strong constraint effects so RM-vs-NFsim diverges dramatically (confirming NFsim ignores the feature)
-while RM-vs-ODE matches (confirming RM correctly implements the feature).
+while RM matches BNG2 (confirming RM correctly implements the feature).
+The harness's `NFSIM_UNRELIABLE` set lists every model scored this way, and why.
 
 ## TotalRate: warned everywhere, refused where the engines disagree
 

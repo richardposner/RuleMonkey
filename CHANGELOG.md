@@ -71,6 +71,111 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Test infrastructure only: no engine, API or build-system behaviour
   changes for a consumer of the library.
 
+- **The BNG2 references are BioNetGen 2.9.5's, except where 2.9.5 is
+  wrong.** The ODE references, and the XML BNG2 writes, of
+  `feature_coverage` and `bng_oracle` are regenerated with BioNetGen 2.9.5.
+  No verdict moves. Wherever both versions run a model, 2.9.5's ODE output
+  is byte-identical to 2.9.3's, so of the 74 ODE references regenerated
+  only three files change. `context_dor_price`'s last row moves in the
+  tenth digit (2426.122653 to 2426.122652), and 2.9.3 run today gives the
+  new value too. `ft_match_once`'s and `ft_total_rate`'s ODE references
+  were stale under either version: their columns were those of older
+  versions of the models. The XML changes only by two attributes
+  RuleMonkey does not read, `output` on `<Observable>` and `automorphisms`
+  on an observable's `<Pattern>`, and RuleMonkey's trajectories are
+  byte-identical on the old and the new XML of all 110 models.
+
+  Two defects in 2.9.5 keep references on 2.9.3. In its network SSA, runs
+  started from different seeds are not independent: for `0 -> A()` at rate
+  1, ten of seeds 1-20 put the first event at t = 0.89, and at rate 50 the
+  mean of seeds 1-100 at t = 2.5 is 116.05 against an exact 125 (2.9.3:
+  123.27). The cause, reported as RuleWorld/bionetgen#367, is that 2.9.4
+  and 2.9.5 seed with `rand()`, whose first value on macOS is 16807·seed
+  for small seeds such as the 1..N our generators use (Linux untested). So
+  no SSA reference is 2.9.5's, and `tests/bng_oracle/generate_references.py`
+  takes the SSA install as `BNG2_SSA` and refuses 2.9.4 and 2.9.5 for it.
+  And 2.9.5's `run_network` refuses a Michaelis-Menten reaction with other
+  than two products, so `ft_mm_ratelaw_sym`'s ODE reference stays 2.9.3's;
+  BNG2.pl 2.9.5 writes the same network, byte for byte. The XML of the C++
+  tests and the NFsim corpora stays as 2.9.3 wrote it.
+  `docs/test_corpora.md` ("Which BioNetGen") has the details.
+
+  The scripts that run BNG2 now set `BNGPATH` to the directory of the
+  BNG2.pl they run. BNG2.pl loads its modules and `run_network` from
+  `$BNGPATH` when that is set, so with `BNGPATH` at a 2.9.3 tree the
+  harness's 2.9.5 default ran 2.9.3. Comments that described 2.9.3's
+  `writeXML` order and its time() refresh now say that 2.9.5 does the same,
+  which it does, and the TFUN sentinel comment names 2.9.5 as the release
+  that writes `__TFUN_VAL__`.
+
+  Test infrastructure only: no engine, API or build-system behaviour
+  changes for a consumer of the library.
+
+- **The 14 models NFsim cannot score are scored on a z (issue #156).**
+  `benchmark_feature_coverage.py` took the verdict for the models in
+  `NFSIM_UNRELIABLE` from the BNG2 ODE, and passed a model when the largest
+  gap between RuleMonkey's mean and the ODE was under 25% of the largest
+  value any observable reached. That computed no z, and an engine error of
+  10-20% passed. These models now get the time-integrated z (`tz_max` < 5)
+  the NFsim models get, in the default mode as well as `--full`, against a
+  10000-rep BioNetGen SSA ensemble in `reference/ssa/` (seeds 1-10000). The
+  z divides by RuleMonkey's own standard error, as it does for NFsim, so
+  the reference's error enters it as noise of standard deviation
+  sqrt(10/10000) = 0.03 at the 10 reps CI runs. The ODE check stays as a
+  second gate at 25%: it cannot see a small error, but it is independent of
+  the SSA reference, which BNG2 can get wrong where its ODE is right. Two
+  models BNG2's SSA cannot run are scored on the same z against the ODE
+  alone, as the exact mean (`BNG2_SSA_UNUSABLE`):
+  - `edg_time_dependent_rate`: BNG2 2.9.3's SSA holds a `time()` rate at
+    its value at the last output step, and reads A(19) 3.8% high (z = +5.1
+    over 1000 reps). Every channel is first order, so the ODE is the mean.
+  - `ft_tfun`: BNG2 2.9.3 cannot parse `tfun()`, and 2.9.5's SSA reads the
+    rate as zero for the whole run. The master equation of this
+    birth-death process, solved exactly, puts the mean 0.24% above the ODE
+    over the run: 0.15 standard errors at 10 reps. RuleMonkey matches the
+    exact mean (z = -0.05 over 10000 reps).
+
+  The SSA references are made with BioNetGen 2.9.3, set by `BNG2_SSA` as
+  in `bng_oracle`, and the generator refuses 2.9.4 and 2.9.5 for the
+  reasons in the entry above. Here 2.9.5 shifted every trajectory late by
+  up to one output step: on `edg_deep_param_chain`, where A is Poisson with
+  mean 5t, it read A(0.5) = 0 in all 10000 reps and the time integral of A
+  2.6% low (z = -29). Over the 10000 reps of 2.9.3, the two models whose
+  ODE is the exact mean (`edg_deep_param_chain`,
+  `ft_clamped_species_strict`) agree with it to a worst |z| of 1.6, and
+  `ft_local_fcn_mixed_scope`'s Aoff agrees with the closed form
+  200*exp(-0.01t) (z = +0.11 at t = 50, -0.52 at t = 100).
+
+  On `main` (cea95d3), at `--reps 10` with `NFSIM_BIN` and `BNG2` set, all
+  90 models pass, and every model outside the 14 has the same verdict, max_z
+  and tz_max as before. The 14 read tz_max: `ft_include_reactants` 1.30,
+  `ft_exclude_reactants` 1.63, `ft_exclude_products` 1.63,
+  `combo_exclude_with_complex` 1.23, `ft_nested_functions` 1.35,
+  `edg_deep_param_chain` 0.01, `edg_time_dependent_rate` 0.36 (ODE),
+  `ft_tfun` 0.09 (ODE), `ft_clamped_species_strict` 0.49,
+  `ft_energy_arrhenius` 0.97, `ft_energy_arrhenius_coop` 1.97,
+  `ft_local_fcn_bimol_sym` 1.49, `ft_mm_ratelaw_sym` 0.86,
+  `ft_local_fcn_mixed_scope` 0.75.
+
+  The check does not catch the bias that prompted it at the harness's
+  reps. On 5ac0249, `main` before #155, `ft_local_fcn_mixed_scope` still
+  passes at 5 and 10 reps (tz 1.04 and 1.18): the bias is 0.52% of Aoff's
+  time integral, 0.13 standard deviations of one run's, so the expected tz
+  reaches 5 at about 1400 reps. At `--reps 3000` the harness fails it (SSA
+  tz 6.76, where the old check read a relative error of 0.005) and passes
+  cea95d3 on the same seeds (tz 0.46). At 10 reps the expected tz reaches 5
+  at an error of 1.6 standard deviations of one run's time integral: 6% of
+  Aoff's on this model, which the 25% check let through.
+
+  The SSA generator runs 250 reps in each BNG2 call, so a rep costs one
+  `run_network` rather than a Perl start and a network generation, and it
+  writes nothing unless every rep reached `t_end`. The report gains an "RM
+  vs SSA" column, names each model's verdict reference, and prints the ODE
+  check as a relative error rather than as `max_z=0.00, tz_max=0.00`.
+
+  Test infrastructure only: no engine, API or build-system behaviour
+  changes for a consumer of the library.
+
 ### Fixed
 
 - **MatchOnce on a reactant the rule transforms was ignored, with no warning
@@ -117,6 +222,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   component the type declares twice or a bond made to one of two sites of
   the same name; once it vendors this, RuleMonkey's refusal reaches it for
   every shape.
+- **A model that declares compartments ran with no error, its transport
+  dropped.** RuleMonkey does not implement compartments and refuses such a
+  model at load (`ListOfCompartments`, a `Severity::Error`), but it looked
+  for `<Compartment>` elements, and BNG2 writes `<compartment>`, lowercase.
+  So a BNG2 model with compartments ran: `T()@CP -> T()@EC` on 100
+  `T()@CP` left `Tcp` and `Tec` both at 100, where BNG2's SSA moves them
+  to 36 and 64 by t = 1. RuleMonkey now refuses it, as documented.
+  `--ignore-unsupported` runs it well mixed, as before. No model in the
+  test tree declares a compartment. New tests
+  `rm_driver_refuses_compartments` and
+  `rm_driver_compartments_ignore_unsupported`.
+- **A rule operation that named nothing its rule holds was dropped, and the
+  rule ran without it.** BNG2 writes each operation of a rule against the
+  ids of the rule's own patterns. When one of them named an id the rule's
+  patterns do not hold, or a state its component does not declare, the
+  loader went on without it, in whole or in part, with no warning, so the
+  rule ran doing other than the XML said:
+  - a `StateChange` to an unknown site flipped nothing, and one to an
+    undeclared state left the component in no state at all, so no rule or
+    observable naming a state matched it again;
+  - an `AddBond` to an unknown site bonded nothing, as did one naming a
+    component of a product molecule the rule maps from a reactant rather
+    than adds, or one ahead of the `Add` that makes its molecule, and one
+    bonding a component to itself ran as written;
+  - a `DeleteBond` naming an unknown first site broke no bond, and one
+    naming two components the pattern does not bond broke whatever bond
+    its first site held;
+  - a `Delete` of an unknown id deleted nothing;
+  - an `Add` of a molecule the rule maps from a reactant, or a second `Add`
+    of one molecule, made an extra copy, an `Add` of a molecule in a state
+    its type does not declare made it in the type's first state, and one
+    with a component its type does not declare made it without that
+    component;
+  - a `PLUS` or `MINUS` on a component with no states did nothing;
+  - an element that is no operation was skipped.
+
+  A `StateChange` naming a molecule or a pattern, not a component, indexed
+  component -1, as did an `AddBond` naming a molecule; on `main` the new
+  test dies with SIGBUS at the second of these. An `Add` of an unknown id
+  ended the run with the bare message "vector" or "std::bad_alloc",
+  depending on the seed. BNG2 never writes any of these, so each comes from
+  XML written or edited by something else. The loader now refuses each as
+  malformed XML, as it refuses a missing attribute, with a message naming
+  the rule, the operation and the id: `XML: rule 'RR1' (flip):
+  <StateChange site="RR1_RP1_M1_C9"> names no component of the rule's
+  reactant patterns`.
+
+  It also refuses, each with a message of its own, two forms BNG2.pl 2.9.5
+  does write:
+  - a `StateChange` to the state `?`, for a product component written `~?`
+    where the reactant gives it none (`A(s~0) -> A(s~?)`, `A(s) ->
+    A(s~?)`). BNG2's network then holds species in the state `?`, which the
+    type does not declare; NFsim 2.0.1 exits on the XML; RuleMonkey ran it
+    leaving the component in no state.
+  - an `AddBond` naming, by its product id, a component the product lists
+    and its labeled reactant does not, or lists fewer of (`A%1(x) + B(a) ->
+    A%1(x,y!1).B(a!1)`). BNG2's network binds `A(x)` instead, NFsim 2.0.1
+    exits on the XML, and RuleMonkey bonded nothing.
+
+  New test `malformed_operations_test` edits each kind of operation of a
+  model BNG2 wrote, and loads BNG2's XML of the labeled rule; it fails on
+  `main`. All 276 XMLs already in the test tree, the 210 models of the four
+  suites among them, load and run byte-identical to `main` at seeds 1 and
+  2.
 - **A slow channel fired at the running total's rounding error once a fast
   channel emptied (issue #150, from lanl/bngsim#1667).** Every waiting
   time and selection is drawn against `total_propensity`, a running sum

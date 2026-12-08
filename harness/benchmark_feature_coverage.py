@@ -20,13 +20,18 @@ Model families (filter via --tier; default `all` runs every family):
 Default (no --tier) runs all 77 models.
 
 Reference data:
-  - Default (fast): NFsim refs from tests/models/feature_coverage/reference/nfsim/
+  - Default (fast): NFsim refs from tests/models/feature_coverage/reference/nfsim/;
+                    for the NFSIM_UNRELIABLE models, a BNG2 SSA ensemble
+                    (reference/ssa/, SSA_VERDICT_REPS reps) and the BNG2 ODE
+                    (reference/ode/) instead.  Every verdict is a tz.
   - --full mode:    Also reads ODE/SSA refs for cross-checking
   - References are vendored in-tree at tests/models/feature_coverage/reference/.
     If a ref is missing, the script tries to regenerate it via NFSIM_BIN and
     BNG2 (env-overridable). The cleanroom does not vendor those binaries —
     set NFSIM_BIN and BNG2 explicitly when adding a new model. Otherwise
-    the missing-ref model is skipped with a warning.
+    the missing-ref model is skipped with a warning.  SSA refs are made by
+    BNG2_SSA (default ~/Simulations/BioNetGen-2.9.3/BNG2.pl), never by a
+    release in BIASED_SSA_VERSIONS.
 
 Usage:
   python3 harness/benchmark_feature_coverage.py                  # all 77 models
@@ -72,6 +77,49 @@ BNG2 = os.environ.get(
     "BNG2",
     os.path.expanduser("~/Simulations/BioNetGen-2.9.5/BNG2.pl"),
 )
+# The BNG2 that makes the SSA references: 2.9.3, never a release in
+# BIASED_SSA_VERSIONS.
+BNG2_SSA = os.environ.get(
+    "BNG2_SSA",
+    os.path.expanduser("~/Simulations/BioNetGen-2.9.3/BNG2.pl"),
+)
+
+# BioNetGen releases whose network SSA (run_network -p ssa) gives the wrong
+# distribution over seeds, so an SSA reference made with one would be wrong.
+# 2.9.4 and 2.9.5 seed with rand(), and on macOS its first value after
+# srand(seed) is 16807*seed for small seeds, so with the seeds 1..N used here
+# the first waiting time is set by the seed and runs with nearby seeds are
+# correlated (https://github.com/RuleWorld/bionetgen/issues/367; Linux
+# untested).  Here it shifted every trajectory late by up to one output step:
+# on edg_deep_param_chain, where A is Poisson with mean 5t, 2.9.5 read A(0.5) =
+# 0 in 10000 of 10000 reps and the time integral of A 2.6% low (z = -29).
+# 2.9.5's run_network also refuses an MM reaction with other than two
+# products (ft_mm_ratelaw_sym).  The same set is in
+# tests/bng_oracle/generate_references.py.
+BIASED_SSA_VERSIONS = {"2.9.4", "2.9.5"}
+
+
+def _bng_version(bng2):
+    """The release a BNG2.pl belongs to, from the VERSION file beside it."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(bng2)), "VERSION")) as f:
+            return f.read().strip()
+    except OSError:
+        return "unknown"
+
+
+def _bng2_env(bng2=None):
+    """Environment for a BNG2 subprocess: BNGPATH pinned to BNG2's own tree.
+
+    BNG2.pl loads its Perl modules from $BNGPATH ahead of its own directory,
+    and run_network from $BNGPATH/bin.  A BNGPATH left over from another
+    install therefore runs that install's BioNetGen under this one's BNG2.pl
+    path: with BNGPATH set to a 2.9.3 tree, the 2.9.5 BNG2.pl prints
+    "BioNetGen version 2.9.3" and cannot parse tfun().
+    """
+    bng2 = bng2 or BNG2
+    return {**os.environ, "BNGPATH": os.path.dirname(os.path.abspath(bng2))}
+
 
 SUITE_DIR = os.path.join(REPO_ROOT, "tests", "models", "feature_coverage")
 XML_DIR = os.path.join(SUITE_DIR, "xml")
@@ -84,7 +132,16 @@ REPORT_PATH = os.path.join(REPO_ROOT, "build", "feature_coverage_report.md")
 
 DEFAULT_REPS = 5
 DEFAULT_NFSIM_REPS = 20  # enough for stable z-scores with small models
-DEFAULT_SSA_REPS = 10
+DEFAULT_SSA_REPS = 10  # --full's informational SSA refs; not a verdict
+# The BNG2 SSA ensemble that is the verdict reference for a model in
+# NFSIM_UNRELIABLE.  The tz divides by RuleMonkey's own standard error and
+# takes the reference mean as exact, so the reference's own error enters the
+# tz as noise of standard deviation sqrt(rm_reps / SSA_VERDICT_REPS): 0.03 at
+# the 10 reps CI runs, 0.1 at 100 and 0.45 at 2000, against a threshold of 5.
+# At BNG2 2.9.3's ~30 ms a rep, 10000 reps take about five minutes a model on
+# one worker, and proportionately less on MAX_PARALLEL.
+SSA_VERDICT_REPS = 10000
+SSA_REPS_PER_BNG2 = 250  # simulate() actions per BNG2 invocation
 MAX_PARALLEL = 4  # parallel workers for NFsim ref and RM reps
 
 Z_THRESHOLD = 5.0
@@ -128,16 +185,24 @@ def tier_timeout(name):
     return 30
 
 
-# Models where NFsim doesn't implement the tested feature correctly.
-# For these, we use ODE reference (via BNG2 generate_network) as the
-# verdict instead of NFsim.  BNG2's network generation handles
-# exclude/include_reactants/products via rule expansion.
+# Models where NFsim doesn't implement the tested feature correctly, so
+# BioNetGen's own network (generate_network) is the verdict reference instead.
+# BNG2's network generation handles exclude/include_reactants/products via
+# rule expansion.  The verdict is the same time-integrated z (tz_max < 5) the
+# NFsim models get, against an ensemble of SSA_VERDICT_REPS BNG2 SSA runs
+# (reference/ssa/), so an error a few standard errors wide fails here as it
+# would anywhere else.  The ODE (reference/ode/) stays a second gate at 25%
+# relative error: too coarse to be a verdict (issue #156: it passed a z = -4.7
+# bias on ft_local_fcn_mixed_scope, as it would any error under 10-20%), but
+# independent of the SSA reference, and so a check on it.  BNG2's SSA can be
+# wrong where its ODE is right (BNG2_SSA_UNUSABLE), and an engine that failed
+# the same way would match such a reference exactly.
 NFSIM_UNRELIABLE = {
     "ft_include_reactants",
     "ft_exclude_reactants",
     "ft_exclude_products",
     "combo_exclude_with_complex",
-    # NFsim can't resolve function-calling-function; use ODE verdict instead.
+    # NFsim can't resolve function-calling-function.
     "ft_nested_functions",
     # Same root cause: BNG2 promotes the deep parameter chain into
     # ListOfFunctions entries that reference each other, and NFsim can't
@@ -145,17 +210,17 @@ NFSIM_UNRELIABLE = {
     "edg_deep_param_chain",
     # NFsim's FuncFactory doesn't expose time() to rate-law expressions
     # ("Undefined token 'time'" at runtime).  BNG2 ODE evaluates time()
-    # natively.
+    # natively, and is the verdict (BNG2_SSA_UNUSABLE).
     "edg_time_dependent_rate",
     # The NFsim bundled with BioNetGen 2.9.3 accepted the TFUN type, but
     # its rate evaluated to zero throughout the run on observable-counter
-    # inputs, so ODE became the verdict reference.  NFsim 2.0.1 (bundled
-    # with 2.9.5) reads the table and agrees with the ODE; its reference
-    # is vendored too, but ODE stays the verdict.
+    # inputs.  NFsim 2.0.1 (bundled with 2.9.5) reads the table; its
+    # reference is vendored too, but the ODE is the verdict
+    # (BNG2_SSA_UNUSABLE).
     "ft_tfun",
     # NFsim (pinned release) silently ignores Fixed species; fix landed
-    # upstream in NFsim PR #60 (not in our pinned release).  BNG2 ODE
-    # correctly handles Fixed via species_deriv = 0.
+    # upstream in NFsim PR #60 (not in our pinned release).  BNG2's network
+    # holds a Fixed species constant, in its ODE and its SSA.
     "ft_clamped_species_strict",
     # eBNGL Arrhenius energy rules.  NFsim's energy support (upstream commit
     # c4f1bb2, not in our pinned release) is also *seed-invariant*: every
@@ -163,9 +228,9 @@ NFSIM_UNRELIABLE = {
     # "ensemble" collapses to a single realization with zero variance — a
     # useless z-score reference.  BNG2 network-generates the same energy
     # expansion (identical rate constants; verified against NFsim's printed
-    # k_fwd/k_rev in energy_expand_test) and its ODE integrates the mean
-    # exactly, so ODE is the verdict reference.  RM's load-time expansion is
-    # unit-tested against NFsim's own numbers separately.
+    # k_fwd/k_rev in energy_expand_test), so its network is the verdict
+    # reference.  RM's load-time expansion is unit-tested against NFsim's own
+    # numbers separately.
     "ft_energy_arrhenius",
     "ft_energy_arrhenius_coop",
     # Stock NFsim drops BNG2's symmetry_factor on every rate law that does
@@ -174,25 +239,49 @@ NFSIM_UNRELIABLE = {
     # 1/symmetry_factor times its intended rate (2x for a homodimer).
     # Fixed upstream in bngsim's vendored NFsim (lanl/bngsim#195 -> #278),
     # not in our pinned release, which reads 2x fast on this model.  BNG2's
-    # network expansion has always applied the factor, so ODE is the verdict
+    # network expansion has always applied the factor, so it is the verdict
     # reference and RM matches it.
     "ft_local_fcn_bimol_sym",
     # Same defect on the MM branch (issue #37): NFsim builds MMRxnClass with
     # baseRate=1 too, so a symmetric-reaction-center MM rule drops the factor.
     # bngsim's patched NFsim puts it on the transformed reactant's count
     # inside the law rather than on the finished propensity, which is what
-    # BNG2's network expansion does and what RM matches; ODE is the verdict.
+    # BNG2's network expansion does and what RM matches; it is the verdict.
     "ft_mm_ratelaw_sym",
     # A local function reading a bare (global) observable whose count moves
     # during the run.  NFsim gets the scope right — its initial slope is
     # exactly kb*Aoff(0) — but never refreshes the per-instance rates when
     # that observable changes, so the whole run proceeds at the t=0 value:
     # Boff(100) = 200*exp(-kb*200*100) = 27.1 against the true 56.5.  BNG2's
-    # network expansion carries the observable as a live global, and its ODE
-    # (56.49) and SSA (54.4) agree with each other and with RM, so ODE is the
+    # network expansion carries the observable as a live global, so it is the
     # verdict reference here.
     "ft_local_fcn_mixed_scope",
 }
+
+# NFSIM_UNRELIABLE models that BNG2's SSA (run_network -p ssa, in BNG2_SSA)
+# cannot run correctly.  For these the ODE is the verdict, scored on the tz as
+# the exact ensemble mean: valid only because every channel the observables
+# depend on is linear in the counts, or close enough that the ODE-vs-SSA gap
+# is far below what the tz can resolve at the harness's reps.
+BNG2_SSA_UNUSABLE = {
+    # BNG2 2.9.3's SSA, like its ODE, holds a rate that is a function of
+    # time() at its value at the last output step: over 1000 reps A(19) =
+    # 19.70 against the exact 80*(exp(-0.95) - exp(-1.9)) = 18.97, +3.8%
+    # (z = +5.1).  Every channel is first order, so the ODE (integrated on a
+    # 100x grid, ODE_OVERSAMPLE) is the exact mean: within 0.008 of the
+    # closed form at every output time.
+    "edg_time_dependent_rate",
+    # BNG2 2.9.3 cannot parse tfun(), and 2.9.5's SSA reads tfun('rates.tfun',
+    # A_n) as a zero rate: A_n stays 0 for the whole run, where the ODE climbs
+    # to 46.5.  The production rate is a convex table function of A_n, so the
+    # ODE of the means runs below the SSA mean.  The master equation of this
+    # birth-death process, solved exactly, puts the time integral of E[A_n] at
+    # 1585.86 against the ODE's 1581.99, 0.24% lower: 0.15 standard errors of
+    # RM's integral at 10 reps.  The gap alone would take about 12000 reps to
+    # push the expected tz to 5.
+    "ft_tfun",
+}
+assert BNG2_SSA_UNUSABLE <= NFSIM_UNRELIABLE
 
 # Models for which no third-party simulator produces a usable
 # reference, so the harness runs RM only and verifies the result
@@ -385,7 +474,12 @@ def generate_xml(model):
         shutil.copy(bngl_path, tmpdir)
         _copy_aux_files(SUITE_DIR, tmpdir)
         result = subprocess.run(
-            ["perl", BNG2, f"{model}.bngl"], cwd=tmpdir, capture_output=True, text=True, timeout=30
+            ["perl", BNG2, f"{model}.bngl"],
+            cwd=tmpdir,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=_bng2_env(),
         )
         # Find generated XML
         xml_files = glob.glob(os.path.join(tmpdir, "*.xml"))
@@ -408,9 +502,9 @@ def generate_xml(model):
 
 
 # Models whose ODE reference BNG2 has to integrate on a finer output grid
-# than the model samples, keeping every k-th row.  BNG2 2.9.3's run_network
-# refreshes a function of time() only at output steps, so between two of
-# them the rate is held at its value at the earlier one.  On
+# than the model samples, keeping every k-th row.  BNG2's run_network, in
+# 2.9.3 and 2.9.5 alike, refreshes a function of time() only at output steps,
+# so between two of them the rate is held at its value at the earlier one.  On
 # edg_time_dependent_rate (k0*exp(-k_decay*time()), A degraded at k_death)
 # that put A(50) at 6.2135 on the model's own 100-step grid, against the
 # analytic 80*(exp(-2.5) - exp(-5)) = 6.0278: 3% high, and 17.70 on a
@@ -457,6 +551,7 @@ def generate_ode_reference(model, t_end, n_steps):
                 capture_output=True,
                 text=True,
                 timeout=60,
+                env=_bng2_env(),
             )
             # Find .gdat file
             gdat_files = glob.glob(os.path.join(tmpdir, "*.gdat"))
@@ -470,75 +565,114 @@ def generate_ode_reference(model, t_end, n_steps):
         return None
 
 
+def _run_bng2_ssa_batch(model, text, t_end, n_steps, seeds):
+    """Run the SSA reps `seeds` of `model` in one BNG2 invocation.
+
+    The network is generated once.  Each simulate() then starts from the seed
+    species (resetConcentrations) at t = 0 with its own seed and writes its own
+    <model>_s<seed>.gdat, so a rep costs one run_network call rather than a
+    Perl start and a network generation.  Returns {seed: (headers, rows)} for
+    the reps that wrote output; an invocation that times out returns nothing,
+    since its last rep may be cut short.
+    """
+    body = "generate_network({overwrite=>1})\n"
+    for seed in seeds:
+        body += (
+            f'simulate({{method=>"ssa",t_end=>{t_end},n_steps=>{n_steps},'
+            f'seed=>{seed},suffix=>"s{seed}"}})\n'
+            "resetConcentrations()\n"
+        )
+    batch_text = re.sub(
+        r"begin\s+actions.*?end\s+actions",
+        lambda _m: f"begin actions\n{body}end actions",
+        text,
+        flags=re.DOTALL,
+    )
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with open(os.path.join(tmpdir, f"{model}.bngl"), "w") as f:
+            f.write(batch_text)
+        _copy_aux_files(SUITE_DIR, tmpdir)
+        try:
+            subprocess.run(
+                ["perl", BNG2_SSA, f"{model}.bngl"],
+                cwd=tmpdir,
+                capture_output=True,
+                text=True,
+                timeout=60 + 10 * len(seeds),
+                env=_bng2_env(BNG2_SSA),
+            )
+        except subprocess.TimeoutExpired:
+            return {}
+        out = {}
+        for seed in seeds:
+            path = os.path.join(tmpdir, f"{model}_s{seed}.gdat")
+            if os.path.exists(path):
+                out[seed] = parse_gdat_file(path)
+        return out
+
+
 def generate_ssa_reference(model, t_end, n_steps, n_reps=DEFAULT_SSA_REPS):
-    """Generate SSA ensemble reference via BNG2.pl."""
+    """Generate a BNG2 SSA ensemble reference over seeds 1..n_reps, with BNG2_SSA.
+
+    Writes the per-time ensemble mean and the per-rep standard deviation (the
+    spread of one trajectory, not the error on the mean), the same layout as
+    the NFsim references.  Writes nothing unless every rep ran to t_end: a
+    reference built from the reps that happened to finish need not have the
+    ensemble's mean.
+    """
     os.makedirs(SSA_DIR, exist_ok=True)
     mean_path = os.path.join(SSA_DIR, f"{model}.mean.tsv")
     std_path = os.path.join(SSA_DIR, f"{model}.std.tsv")
     if os.path.exists(mean_path) and os.path.exists(std_path):
         return mean_path, std_path
 
+    version = _bng_version(BNG2_SSA)
+    if version in BIASED_SSA_VERSIONS:
+        print(
+            f"  [ssa] {model}: BNG2_SSA ({BNG2_SSA}) is BioNetGen {version}, whose network "
+            "SSA is biased; no reference written.  Set BNG2_SSA to a BioNetGen 2.9.3 BNG2.pl.",
+            flush=True,
+        )
+        return None, None
+
     bngl_path = os.path.join(SUITE_DIR, f"{model}.bngl")
     with open(bngl_path) as f:
         text = f.read()
 
-    all_data = []
-    headers = None
+    seeds = list(range(1, n_reps + 1))
+    batches = [seeds[i : i + SSA_REPS_PER_BNG2] for i in range(0, n_reps, SSA_REPS_PER_BNG2)]
+    runs = {}
+    with ThreadPoolExecutor(max_workers=MAX_PARALLEL) as pool:
+        futures = [
+            pool.submit(_run_bng2_ssa_batch, model, text, t_end, n_steps, batch)
+            for batch in batches
+        ]
+        for future in as_completed(futures):
+            runs.update(future.result())
 
-    for rep in range(n_reps):
-        seed = rep + 1
-        # Replace actions block with SSA
-        rep_text = re.sub(
-            r"begin\s+actions.*?end\s+actions",
-            f"begin actions\n"
-            f"generate_network({{overwrite=>1}})\n"
-            f'simulate({{method=>"ssa",t_end=>{t_end},n_steps=>{n_steps},seed=>{seed}}})\n'
-            f"end actions",
-            text,
-            flags=re.DOTALL,
+    n_rows = int(n_steps) + 1
+    complete = [runs[s] for s in seeds if s in runs and len(runs[s][1]) == n_rows]
+    if len(complete) < n_reps:
+        print(
+            f"  [ssa] {model}: {len(complete)} of {n_reps} BNG2 SSA reps ran to t_end; "
+            "no reference written",
+            flush=True,
         )
-
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                tmp_bngl = os.path.join(tmpdir, f"{model}.bngl")
-                with open(tmp_bngl, "w") as f:
-                    f.write(rep_text)
-                result = subprocess.run(
-                    ["perl", BNG2, f"{model}.bngl"],
-                    cwd=tmpdir,
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                )
-                gdat_files = glob.glob(os.path.join(tmpdir, "*.gdat"))
-                if not gdat_files:
-                    continue
-                h, rows = parse_gdat_file(gdat_files[0])
-                if headers is None:
-                    headers = h
-                all_data.append(rows)
-        except subprocess.TimeoutExpired:
-            if rep == 0:
-                break  # don't waste time on remaining reps
-            continue
-
-    if not all_data or headers is None:
         return None, None
 
-    # Compute mean and std
-    n_times = len(all_data[0])
-    n_cols = len(all_data[0][0])
+    headers = complete[0][0]
+    n_cols = len(headers)
     mean_rows = []
     std_rows = []
-    for ti in range(n_times):
+    for ti in range(n_rows):
         mean_row = []
         std_row = []
         for ci in range(n_cols):
-            vals = [all_data[ri][ti][ci] for ri in range(len(all_data)) if ti < len(all_data[ri])]
-            m = statistics.mean(vals) if vals else 0
-            s = statistics.stdev(vals) if len(vals) > 1 else 0
+            vals = [rows[ti][ci] for _h, rows in complete]
+            m = math.fsum(vals) / len(vals)
+            var = math.fsum((v - m) ** 2 for v in vals) / (len(vals) - 1) if len(vals) > 1 else 0.0
             mean_row.append(m)
-            std_row.append(s)
+            std_row.append(math.sqrt(var))
         mean_rows.append(mean_row)
         std_rows.append(std_row)
 
@@ -593,7 +727,7 @@ def generate_nfsim_reference(model, t_end, n_steps, nfsim_flags, n_reps=DEFAULT_
         return None, None
 
     # No NFsim to regenerate with.  Reached on a checkout without NFSIM_BIN
-    # for the models that carry an ODE reference only (NFsim refuses them):
+    # for the models that carry BNG2 references only (NFsim refuses them):
     # ft_nested_functions, edg_time_dependent_rate and edg_deep_param_chain.
     # Without this guard subprocess.run runs an empty
     # argv[0] and the whole suite dies on PermissionError mid-model.
@@ -755,10 +889,20 @@ def run_rm_rep(xml_path, t_end, n_steps, seed, rm_flags=None, timeout=30):
 # ---------------------------------------------------------------------------
 
 
-def compare_rm_vs_reference(model, rm_reps, ref_mean_path, ref_std_path, ref_label="ref"):
+def compare_rm_vs_reference(
+    model, rm_reps, ref_mean_path, ref_std_path, ref_label="ref", exact=False
+):
     """Compare RM ensemble against a reference (ODE, SSA, or NFsim).
 
-    Returns dict with max_z, worst_obs, tz_max, verdict.
+    A reference with a std file (NFsim or BNG2 SSA ensemble) is scored on the
+    time-integrated z, tz_max.  So is a deterministic reference passed with
+    exact=True, which is taken to BE the ensemble mean: a BNG2 ODE where every
+    channel the observables depend on is linear.  A deterministic reference
+    without exact=True is not the mean of a stochastic run in general, so it
+    gets only the coarse relative-error check: the largest |RM mean - ref| over
+    the largest reference value must be under 25%.
+
+    Returns dict with max_z, worst_obs, tz_max, rel_err, verdict.
     """
     if not os.path.exists(ref_mean_path):
         return {"verdict": "NO_REF", "label": ref_label}
@@ -767,6 +911,10 @@ def compare_rm_vs_reference(model, rm_reps, ref_mean_path, ref_std_path, ref_lab
         ref_has_std = False
     else:
         ref_has_std = True
+    # Score on the tz: an ensemble reference, or a deterministic one that is
+    # the exact mean.  For the latter the per-time max_z below divides by RM's
+    # own spread, since the reference has none.
+    scored_on_z = ref_has_std or exact
 
     ref_headers, ref_mean = read_tsv(ref_mean_path)
     if ref_has_std:
@@ -845,9 +993,12 @@ def compare_rm_vs_reference(model, rm_reps, ref_mean_path, ref_std_path, ref_lab
                 max_abs_diff = abs_diff
                 worst_abs_obs = obs_name
 
-            # Z-score (only when we have std)
-            if ref_has_std and ref_std is not None:
-                ref_s = ref_std[ref_idx][ref_ci]
+            # Z-score (only when we have std, or an exact reference)
+            if scored_on_z:
+                if ref_has_std:
+                    ref_s = ref_std[ref_idx][ref_ci]
+                else:
+                    ref_s = statistics.stdev(rm_vals) if len(rm_vals) > 1 else 0.0
                 if ref_s > ZERO_EPS:
                     z = abs(rm_m - ref_m) / (ref_s / math.sqrt(n_reps))
                 elif abs(rm_m - ref_m) < max(1.0, 0.05 * (abs(ref_m) + 1.0)):
@@ -863,7 +1014,7 @@ def compare_rm_vs_reference(model, rm_reps, ref_mean_path, ref_std_path, ref_lab
     worst_tz_obs = ""
     tp_sorted = sorted(time_points)
 
-    if len(tp_sorted) >= 2 and ref_has_std:
+    if len(tp_sorted) >= 2 and scored_on_z:
         for rm_ci, ref_ci in col_map.items():
             if rm_ci == 0 or ref_ci == 0:
                 continue
@@ -914,28 +1065,29 @@ def compare_rm_vs_reference(model, rm_reps, ref_mean_path, ref_std_path, ref_lab
     # Verdict: tz_max is the primary metric (robust); max_z is diagnostic only
     # (max_z is noisy with few reps due to multiple-comparison inflation)
     verdict = "PASS" if tz_max < Z_THRESHOLD else "FAIL"
-    # For ODE (no std), use relative error with generous threshold
-    # (stochastic RM will naturally differ from deterministic ODE by ~sqrt(N))
-    if not ref_has_std:
-        max_ref_val = (
-            max(
-                abs(ref_mean[i][j])
-                for i in range(len(ref_mean))
-                for j in range(1, len(ref_mean[0]))
-            )
-            if ref_mean
-            else 1.0
-        )
-        rel_err = max_abs_diff / (max_ref_val + 1.0)
+    max_ref_val = (
+        max(abs(ref_mean[i][j]) for i in range(len(ref_mean)) for j in range(1, len(ref_mean[0])))
+        if ref_mean
+        else 1.0
+    )
+    rel_err = max_abs_diff / (max_ref_val + 1.0)
+    # A deterministic reference that is not the exact mean (no std): relative
+    # error with a generous threshold, since stochastic RM differs from the
+    # ODE of the means wherever a channel is nonlinear.  This check cannot see
+    # an error of 10-20% (issue #156), so it never decides the verdict of a
+    # model in NFSIM_UNRELIABLE on its own.
+    if not scored_on_z:
         verdict = "PASS" if rel_err < 0.25 else "FAIL"
 
     return {
         "label": ref_label,
+        "scored_on_z": scored_on_z,
         "max_z": max_z,
         "worst_obs": worst_obs,
         "tz_max": tz_max,
         "worst_tz_obs": worst_tz_obs,
         "max_abs_diff": max_abs_diff,
+        "rel_err": rel_err,
         "n_compared": n_compared,
         "verdict": verdict,
     }
@@ -960,8 +1112,8 @@ def write_report(results, report_path):
 
         # Coverage matrix
         f.write("## Feature Coverage\n\n")
-        f.write("| Model | Tier | Features | RM vs NFsim | RM vs ODE | Verdict |\n")
-        f.write("|-------|------|----------|-------------|-----------|--------|\n")
+        f.write("| Model | Tier | Features | RM vs NFsim | RM vs ODE | RM vs SSA | Verdict |\n")
+        f.write("|-------|------|----------|-------------|-----------|-----------|--------|\n")
 
         for r in results:
             tier = model_tier(r["model"])
@@ -969,9 +1121,13 @@ def write_report(results, report_path):
             feat_str = features[0][:50] if features else ""
             nfsim_str = r.get("nfsim_verdict", "-")
             ode_str = r.get("ode_verdict", "-")
+            ssa_str = r.get("ssa_verdict", "-")
             verdict = r["verdict"]
             mark = "PASS" if verdict == "PASS" else f"**{verdict}**"
-            f.write(f"| {r['model']} | {tier} | {feat_str} | {nfsim_str} | {ode_str} | {mark} |\n")
+            f.write(
+                f"| {r['model']} | {tier} | {feat_str} | {nfsim_str} | {ode_str} | {ssa_str} "
+                f"| {mark} |\n"
+            )
 
         # Detailed results
         f.write("\n## Detailed Results\n\n")
@@ -985,11 +1141,17 @@ def write_report(results, report_path):
             f.write(f"### {r['model']}\n")
             f.write(f"- Tier: {model_tier(r['model'])}\n")
             f.write(f"- RM reps: {r.get('n_reps', '?')}, wall time: {r.get('rm_wall_s', 0):.3f}s\n")
+            f.write(f"- Verdict from: {r.get('verdict_from', '?')}\n")
 
             for comp in r.get("comparisons", []):
                 label = comp["label"]
                 if comp["verdict"] == "NO_REF":
                     f.write(f"- vs {label}: no reference data\n")
+                elif not comp.get("scored_on_z", True):
+                    f.write(
+                        f"- vs {label}: rel_err={comp['rel_err']:.3f} (limit 0.25)"
+                        f" — **{comp['verdict']}**\n"
+                    )
                 else:
                     f.write(f"- vs {label}: max_z={comp['max_z']:.2f}")
                     if comp.get("worst_obs"):
@@ -1055,7 +1217,12 @@ def run_benchmark(
 
         # 2. Generate references
         nf_only = is_network_free_only(model)
-        use_ode_verdict = model in NFSIM_UNRELIABLE
+        # NFsim cannot be the verdict, so BNG2's network is: its SSA ensemble,
+        # or its ODE where BNG2's SSA cannot run the model and the ODE is the
+        # exact mean (BNG2_SSA_UNUSABLE).
+        bng_verdict = model in NFSIM_UNRELIABLE
+        ode_is_exact = model in BNG2_SSA_UNUSABLE
+        ssa_verdict = bng_verdict and not ode_is_exact
         rm_only = model in RM_ONLY
         rm_flags = []
         if "-bscb" in nfsim_flags:
@@ -1070,14 +1237,15 @@ def run_benchmark(
         if rm_only:
             print(", RM_ONLY (no external ref)", end="", flush=True)
         else:
-            if (full_mode and not nf_only) or use_ode_verdict:
+            if (full_mode and not nf_only) or bng_verdict:
                 print(", ODE...", end="", flush=True)
                 ode_path = generate_ode_reference(model, t_end, n_steps)
                 print("OK" if ode_path else "skip", end="", flush=True)
 
-                if full_mode and not nf_only:
-                    print(f", SSA({ssa_reps})...", end="", flush=True)
-                    ssa_mean, ssa_std = generate_ssa_reference(model, t_end, n_steps, ssa_reps)
+                if ssa_verdict or (full_mode and not nf_only and model not in BNG2_SSA_UNUSABLE):
+                    reps = SSA_VERDICT_REPS if ssa_verdict else ssa_reps
+                    print(f", SSA({reps})...", end="", flush=True)
+                    ssa_mean, ssa_std = generate_ssa_reference(model, t_end, n_steps, reps)
                     print("OK" if ssa_mean else "skip", end="", flush=True)
 
             print(f", NFsim({nfsim_reps})...", end="", flush=True)
@@ -1121,46 +1289,61 @@ def run_benchmark(
         # 4. Compare
         comparisons = []
 
-        # vs NFsim (primary verdict)
+        # vs NFsim (the verdict, except for NFSIM_UNRELIABLE models)
         if nf_mean and nf_std:
             comp = compare_rm_vs_reference(model, rm_reps, nf_mean, nf_std, "NFsim")
             comparisons.append(comp)
-            print(f", tz={comp.get('tz_max', 0):.2f}->{comp['verdict']}", end="", flush=True)
+            tag = "NFsim(info) " if bng_verdict else ""
+            print(f", {tag}tz={comp.get('tz_max', 0):.2f}->{comp['verdict']}", end="", flush=True)
 
-        if (full_mode and not nf_only) or use_ode_verdict:
-            # vs ODE (verdict for NFSIM_UNRELIABLE models, informational otherwise)
-            if ode_path:
-                comp_ode = compare_rm_vs_reference(model, rm_reps, ode_path, None, "ODE")
-                comparisons.append(comp_ode)
-                if use_ode_verdict:
-                    print(
-                        f", ODE_tz={comp_ode.get('tz_max', 0):.2f}->{comp_ode['verdict']}",
-                        end="",
-                        flush=True,
-                    )
+        # vs ODE and BNG2 SSA: the verdict for NFSIM_UNRELIABLE models,
+        # informational in --full mode otherwise.
+        if ode_path:
+            comparisons.append(
+                compare_rm_vs_reference(model, rm_reps, ode_path, None, "ODE", exact=ode_is_exact)
+            )
+        if ssa_mean and ssa_std:
+            comparisons.append(compare_rm_vs_reference(model, rm_reps, ssa_mean, ssa_std, "SSA"))
 
-            # vs SSA (informational)
-            if full_mode and not nf_only and ssa_mean and ssa_std:
-                comp_ssa = compare_rm_vs_reference(model, rm_reps, ssa_mean, ssa_std, "SSA")
-                comparisons.append(comp_ssa)
-
-        # Overall verdict: NFsim is normally the sole verdict reference.
-        # For models in NFSIM_UNRELIABLE (where NFsim ignores the tested
-        # feature), ODE reference is used as the verdict instead.
+        # Overall verdict: NFsim is normally the sole verdict reference.  For
+        # a model in NFSIM_UNRELIABLE it is the tz against the BNG2 SSA
+        # ensemble, with the ODE relative-error check as a second gate on the
+        # SSA reference itself; or, in BNG2_SSA_UNUSABLE, the tz against the
+        # ODE alone.
         nfsim_comp = next((c for c in comparisons if c["label"] == "NFsim"), None)
         ode_comp = next((c for c in comparisons if c["label"] == "ODE"), None)
+        ssa_comp = next((c for c in comparisons if c["label"] == "SSA"), None)
+        verdict_from = "NFsim tz"
 
         if rm_only:
             # No external ref; PASS if RM ran cleanly (zero invariant
             # violations, checked just below).
             overall = "PASS"
+            verdict_from = "RM only"
             print(", RM_ONLY->PASS", end="", flush=True)
-        elif use_ode_verdict and ode_comp and ode_comp["verdict"] != "NO_REF":
-            overall = ode_comp["verdict"]
+        elif bng_verdict:
+            if ode_is_exact:
+                primary, gates = ode_comp, []
+                verdict_from = "ODE tz (BNG2's SSA cannot run this model)"
+            else:
+                primary, gates = ssa_comp, [ode_comp]
+                verdict_from = "BNG2 SSA tz, ODE rel-err as a second gate"
+            if primary is None or primary["verdict"] == "NO_REF":
+                overall = "NO_REF"
+                print(f", no {'ODE' if ode_is_exact else 'BNG2 SSA'} verdict reference", end="")
+            else:
+                checks = [primary] + [g for g in gates if g and g["verdict"] != "NO_REF"]
+                overall = "FAIL" if any(c["verdict"] == "FAIL" for c in checks) else "PASS"
+                for c in checks:
+                    if c["scored_on_z"]:
+                        print(f", {c['label']} tz={c['tz_max']:.2f}->{c['verdict']}", end="")
+                    else:
+                        print(f", {c['label']} rel={c['rel_err']:.3f}->{c['verdict']}", end="")
         elif nfsim_comp and nfsim_comp["verdict"] != "NO_REF":
             overall = nfsim_comp["verdict"]
         else:
             # No NFsim ref: fall back to any available
+            verdict_from = "every reference available (no NFsim reference)"
             verdicts = [c["verdict"] for c in comparisons if c["verdict"] != "NO_REF"]
             overall = (
                 "FAIL" if any(v == "FAIL" for v in verdicts) else ("PASS" if verdicts else "NO_REF")
@@ -1175,6 +1358,7 @@ def run_benchmark(
 
         nfsim_v = next((c["verdict"] for c in comparisons if c["label"] == "NFsim"), "-")
         ode_v = next((c["verdict"] for c in comparisons if c["label"] == "ODE"), "-")
+        ssa_v = next((c["verdict"] for c in comparisons if c["label"] == "SSA"), "-")
 
         results.append(
             {
@@ -1186,6 +1370,8 @@ def run_benchmark(
                 "rm_wall_s": rm_wall,
                 "nfsim_verdict": nfsim_v,
                 "ode_verdict": ode_v,
+                "ssa_verdict": ssa_v,
+                "verdict_from": verdict_from,
                 "invariant_violations": inv_violations,
             }
         )
@@ -1221,7 +1407,11 @@ def main():
         "--nfsim-reps", type=int, default=DEFAULT_NFSIM_REPS, help="NFsim reference replicate count"
     )
     parser.add_argument(
-        "--ssa-reps", type=int, default=DEFAULT_SSA_REPS, help="SSA reference replicate count"
+        "--ssa-reps",
+        type=int,
+        default=DEFAULT_SSA_REPS,
+        help="replicate count for --full's informational SSA references; the SSA verdict "
+        f"references of NFSIM_UNRELIABLE models always use {SSA_VERDICT_REPS}",
     )
     parser.add_argument("--output", default=REPORT_PATH, help="Output report path")
     parser.add_argument(

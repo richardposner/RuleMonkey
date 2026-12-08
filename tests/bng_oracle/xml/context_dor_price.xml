@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Created by BioNetGen 2.9.3  -->
+<!-- Created by BioNetGen 2.9.5  -->
 <sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
   <model id="context_dor_price">
     <ListOfParameters>
@@ -393,9 +393,9 @@
       </ReactionRule>
     </ListOfReactionRules>
     <ListOfObservables>
-      <Observable id="O1" name="Dor_seeded" type="Molecules">
+      <Observable id="O1" name="Dor_seeded" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O1_P1">
+          <Pattern id="O1_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O1_P1_M1" name="Sa">
                 <ListOfComponents>
@@ -406,9 +406,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O2" name="Dor_assembled" type="Molecules">
+      <Observable id="O2" name="Dor_assembled" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O2_P1">
+          <Pattern id="O2_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O2_P1_M1" name="Sc">
                 <ListOfComponents>
@@ -419,9 +419,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O3" name="Dor_high" type="Molecules">
+      <Observable id="O3" name="Dor_high" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O3_P1">
+          <Pattern id="O3_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O3_P1_M1" name="Sh">
                 <ListOfComponents>
@@ -432,9 +432,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O4" name="ModA" type="Molecules">
+      <Observable id="O4" name="ModA" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O4_P1">
+          <Pattern id="O4_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O4_P1_M1" name="Wa">
                 <ListOfComponents>
@@ -445,9 +445,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O5" name="ModC" type="Molecules">
+      <Observable id="O5" name="ModC" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O5_P1">
+          <Pattern id="O5_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O5_P1_M1" name="Wc">
                 <ListOfComponents>
@@ -458,9 +458,9 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O6" name="ModH" type="Molecules">
+      <Observable id="O6" name="ModH" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O6_P1">
+          <Pattern id="O6_P1" automorphisms="1">
             <ListOfMolecules>
               <Molecule id="O6_P1_M1" name="Wh">
                 <ListOfComponents>

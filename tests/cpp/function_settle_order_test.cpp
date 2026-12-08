@@ -2,9 +2,10 @@
 //
 // RM settles its function table whenever the state it reads moves, and reads
 // every function's value from it.  It used to settle in declaration order,
-// which BNG2 does not promise is a dependency order: BNG2 2.9.3's writeXML
-// moves only a function's direct references ahead of it, so a chain declared
-// top down comes out of order, and a tfun() index is not a reference at all.
+// which BNG2 does not promise is a dependency order: BNG2's writeXML, in
+// 2.9.3 and 2.9.5 alike, moves only a function's direct references ahead of
+// it, so a chain declared top down comes out of order, and a tfun() index is
+// not a reference at all.
 // A function settled ahead of one it read got that one's stale value.
 //
 // Each fixture here is written by BNG2 2.9.3 from the .bngl beside it, its

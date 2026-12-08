@@ -4447,10 +4447,11 @@ struct Engine::Impl {
   // The order rebuild_eval_vars settles the function table in: each
   // function after every function it reads, and a TFUN after the function
   // that is its counter (issue #111).  Declaration order wherever that
-  // already is one.  BNG2 does not promise it: 2.9.3's writeXML moves only
-  // a function's direct references ahead of it, so `a() = b()`,
-  // `b() = 2*c()`, `c() = k` comes out as b, a, c, and a tfun() index is
-  // not a reference at all, since BNG2 parses the call as a placeholder.
+  // already is one.  BNG2 does not promise it: its writeXML, in 2.9.3 and
+  // 2.9.5 alike, moves only a function's direct references ahead of it, so
+  // `a() = b()`, `b() = 2*c()`, `c() = k` comes out as b, a, c, and a tfun()
+  // index is not a reference at all, since BNG2 parses the call as a
+  // placeholder.
   std::vector<int> eval_settle_order_;
 
   // Eval-layout slots of the `reactant_N()` placeholders the model

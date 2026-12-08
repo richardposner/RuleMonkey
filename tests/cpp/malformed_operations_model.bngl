@@ -1,0 +1,43 @@
+# Fixture for tests/cpp/malformed_operations_test.cpp.  Each rule carries one
+# kind of operation BNG2 writes: StateChange (flip), AddBond (bind), AddBond
+# to a molecule the rule makes (synth), DeleteBond (unbind), Add (make),
+# Delete of one molecule (kill) and Delete of a whole reactant pattern
+# (gone).  The test loads this XML as BNG2 wrote it, then copies of it with
+# one operation edited to name something its rule does not hold, each of
+# which the loader must refuse.
+
+begin model
+begin parameters
+  k1 1
+end parameters
+begin molecule types
+  A(b,s~0~1)
+  C(a)
+  D()
+end molecule types
+begin seed species
+  A(b,s~0) 100
+  A(b!1,s~0).A(b!1,s~0) 50
+  D() 10
+end seed species
+begin observables
+  Molecules A1 A(s~1)
+  Molecules Ab A(b!+)
+  Molecules Ctot C()
+  Molecules Atot A()
+  Molecules Dtot D()
+end observables
+begin reaction rules
+  flip:   A(s~0) -> A(s~1) k1
+  bind:   A(b) + A(b) -> A(b!1).A(b!1) k1
+  synth:  A(b,s~1) -> A(b!1,s~1).C(a!1) k1
+  unbind: A(b!1).A(b!1) -> A(b) + A(b) k1
+  make:   A(s~1) -> A(s~1) + C(a) k1
+  kill:   A(s~1) -> 0 k1 DeleteMolecules
+  gone:   D() -> 0 k1
+end reaction rules
+end model
+
+begin actions
+writeXML()
+end actions

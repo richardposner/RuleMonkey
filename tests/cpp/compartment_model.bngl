@@ -1,0 +1,36 @@
+# Fixture for the rm_driver_refuses_compartments tests: a model that
+# declares compartments and moves T from CP to EC.  BNG2.pl 2.9.5 writes the
+# compartments as <compartment> elements, lowercase; RM looked only for
+# <Compartment>, so it ran this model with no error, dropped the transport
+# and counted T in every compartment (Tcp = Tec = 100 throughout).  RM does
+# not implement compartments, and refuses the model at load.
+#
+# Regenerate: BNG2.pl compartment_model.bngl (BioNetGen 2.9.5)
+
+begin model
+begin parameters
+  k1 1
+end parameters
+begin compartments
+  EC 3 1
+  PM 2 1 EC
+  CP 3 1 PM
+end compartments
+begin molecule types
+  T()
+end molecule types
+begin seed species
+  T()@CP 100
+end seed species
+begin observables
+  Molecules Tcp T()@CP
+  Molecules Tec T()@EC
+end observables
+begin reaction rules
+  move: T()@CP -> T()@EC k1
+end reaction rules
+end model
+
+begin actions
+  writeXML()
+end actions

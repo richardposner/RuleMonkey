@@ -1,0 +1,32 @@
+# Fixture for tests/cpp/malformed_operations_test.cpp: a rule whose product
+# lists a component its labeled reactant leaves out.  BNG2.pl 2.9.5 writes
+# the AddBond to A(y) by its product id, RR1_PP1_M1_C2, since no reactant
+# component maps to it, and its network binds A(x) instead, the component
+# the reactant names: species A(x!1,y).B(a!1).  NFsim 2.0.1 exits on the
+# XML.  RM refuses it at load.
+#
+# Regenerate: BNG2.pl malformed_operations_label_model.bngl (BioNetGen 2.9.5)
+
+begin model
+begin parameters
+  k1  0.01
+end parameters
+begin molecule types
+  A(x,y)
+  B(a)
+end molecule types
+begin seed species
+  A(x,y) 100
+  B(a) 100
+end seed species
+begin observables
+  Molecules AyB A(y!1).B(a!1)
+end observables
+begin reaction rules
+  label: A%1(x) + B(a) -> A%1(x,y!1).B(a!1) k1
+end reaction rules
+end model
+
+begin actions
+  writeXML()
+end actions
