@@ -9,19 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`set_params` takes several parameter overrides as one change (issue
-  #159).** Since #146, `set_param` refuses an override that makes any
-  parameter NaN, and it checks after every call. A host that moved several
-  parameters to a new point one `set_param` at a time was refused when the
-  way there passed through a NaN, though the point was valid: with
-  `d = sqrt(b - a)` at a = 1, b = 2, `set_param("a", 5)` is refused while b
-  is still 2, on the way to a = 5, b = 10, where d = sqrt(5). For some points
-  no order works: with `d = sqrt(a*b)`, a move from (1, 1) to (-1, -1)
-  passes a NaN whichever goes first. `set_params` checks each name and value
-  as `set_param` does, then checks the derived parameters once, on the
-  result. A refusal sets nothing. BNGsim hands RuleMonkey every parameter a
-  model has changed before each run, so it hit this on fitting and scan
-  points (lanl/bngsim#1788). `nan_refusal_test` covers it.
+- **An event trace, for measuring how many events could run concurrently
+  (issue #177).** A dev-profiles build (`-DRULEMONKEY_ENABLE_DEV_PROFILES=ON`)
+  run with `RM_EVENT_TRACE=<path>` writes, for each accepted event, the
+  complexes its reactants sat in, the complexes its affected molecules
+  sit in after it, and the molecules `fire_rule` marked affected, with rule
+  totals every 100 events. It only reads the engine, so the run's output is
+  byte-identical (checked on `e1`, `tcr`, `tlbr` and `AN`); no standard build
+  compiles it. `harness/event_trace_width.py` turns a trace into
+  critical-path widths and the rejection cost a null-event sampler would
+  pay, `harness/event_trace_scale.py` scales a model's XML to a larger
+  system at the same concentrations, and `harness/event_trace_v21.py`
+  writes NFsim's v21 TASEP model at any number of codons. These are tools
+  for judging GPU acceleration; nothing in the simulator changes.
 
 - **`harness/refactor_equivalence.py` checks a branch against RuleMonkey
   built at its merge-base with `main` (issue #125).** It is the oracle for
@@ -40,6 +40,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   Test infrastructure only: no engine, API or build-system behaviour
   changes for a consumer of the library.
+
+## [3.14.0] — 2026-12-09
+
+### Added
+
+- **`set_params` takes several parameter overrides as one change (issue
+  #159).** Since #146, `set_param` refuses an override that makes any
+  parameter NaN, and it checks after every call. A host that moved several
+  parameters to a new point one `set_param` at a time was refused when the
+  way there passed through a NaN, though the point was valid: with
+  `d = sqrt(b - a)` at a = 1, b = 2, `set_param("a", 5)` is refused while b
+  is still 2, on the way to a = 5, b = 10, where d = sqrt(5). For some points
+  no order works: with `d = sqrt(a*b)`, a move from (1, 1) to (-1, -1)
+  passes a NaN whichever goes first. `set_params` checks each name and value
+  as `set_param` does, then checks the derived parameters once, on the
+  result. A refusal sets nothing. BNGsim hands RuleMonkey every parameter a
+  model has changed before each run, so it hit this on fitting and scan
+  points (lanl/bngsim#1788). `nan_refusal_test` covers it.
 
 ### Changed
 
@@ -4281,7 +4299,8 @@ The legacy implementation, RuleMonkey 2.0.25, was introduced in:
 > RG. *RuleMonkey: software for stochastic simulation of rule-based
 > models.* BMC Bioinformatics 11:404 (2010). PMID: 20673321.
 
-[Unreleased]: https://github.com/richardposner/RuleMonkey/compare/v3.13.0...HEAD
+[Unreleased]: https://github.com/richardposner/RuleMonkey/compare/v3.14.0...HEAD
+[3.14.0]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.14.0
 [3.13.0]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.13.0
 [3.12.0]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.12.0
 [3.11.0]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.11.0

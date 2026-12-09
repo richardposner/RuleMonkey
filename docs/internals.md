@@ -403,6 +403,33 @@ CMakeLists.txt) checks that after every event those builds run: each
 molecule the event deleted, unless its slot was reused, holds no count,
 no local propensity and no observable contribution in any rule.
 
+## Event trace
+
+A dev-profiles build (`-DRULEMONKEY_ENABLE_DEV_PROFILES=ON`) can record,
+for each accepted event, which complexes its reactants sat in, which
+complexes its affected molecules sit in afterwards, and its `affected` set
+as `fire_rule` returned it (issue #177). It is for measuring how many events
+of a trajectory are independent of one another, which bounds what any
+parallel algorithm could gain. `kEventTrace` in `engine_profile.hpp` gates
+it; `RM_EVENT_TRACE=<path>` turns it on, and the other `RM_EVENT_TRACE_*`
+variables in `event_trace.hpp` choose the slice. It only reads the engine,
+so stdout is unchanged, unless `RM_EVENT_TRACE_EXIT=1` ends the process
+once the trace is full.
+
+```bash
+RM_EVENT_TRACE=/tmp/tcr.trc RM_EVENT_TRACE_MAX=1000000 \
+  build/devprof/rm_driver tests/reference/nfsim/xml/tcr.xml 60 12 1 > /dev/null
+python3 harness/event_trace_width.py /tmp/tcr.trc --json tcr.json --tsv tcr.tsv
+```
+
+`harness/event_trace_width.py` holds the definitions of what it reports
+(rounds, serial steps, event-level and neighbourhood-level depth, double
+touch, and candidates per accepted event under two bounding schemes) and
+checks itself on a hand-made trace with `--self-test`.
+`harness/event_trace_scale.py` makes an s-times-larger copy of a model's
+XML at the same concentrations, and checks a scaled run against the
+unscaled model's mean.
+
 ## Schema fingerprint
 
 `compute_schema_fingerprint` (lines 61+) is FNV-1a over molecule type
