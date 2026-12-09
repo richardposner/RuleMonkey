@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   writes NFsim's v21 TASEP model at any number of codons. These are tools
   for judging GPU acceleration; nothing in the simulator changes.
 
+## [3.14.0] — 2026-12-09
+
+### Added
+
 - **`set_params` takes several parameter overrides as one change (issue
   #159).** Since #146, `set_param` refuses an override that makes any
   parameter NaN, and it checks after every call. A host that moved several
@@ -4277,7 +4281,8 @@ The legacy implementation, RuleMonkey 2.0.25, was introduced in:
 > RG. *RuleMonkey: software for stochastic simulation of rule-based
 > models.* BMC Bioinformatics 11:404 (2010). PMID: 20673321.
 
-[Unreleased]: https://github.com/richardposner/RuleMonkey/compare/v3.13.0...HEAD
+[Unreleased]: https://github.com/richardposner/RuleMonkey/compare/v3.14.0...HEAD
+[3.14.0]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.14.0
 [3.13.0]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.13.0
 [3.12.0]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.12.0
 [3.11.0]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.11.0
