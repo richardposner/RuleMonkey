@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A pattern or seed bond whose site its pattern does not hold was dropped,
+  or indexed component -1 (issue #169).** BNG2 names each `<Bond>`'s two
+  sites by the ids of two distinct components of the bond's own pattern or
+  species. The loader dropped a pattern bond whose site it could not find,
+  with a warning, so the pattern matched without it: on a model with 10
+  `A.C.B` and 3 `A.B`, the observable `A(b!1).B(a!1)` counted 13, not 3, and
+  the rule `A(b!1,s~0).B(a!1) -> A(b!1,s~1).B(a!1)` flipped all 13 A. It
+  dropped such a seed bond with no warning at all, so the species was made
+  without it. A site that named a molecule, not a component, resolved as
+  component -1 (a heap-buffer-overflow under ASan, for a pattern), and a
+  component bonded to itself was taken as written. NFsim 2.0.1 refuses the
+  pattern forms, or crashes on a self-bond. BNG2 never writes any of these.
+  The loader now refuses each as malformed XML, with a message naming the
+  observable, rule, energy pattern or species, and the bond: `XML:
+  observable 'O1' (AB): <Bond id="O1_P1_B1" site2="O1_P1_M2_C9"> names no
+  component of its pattern`. New test `malformed_bonds_test` edits the bond
+  of a model BNG2 wrote in each place BNG2 writes one; it fails on `main`.
+  All 290 XMLs already in the test tree load and run byte-identical to
+  `main` at seeds 1 and 2. None of the 147 XMLs BNG2.pl 2.9.5 writes for
+  BioNetGen's `Models2` and a local model collection is refused for a
+  bond.
+
 ## [3.14.0] — 2026-12-09
 
 ### Added
@@ -373,27 +397,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `main`. All 276 XMLs already in the test tree, the 210 models of the four
   suites among them, load and run byte-identical to `main` at seeds 1 and
   2.
-- **A pattern or seed bond whose site its pattern does not hold was dropped,
-  or indexed component -1 (issue #169).** BNG2 names each `<Bond>`'s two
-  sites by the ids of two distinct components of the bond's own pattern or
-  species. The loader dropped a pattern bond whose site it could not find,
-  with a warning, so the pattern matched without it: on a model with 10
-  `A.C.B` and 3 `A.B`, the observable `A(b!1).B(a!1)` counted 13, not 3, and
-  the rule `A(b!1,s~0).B(a!1) -> A(b!1,s~1).B(a!1)` flipped all 13 A. It
-  dropped such a seed bond with no warning at all, so the species was made
-  without it. A site that named a molecule, not a component, resolved as
-  component -1 (a heap-buffer-overflow under ASan, for a pattern), and a
-  component bonded to itself was taken as written. NFsim 2.0.1 refuses the
-  pattern forms, or crashes on a self-bond. BNG2 never writes any of these.
-  The loader now refuses each as malformed XML, with a message naming the
-  observable, rule, energy pattern or species, and the bond: `XML:
-  observable 'O1' (AB): <Bond id="O1_P1_B1" site2="O1_P1_M2_C9"> names no
-  component of its pattern`. New test `malformed_bonds_test` edits the bond
-  of a model BNG2 wrote in each place BNG2 writes one; it fails on `main`.
-  All 290 XMLs already in the test tree load and run byte-identical to
-  `main` at seeds 1 and 2. None of the 147 XMLs BNG2.pl 2.9.5 writes for
-  BioNetGen's `Models2` and a local model collection is refused for a
-  bond.
 - **A slow channel fired at the running total's rounding error once a fast
   channel emptied (issue #150, from lanl/bngsim#1667).** Every waiting
   time and selection is drawn against `total_propensity`, a running sum
