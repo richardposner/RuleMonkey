@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
   // As BNG2 wrote it: the model loads, and rule flip, whose reactant
   // A(b!1,s~0).B(a!1) matches only A.B, flips its 3 A and leaves the 10 A
   // of A.C.B.  Its exclude_reactants pattern is there for its bond, which
-  // only the refusal below reads: it excludes nothing the reactant matches.
+  // only a refusal below depends on: it excludes nothing the reactant matches.
   try {
     rulemonkey::RuleMonkeySimulator sim(argv[1]);
     auto const result = sim.run({0.0, 20.0, 2}, 1);
