@@ -516,3 +516,30 @@ cached under the reference directory.
 
 `--quick` skips models whose reference run takes over 5 s, timed once
 per reference and cached. `--suite` and `--models` narrow the set.
+
+## Measuring speed
+
+Every speed PR in #124 reports the table `harness/perf_baseline.py`
+(#126) prints, before and after, measured on an otherwise idle
+machine. It times a fixed list of 17 models (the corpus and
+basicmodels models of #126; their `t_end` and `n_steps` come from the
+suites' `sim_params.tsv` files and are checked against the list). Each
+model runs three times at seed 1 with the driver's default flags and
+`RM_PRINT_TIMING=1`; the median of the engine time (`[RM timing]
+total`), divided by the number of events, is the figure reported, with
+each phase's share.
+
+```bash
+python3 harness/perf_baseline.py --ref-driver build/reference-<sha>/rm_driver
+NFSIM_BIN=... python3 harness/perf_baseline.py --nfsim \
+    --profile-driver build/profile/rm_driver
+```
+
+`--ref-driver` adds a second driver, such as the merge-base reference
+that `refactor_equivalence.py --build-ref` keeps, and the ratio.
+`--nfsim` adds NFsim with `-bscb` as a yardstick. `--profile-driver`
+takes a driver built with `-DRULEMONKEY_ENABLE_DEV_PROFILES=ON` and
+reports, per event, the (rule, molecule) visits, recounts,
+multi-molecule matches and changed counts from its `[incr_update
+profile]` block. `--models` narrows the list. The report goes to stdout
+and `build/perf_baseline.md`. The script never fails a build.
