@@ -543,6 +543,22 @@ add_test(
             ${_rulemonkey_test_dir}/cpp/malformed_operations_label_model.xml
 )
 
+# A <Bond> of a pattern or seed species whose site names no component of
+# its own pattern or species, or that bonds a component to itself, is
+# refused at load as malformed XML (issue #169).  The loader used to drop
+# such a pattern bond with a warning, so the pattern matched without it,
+# drop such a seed bond silently, and take a molecule's id as component -1.
+# Pins that BNG2's own XML loads and runs, and that an edit of the bond in
+# each place BNG2 writes one is refused with a message naming the element
+# and the bond.
+add_executable(malformed_bonds_test cpp/malformed_bonds_test.cpp)
+target_link_libraries(malformed_bonds_test PRIVATE rulemonkey)
+
+add_test(
+    NAME malformed_bonds_test
+    COMMAND malformed_bonds_test ${_rulemonkey_test_dir}/cpp/malformed_bonds_model.xml
+)
+
 # A rate law that evaluates negative, NaN or infinite is refused (issue
 # #147), as BioNetGen's stochastic simulators refuse a negative rate; it used
 # to be clamped to 0 with one warning.  Pins the refusal from run(),

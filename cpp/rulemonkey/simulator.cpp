@@ -451,12 +451,84 @@ void refuse_nan_parameters(const Model& model,
   }
 }
 
-// Parse a pattern (reactant, product, observable, or constraint) from XML.
-// The pattern's bonds name their sites by XML id, so they resolve only
-// through id_to_flat; there is no default, because a pattern parsed without
-// one silently loses every bond.
+// How a load message names an element of the XML: "rule 'RR1'", with the
+// element's name after it when it has one other than its id.
+std::string xml_owner(const char* kind, const std::string& id, const std::string& name) {
+  std::string out = kind;
+  out += " '";
+  out += id;
+  out += '\'';
+  if (!name.empty() && name != id) {
+    out += " (";
+    out += name;
+    out += ')';
+  }
+  return out;
+}
+
+// The two ends of a <Bond> of a pattern or species, each as (molecule,
+// component), from `ids`: the XML ids of that pattern's or species' own
+// molecules (as (molecule, -1)) and components.  BNG2 names a bond's sites
+// by the ids of two distinct components of its own pattern or species, so a
+// site that names anything else, a molecule included, or a component bonded
+// to itself, is malformed XML (issue #169), refused like a missing
+// attribute.  The loader used to drop a bond whose site it could not find,
+// so the pattern matched without it or the species was made without it,
+// and to take a molecule's id as component -1.  `owner` names the pattern's
+// or species' element for the message, and `holder` is what holds the ids:
+// "pattern" or "species".
+std::array<std::pair<int, int>, 2>
+bond_ends(const XmlNode& bn, const std::unordered_map<std::string, std::pair<int, int>>& ids,
+          const std::string& owner, const char* holder) {
+  std::string const s1 = need_attr(bn, "site1");
+  std::string const s2 = need_attr(bn, "site2");
+  auto refuse = [&](const std::string& attrs, const std::string& why) {
+    std::string msg = "XML: ";
+    msg += owner;
+    msg += ": <Bond";
+    if (auto id = opt_attr(bn, "id"); !id.empty()) {
+      msg += " id=\"";
+      msg += id;
+      msg += '"';
+    }
+    msg += ' ';
+    msg += attrs;
+    msg += "> ";
+    msg += why;
+    return std::runtime_error(msg);
+  };
+  auto end = [&](const char* attr, const std::string& site) {
+    auto const it = ids.find(site);
+    if (it == ids.end() || it->second.second < 0) {
+      std::string attrs = attr;
+      attrs += "=\"";
+      attrs += site;
+      attrs += '"';
+      std::string why = "names no component of its ";
+      why += holder;
+      throw refuse(attrs, why);
+    }
+    return it->second;
+  };
+  std::array<std::pair<int, int>, 2> const ends = {end("site1", s1), end("site2", s2)};
+  if (ends[0] == ends[1]) {
+    std::string attrs = "site1=\"";
+    attrs += s1;
+    attrs += "\" site2=\"";
+    attrs += s2;
+    attrs += '"';
+    throw refuse(attrs, "bonds a component to itself");
+  }
+  return ends;
+}
+
+// Parse a pattern (reactant, product, observable, constraint or energy)
+// from XML.  `id_to_flat` receives the ids of the pattern's molecules and
+// components; its bonds resolve through them (see bond_ends).  `owner`
+// names the element the pattern belongs to, for a message.
 Pattern parse_pattern(const XmlNode& pat_node, const Model& model,
-                      std::unordered_map<std::string, std::pair<int, int>>* id_to_flat) {
+                      std::unordered_map<std::string, std::pair<int, int>>& id_to_flat,
+                      const std::string& owner) {
   Pattern pat;
 
   // Molecules
@@ -511,10 +583,10 @@ Pattern parse_pattern(const XmlNode& pat_node, const Model& model,
 
           // Register xml_id -> flat index
           auto comp_id = opt_attr(cn, "id");
-          if (id_to_flat && !comp_id.empty()) {
+          if (!comp_id.empty()) {
             int const mol_idx = static_cast<int>(pat.molecules.size());
             int const comp_idx = static_cast<int>(pm.components.size());
-            (*id_to_flat)[comp_id] = {mol_idx, comp_idx};
+            id_to_flat[comp_id] = {mol_idx, comp_idx};
           }
 
           pm.components.push_back(std::move(pc));
@@ -522,10 +594,7 @@ Pattern parse_pattern(const XmlNode& pat_node, const Model& model,
       }
 
       // Register molecule xml_id
-      if (id_to_flat) {
-        int const mol_idx = static_cast<int>(pat.molecules.size());
-        (*id_to_flat)[pm.xml_id] = {mol_idx, -1};
-      }
+      id_to_flat[pm.xml_id] = {static_cast<int>(pat.molecules.size()), -1};
 
       pat.molecules.push_back(std::move(pm));
     }
@@ -537,45 +606,20 @@ Pattern parse_pattern(const XmlNode& pat_node, const Model& model,
     for (auto& bn : bond_list->children) {
       if (bn.name != "Bond")
         continue;
-      auto s1 = need_attr(bn, "site1");
-      auto s2 = need_attr(bn, "site2");
-      if (id_to_flat) {
-        auto it1 = id_to_flat->find(s1);
-        auto it2 = id_to_flat->find(s2);
-        if (it1 != id_to_flat->end() && it2 != id_to_flat->end()) {
-          PatternBond pb;
-          pb.comp_flat_a = pat.flat_index(it1->second.first, it1->second.second);
-          pb.comp_flat_b = pat.flat_index(it2->second.first, it2->second.second);
-          pat.bonds.push_back(pb);
+      auto const [e1, e2] = bond_ends(bn, id_to_flat, owner, "pattern");
+      PatternBond pb;
+      pb.comp_flat_a = pat.flat_index(e1.first, e1.second);
+      pb.comp_flat_b = pat.flat_index(e2.first, e2.second);
+      pat.bonds.push_back(pb);
 
-          // Mark components as BoundTo
-          auto& c1 = pat.molecules[it1->second.first].components[it1->second.second];
-          auto& c2 = pat.molecules[it2->second.first].components[it2->second.second];
-          int const label = static_cast<int>(pat.bonds.size()) - 1;
-          c1.bond_constraint = BondConstraint::BoundTo;
-          c1.bond_label = label;
-          c2.bond_constraint = BondConstraint::BoundTo;
-          c2.bond_label = label;
-        } else {
-          // One or both bond endpoints reference a site ID that isn't in
-          // the current pattern's id_to_flat map.  Previously silent —
-          // a typo or a dangling cross-pattern reference would drop the
-          // bond and the pattern would match too freely.  Warn loudly so
-          // model authors can see what was lost; we still don't throw,
-          // since BNG2 is the authoritative XML emitter and may emit
-          // shapes we haven't catalogued (the warning surfaces both
-          // genuine bugs and false positives for the same eyeball pass).
-          auto bond_id = opt_attr(bn, "id");
-          std::fprintf(stderr,
-                       "Warning: parse_pattern dropped bond '%s' (site1='%s', site2='%s'): "
-                       "%s%s%s did not resolve in the current pattern's component map. "
-                       "Pattern will match without this bond constraint.\n",
-                       bond_id.c_str(), s1.c_str(), s2.c_str(),
-                       it1 == id_to_flat->end() ? "site1" : "",
-                       (it1 == id_to_flat->end() && it2 == id_to_flat->end()) ? " and " : "",
-                       it2 == id_to_flat->end() ? "site2" : "");
-        }
-      }
+      // Mark components as BoundTo
+      auto& c1 = pat.molecules[e1.first].components[e1.second];
+      auto& c2 = pat.molecules[e2.first].components[e2.second];
+      int const label = static_cast<int>(pat.bonds.size()) - 1;
+      c1.bond_constraint = BondConstraint::BoundTo;
+      c1.bond_label = label;
+      c2.bond_constraint = BondConstraint::BoundTo;
+      c2.bond_label = label;
     }
   }
 
@@ -2253,21 +2297,17 @@ Model load_model(const std::string& xml_path,
       if (!bl && mol_list)
         bl = find_child(*mol_list, "ListOfBonds");
       if (bl) {
+        std::string const owner = xml_owner("species", si.id, si.name);
         for (auto& bn : bl->children) {
           if (bn.name != "Bond")
             continue;
-          auto s1 = need_attr(bn, "site1");
-          auto s2 = need_attr(bn, "site2");
-          auto it1 = id_map.find(s1);
-          auto it2 = id_map.find(s2);
-          if (it1 != id_map.end() && it2 != id_map.end()) {
-            SpeciesInitBond bond;
-            bond.mol_a = it1->second.first;
-            bond.comp_a = it1->second.second;
-            bond.mol_b = it2->second.first;
-            bond.comp_b = it2->second.second;
-            si.bonds.push_back(bond);
-          }
+          auto const [e1, e2] = bond_ends(bn, id_map, owner, "species");
+          SpeciesInitBond bond;
+          bond.mol_a = e1.first;
+          bond.comp_a = e1.second;
+          bond.mol_b = e2.first;
+          bond.comp_b = e2.second;
+          si.bonds.push_back(bond);
         }
       }
 
@@ -2347,11 +2387,12 @@ Model load_model(const std::string& xml_path,
 
       auto* pat_list = find_child(on, "ListOfPatterns");
       if (pat_list) {
+        std::string const owner = xml_owner("observable", obs.id, obs.name);
         for (auto& pn : pat_list->children) {
           if (pn.name != "Pattern")
             continue;
           std::unordered_map<std::string, std::pair<int, int>> id_flat;
-          auto pat = parse_pattern(pn, model, &id_flat);
+          auto pat = parse_pattern(pn, model, id_flat, owner);
 
           // Species observable quantifier
           auto rel = opt_attr(pn, "relation");
@@ -2581,8 +2622,9 @@ Model load_model(const std::string& xml_path,
       // older emit conventions, directly as <ListOfMolecules>/<ListOfBonds>.
       auto* pat_node = find_child(epn, "Pattern");
       std::unordered_map<std::string, std::pair<int, int>> ep_id_map;
-      const Pattern pat = parse_pattern(pat_node != nullptr ? *pat_node : epn, model, &ep_id_map);
       std::string const text = opt_attr(epn, "pattern");
+      const Pattern pat = parse_pattern(pat_node != nullptr ? *pat_node : epn, model, ep_id_map,
+                                        xml_owner("energy pattern", ep_id, text));
       energy_fn.add_pattern(pattern_to_energy_info(ep_id, text, energy, ep_expr, pat));
       model.arrhenius.patterns.push_back(compile_energy_pattern(pat, text.empty() ? ep_id : text,
                                                                 energy, ep_expr, model, name_ids));
@@ -2605,6 +2647,7 @@ Model load_model(const std::string& xml_path,
       rule.name = opt_attr(rrn, "name");
       if (rule.name.empty())
         rule.name = rule.id;
+      std::string const rule_owner = xml_owner("rule", rule.id, rule.name);
 
       auto sym = trim(opt_attr(rrn, "symmetry_factor"));
       if (!sym.empty())
@@ -2646,7 +2689,7 @@ Model load_model(const std::string& xml_path,
 
           // Parse sub-pattern; its mol indices start from 0
           std::unordered_map<std::string, std::pair<int, int>> sub_id_map;
-          auto sub = parse_pattern(rpn, model, &sub_id_map);
+          auto sub = parse_pattern(rpn, model, sub_id_map, rule_owner);
 
           // Merge sub_id_map into reactant_id_map with offset
           for (auto& [id, pos] : sub_id_map)
@@ -2683,7 +2726,7 @@ Model load_model(const std::string& xml_path,
           int const mol_offset = static_cast<int>(rule.product_pattern.molecules.size());
           rule.product_pattern_starts.push_back(mol_offset);
           std::unordered_map<std::string, std::pair<int, int>> sub_id_map;
-          auto sub = parse_pattern(ppn, model, &sub_id_map);
+          auto sub = parse_pattern(ppn, model, sub_id_map, rule_owner);
           for (auto& [id, pos] : sub_id_map)
             product_id_map[id] = {pos.first + mol_offset, pos.second};
           int const comp_offset = rule.product_pattern.flat_comp_count();
@@ -3037,10 +3080,8 @@ Model load_model(const std::string& xml_path,
               continue;
             }
             // One constraint per list: its patterns are alternatives, OR'd
-            // (Rule::Constraint).  Each pattern gets its own id map, or
-            // parse_pattern cannot resolve the pattern's bonds and drops
-            // them: B(e!1).E(b!1) would match a B and an E that are merely
-            // in the same complex.
+            // (Rule::Constraint).  Each pattern gets its own id map, which
+            // parse_pattern resolves the pattern's bonds through.
             Rule::Constraint c;
             c.pattern_idx = pat_idx;
             c.is_exclude = cd.is_exclude;
@@ -3049,7 +3090,7 @@ Model load_model(const std::string& xml_path,
               if (pn.name != "Pattern")
                 continue;
               std::unordered_map<std::string, std::pair<int, int>> cpat_ids;
-              c.patterns.push_back(parse_pattern(pn, model, &cpat_ids));
+              c.patterns.push_back(parse_pattern(pn, model, cpat_ids, rule_owner));
             }
             if (!c.patterns.empty())
               rule.constraints.push_back(std::move(c));

@@ -192,6 +192,19 @@ Two forms do come from BNG2.pl 2.9.5, and their messages say so:
   on such XML too. List the component on the reactant as well:
   `A%1(x,y) + B(a) -> A%1(x,y!1).B(a!1)`.
 
+### "XML: observable '…': <Bond id="…" site2="…"> names no component of its pattern"
+
+A `<Bond>` of a pattern (of an observable, a rule's reactant, product or
+constraint pattern, or an energy pattern) or of a seed species names a
+site that is not one of that pattern's or species' own components, or
+bonds a component to itself. BNG2 names a bond's two sites by the ids of
+two distinct components of the bond's own pattern or species. The message
+names the observable, rule, energy pattern or species, and quotes the bond,
+so you can find it in the XML. It comes from XML written or edited by
+something other than BNG2; regenerate the XML with `writeXML()`. RM refuses
+it rather than drop the bond and match the pattern, or make the species,
+without it, which it used to do.
+
 ### "ExprTk compilation failed for expression: '...'"
 
 A rate-law / function / parameter expression could not be compiled by
