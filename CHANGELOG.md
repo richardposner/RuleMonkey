@@ -76,6 +76,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   BioNetGen's `Models2` and a local model collection is refused for a
   bond.
 
+- **A local rate law that read two tags ran at the wrong rate, silently, or
+  never fired (issue #183).** BNG2 reads each tag of a rate law at the
+  molecule or complex it sits on. RM kept one tag per rate law, the last
+  Argument BNG2 listed for a `Function` (an order BNG2 takes from a Perl
+  hash) and the first of each `FunctionProduct` factor, and read every
+  tagged observable there; and it put a `FunctionProduct`'s factors on its
+  two sides by reactant pattern, leaving a side empty when both factors read
+  one reactant. On `A%x(b) + B%y(a)` at 1000 each, `fA(x)*fB(y)`,
+  `fAB(x,y)` and `FunctionProduct("fA(x)","gA(x)")` ran at half BNG2's
+  rate, `FunctionProduct("hAB(x,y)","fB(y)")` at a quarter or a half by the
+  order BNG2 wrote `hAB`'s arguments in, and a unimolecular
+  `FunctionProduct` never fired. The loader now takes such a rate law apart
+  into one factor for each place it reads, through the functions it calls
+  with each argument bound by position, and splitting at `*` and `/`, and
+  runs it as a `FunctionProduct` of a factor on each reactant, or one local
+  `Function`. A rate law that cannot be taken apart so — a sum or a
+  built-in of both tags, or two tags on one reactant pattern — is refused,
+  with a message naming the rule and both tags; `--ignore-unsupported` runs
+  it as before. A rate law reading one place loads as it did. New oracle
+  model `local_two_tags` pins twelve shapes against BNG2's ODE, and
+  `local_two_tags_test` the refusals; both fail on `main`.
+
 ## [3.14.0] — 2026-12-09
 
 ### Added

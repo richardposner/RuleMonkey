@@ -882,6 +882,21 @@ add_test(
         ${_rulemonkey_test_dir}/cpp/match_once_guard_bonded_model.xml
 )
 
+# A local rate law that reads two tags (issue #183): the shapes RM cannot
+# take apart into one factor per reactant pattern are refused at load, and
+# the oracle model, whose every rate law RM takes apart, loads clean.  The
+# rates of the shapes RM runs are pinned against BNG2 by the local_two_tags
+# model in the BNG2-oracle suite.
+add_executable(local_two_tags_test cpp/local_two_tags_test.cpp)
+target_link_libraries(local_two_tags_test PRIVATE rulemonkey)
+
+add_test(
+    NAME local_two_tags_test
+    COMMAND local_two_tags_test
+        ${_rulemonkey_test_dir}/cpp/local_two_tags_model.xml
+        ${_rulemonkey_test_dir}/bng_oracle/xml/local_two_tags.xml
+)
+
 # block_same_complex_binding = false (CLI -no-bscb) is deprecated and goes in
 # 4.0 (issue #139).  Until then this pins the mode on one dimer whose free
 # sites can join only inside the complex: BNG2's network never closes that

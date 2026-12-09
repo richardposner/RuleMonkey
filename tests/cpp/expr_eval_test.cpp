@@ -22,6 +22,10 @@
 //          epsilon-based
 //        - 3-arg `if(c,a,b)` lazily evaluates only the taken branch
 //        - the `ln` alias is natural log
+//
+//   3. The rate-law scanners of issue #183 -- expr::split_product,
+//      expr::whole_call, expr::calls_in, expr::rename_call_args -- which
+//      take a local rate law apart into one factor per tag at load.
 
 #include "expr_eval.hpp"
 
@@ -31,6 +35,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -220,6 +225,108 @@ void test_builtins_and_variables() {
   check(ev.evaluate(id) == 100.0, "re-evaluate after mutating bound storage = 100");
 }
 
+// ---------------------------------------------------------------------------
+// The rate-law scanners of issue #183.
+// ---------------------------------------------------------------------------
+std::string joined_factors(const std::vector<rulemonkey::expr::ProductFactor>& fs) {
+  std::string out;
+  for (const auto& f : fs)
+    out += (out.empty() ? "" : " | ") + std::string(f.divides ? "/" : "*") + f.text;
+  return out;
+}
+
+void expect_split(const std::string& expr, const std::string& want) {
+  std::string const got = joined_factors(rulemonkey::expr::split_product(expr));
+  check(got == want, "split_product(" + expr + ") = " + got + ", expected " + want);
+}
+
+// The product of what split_product gives back, each operand dividing where
+// marked, evaluates to what `expr` does, with a, b and c bound.
+void expect_split_keeps_value(const std::string& expr) {
+  bngsim::ExprTkEvaluator ev;
+  double a = 1.7;
+  double b = -0.6;
+  double c = 2.3;
+  ev.define_variable("a", &a);
+  ev.define_variable("b", &b);
+  ev.define_variable("c", &c);
+  std::string num = "1";
+  std::string den = "1";
+  for (const auto& f : rulemonkey::expr::split_product(expr))
+    (f.divides ? den : num) += "*(" + f.text + ")";
+  double const whole = ev.evaluate(ev.compile(expr));
+  double const parts = ev.evaluate(ev.compile("(" + num + ")/(" + den + ")"));
+  check(std::abs(whole - parts) <= 1e-12 * std::max(1.0, std::abs(whole)),
+        "split_product keeps the value of " + expr + ": " + std::to_string(whole) + " vs " +
+            std::to_string(parts));
+}
+
+void test_rate_law_scanners() {
+  using rulemonkey::expr::calls_in;
+  using rulemonkey::expr::rename_call_args;
+  using rulemonkey::expr::whole_call;
+
+  // split_product: top-level * and /, enclosing parentheses removed.
+  expect_split("k*(1+SA(x))*(1+SB(y))/2", "*k | *(1+SA(x)) | *(1+SB(y)) | /2");
+  expect_split("((a*b/c))", "*a | *b | /c");
+  expect_split("(a*b)/c", "*(a*b) | /c"); // one level: the caller splits (a*b) again
+  expect_split("a/b*c", "*a | /b | *c");
+  expect_split("a/(b*c)", "*a | /(b*c)");
+  expect_split("a*-b", "*a | *-b");
+  expect_split("-a*b", "*-a | *b");
+  expect_split("2e-3*f(x, y)", "*2e-3 | *f(x, y)");
+  expect_split(" a * b ", "*a | *b");
+  // Anything else at the top level, and nothing to split, is one operand.
+  expect_split("a*b+c", "*a*b+c");
+  expect_split("a*b-c", "*a*b-c");
+  expect_split("a*b^c", "*a*b^c");
+  expect_split("a**b", "*a**b");
+  expect_split("a*b>c", "*a*b>c");
+  expect_split("a*b and c", "*a*b and c");
+  expect_split("a*b?c:a", "*a*b?c:a");
+  expect_split("f(x)", "*f(x)");
+  expect_split("a*(b", "*a*(b");
+  expect_split("a*b)", "*a*b)");
+  expect_split("a*", "*a*");
+  for (const char* e : {"a*b/c", "a/b*c", "a/(b*c)", "-a*b/-c", "(a*b)/(c*a)", "a*b+c", "a*b^2",
+                        "a*-b^2", "2e-1*a/b", "a*b>c", "a/b/c"})
+    expect_split_keeps_value(e);
+
+  // whole_call: one call covering all of the expression.
+  auto const f = whole_call(" (f(x, y)) ");
+  check(f && f->name == "f" && f->args == std::vector<std::string>{"x", "y"},
+        "whole_call((f(x, y))) is f of x and y");
+  auto const g = whole_call("g()");
+  check(g && g->name == "g" && g->args.empty(), "whole_call(g()) has no arguments");
+  auto const nested = whole_call("h(exp(SA(x)), 2)");
+  check(nested && nested->name == "h" &&
+            nested->args == std::vector<std::string>{"exp(SA(x))", "2"},
+        "whole_call keeps a nested call as one argument");
+  check(!whole_call("f(x)*g(y)"), "whole_call(f(x)*g(y)) is no single call");
+  check(!whole_call("f(x)+1"), "whole_call(f(x)+1) is no single call");
+  check(!whole_call("2*f(x)"), "whole_call(2*f(x)) is no single call");
+  check(!whole_call("x"), "whole_call(x) is no call");
+
+  // calls_in: every call, nested ones included, in the order they open.
+  auto const calls = calls_in("exp(SA(x))*f(y, z) + 2e3*k");
+  std::string names;
+  for (const auto& c : calls)
+    names += c.name + "(" + std::to_string(c.args.size()) + ")";
+  check(names == "exp(1)SA(1)f(2)", "calls_in finds exp, SA and f: " + names);
+  check(calls_in("2e3(x)").empty(), "calls_in reads 2e3 whole, no call of e3");
+
+  // rename_call_args: the arguments of accepted calls only, simultaneously.
+  auto const obs = [](const std::string& n) { return n == "SA" || n == "SB" || n == "f"; };
+  std::unordered_map<std::string, std::string> const z_to_x{{"z", "x"}};
+  check(rename_call_args("exp(SA(z))*z", obs, z_to_x) == "exp(SA(x))*z",
+        "rename_call_args renames inside an observable call, not a bare name");
+  check(rename_call_args("max(z, 1)*SB(z)", obs, z_to_x) == "max(z, 1)*SB(x)",
+        "rename_call_args leaves a built-in's arguments alone");
+  std::unordered_map<std::string, std::string> const swap{{"x", "y"}, {"y", "x"}};
+  check(rename_call_args("f(x, y)*SA(xx)", obs, swap) == "f(y,x)*SA(xx)",
+        "rename_call_args swaps simultaneously and matches whole names");
+}
+
 } // namespace
 
 int main() {
@@ -230,6 +337,7 @@ int main() {
     test_double_equality_exact();
     test_if_lazy_ternary();
     test_builtins_and_variables();
+    test_rate_law_scanners();
   } catch (const std::exception& e) {
     std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
     return 2;
@@ -241,6 +349,7 @@ int main() {
   }
   std::fprintf(stderr,
                "OK: expr layer (collect_variables, strip_slot_call_args, reads_clock, "
-               "unary -, ^ assoc, bit-exact ==, lazy if, builtins, var binding) all pass\n");
+               "unary -, ^ assoc, bit-exact ==, lazy if, builtins, var binding, rate-law scanners) "
+               "all pass\n");
   return 0;
 }
