@@ -382,17 +382,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without it. A site that named a molecule, not a component, resolved as
   component -1 (a heap-buffer-overflow under ASan, for a pattern), and a
   component bonded to itself was taken as written. NFsim 2.0.1 refuses the
-  pattern forms, or crashes on a self-bond. BNG2 never writes any of these: none of the
-  XMLs in the test tree, nor the 1071 BNG2.pl 2.9.5 wrote for the #163
-  review, printed the warning. The loader now refuses each as malformed
-  XML, with a message naming the observable, rule, energy pattern or
-  species, and the bond: `XML: observable 'O1' (AB): <Bond id="O1_P1_B1"
-  site2="O1_P1_M2_C9"> names no component of its pattern`. New test
-  `malformed_bonds_test` edits the bond of a model BNG2 wrote in each place
-  BNG2 writes one; it fails on `main`. All 290 XMLs already in the test
-  tree load and run byte-identical to `main` at seeds 1 and 2. None of the
-  147 XMLs BNG2.pl 2.9.5 writes for BioNetGen's `Models2` and a local model
-  collection is refused for a bond.
+  pattern forms, or crashes on a self-bond. BNG2 never writes any of these.
+  The loader now refuses each as malformed XML, with a message naming the
+  observable, rule, energy pattern or species, and the bond: `XML:
+  observable 'O1' (AB): <Bond id="O1_P1_B1" site2="O1_P1_M2_C9"> names no
+  component of its pattern`. New test `malformed_bonds_test` edits the bond
+  of a model BNG2 wrote in each place BNG2 writes one; it fails on `main`.
+  All 290 XMLs already in the test tree load and run byte-identical to
+  `main` at seeds 1 and 2. None of the 147 XMLs BNG2.pl 2.9.5 writes for
+  BioNetGen's `Models2` and a local model collection is refused for a
+  bond.
 - **A slow channel fired at the running total's rounding error once a fast
   channel emptied (issue #150, from lanl/bngsim#1667).** Every waiting
   time and selection is drawn against `total_propensity`, a running sum
