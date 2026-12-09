@@ -400,6 +400,14 @@ def git_describe(path: str) -> str:
     return r.stdout.strip() + ("-dirty" if dirty.stdout.strip() else "")
 
 
+def show_path(path: str) -> str:
+    """A path relative to the repository when it is inside it."""
+    full = os.path.abspath(path)
+    if full.startswith(REPO_ROOT + os.sep):
+        return os.path.relpath(full, REPO_ROOT)
+    return full
+
+
 def machine_name() -> str:
     if sys.platform == "darwin":
         r = subprocess.run(
@@ -416,12 +424,12 @@ def render(args, cases, rm, ref, nf, nf_version, nf_notes, prof) -> str:
     lines.append("")
     lines.append(f"- Date: {datetime.date.today().isoformat()}")
     lines.append(f"- Machine: {machine_name()}, {platform.system()} {platform.release()}")
-    lines.append(f"- Repository: `{git_describe(REPO_ROOT)}`")
-    lines.append(f"- Driver: `{os.path.relpath(args.driver, REPO_ROOT)}`")
+    lines.append(f"- Script at `{git_describe(REPO_ROOT)}`")
+    lines.append(f"- Driver: `{show_path(args.driver)}`")
     if args.ref_driver:
-        lines.append(f"- Reference driver: `{args.ref_driver}`")
+        lines.append(f"- Reference driver: `{show_path(args.ref_driver)}`")
     if args.profile_driver:
-        lines.append(f"- Profile driver: `{args.profile_driver}`")
+        lines.append(f"- Profile driver: `{show_path(args.profile_driver)}`")
     if args.nfsim:
         lines.append(f"- NFsim: {nf_version or 'unknown version'} with `-bscb`, a yardstick only")
     lines.append(
