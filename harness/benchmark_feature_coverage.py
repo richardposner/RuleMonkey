@@ -321,6 +321,21 @@ RM_ONLY: set[str] = set()
 TIER0_IGNORE_UNSUPPORTED = set()
 
 
+def rm_flags_for(model, nfsim_flags):
+    """The rm_driver flags a model runs with, after the seed.
+
+    `nfsim_flags` is the third value extract_sim_params() returns.
+    harness/refactor_equivalence.py calls this too, so that both run a
+    model the same way.
+    """
+    rm_flags = []
+    if "-bscb" in nfsim_flags:
+        rm_flags.append("-bscb")
+    if model in TIER0_IGNORE_UNSUPPORTED:  # currently empty
+        rm_flags.append("--ignore-unsupported")
+    return rm_flags
+
+
 def parse_invariants(bngl_path):
     """Extract invariant declarations from BNGL comment block.
 
@@ -1238,11 +1253,7 @@ def run_benchmark(
         ode_is_exact = model in BNG2_SSA_UNUSABLE
         ssa_verdict = bng_verdict and not ode_is_exact
         rm_only = model in RM_ONLY
-        rm_flags = []
-        if "-bscb" in nfsim_flags:
-            rm_flags.append("-bscb")
-        if model in TIER0_IGNORE_UNSUPPORTED:  # noqa: currently empty
-            rm_flags.append("--ignore-unsupported")
+        rm_flags = rm_flags_for(model, nfsim_flags)
 
         ode_path = None
         ssa_mean = ssa_std = None
