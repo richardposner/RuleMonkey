@@ -2,6 +2,7 @@
 
 #include "canonical.hpp"
 #include "engine_profile.hpp"
+#include "event_trace.hpp"
 #include "expr_eval.hpp"
 #include "model.hpp"
 #include "table_function.hpp"
@@ -4258,6 +4259,11 @@ struct Engine::Impl {
   std::vector<uint64_t> event_mol_change_mask;
   std::vector<uint64_t> event_mol_change_epoch;
   uint64_t event_epoch = 0;
+
+  // Event trace (issue #177); inert unless kEventTrace and RM_EVENT_TRACE.
+  detail::EventTrace event_trace_;
+  std::vector<uint32_t> event_trace_rule_flags_;
+  int64_t event_trace_null_base_ = 0;
 
   // Scratch for product_constraints_hold, kept between events so that each
   // copy reuses the last one's buffers: the post-event graph, and each pool
@@ -12175,7 +12181,210 @@ struct Engine::Impl {
 
   // --- SSA loop ---
 
+  // ---- Event trace (issue #177) ---------------------------------------------
+  // Everything below only reads the engine.  See event_trace.hpp for the file
+  // layout and harness/event_trace_width.py for what is made of it.
+
+  void event_trace_open() {
+    if (!event_trace_.configure())
+      return;
+    auto& tr = event_trace_;
+    for (char const c : std::string_view("RMTRACE1"))
+      tr.u8(static_cast<uint8_t>(c));
+    tr.u32(1);
+    tr.i64(tr.start_event());
+    tr.f64(tr.start_time());
+    tr.i64(tr.max_events());
+    tr.i32(tr.sample_every());
+    tr.i32(tr.heavy_every());
+    tr.i32(static_cast<int32_t>(model.fixed_species.size()));
+    tr.i32(static_cast<int32_t>(model.molecule_types.size()));
+    for (const auto& mt : model.molecule_types)
+      tr.str(mt.name);
+
+    int const n_rules = static_cast<int>(model.rules.size());
+    std::vector<char> reads_global(n_rules, 0);
+    for (int const ri : dynamic_rate_rules)
+      reads_global[ri] = 1;
+    for (int const ri : dynamic_synthesis_rules)
+      reads_global[ri] = 1;
+    for (const auto& w : global_dep_local_rules)
+      reads_global[w.rule_index] = 1;
+    event_trace_rule_flags_.assign(n_rules, 0);
+    tr.i32(n_rules);
+    for (int ri = 0; ri < n_rules; ++ri) {
+      const auto& rule = model.rules[ri];
+      const auto& rs = rule_states[ri];
+      int const n_pm = static_cast<int>(rule.reactant_pattern.molecules.size());
+      int const ta = (rs.seed_pat_a >= 0 && rs.seed_pat_a < n_pm)
+                         ? rule.reactant_pattern.molecules[rs.seed_pat_a].type_index
+                         : -1;
+      int const tb = (rule.molecularity >= 2 && rs.seed_pat_b >= 0 && rs.seed_pat_b < n_pm)
+                         ? rule.reactant_pattern.molecules[rs.seed_pat_b].type_index
+                         : -1;
+      uint32_t f = 0;
+      if (rs.has_local_rates)
+        f |= 1U;
+      if (reads_global[ri] != 0)
+        f |= 2U;
+      if (rs.nary.enabled)
+        f |= 4U;
+      if (rule.rate_law.is_dynamic)
+        f |= 8U;
+      if (rs.per_complex_a)
+        f |= 16U;
+      if (rs.per_complex_b)
+        f |= 32U;
+      if (rule.rate_law.type != RateLawType::Ele)
+        f |= 64U;
+      if (rs.needs_complex_expansion)
+        f |= 128U;
+      if (rule.rate_law.is_total_rate)
+        f |= 256U;
+      event_trace_rule_flags_[ri] = f;
+      tr.str(rule.name);
+      tr.i32(rule.molecularity);
+      tr.i32(ta);
+      tr.i32(tb);
+      tr.u32(f);
+      tr.f64(rule.rate_law.rate_value);
+      tr.f64(rule.symmetry_factor);
+      tr.f64(rs.embedding_correction_a);
+      tr.f64(rs.embedding_correction_b);
+    }
+  }
+
+  void event_trace_population(int64_t event, double t) {
+    auto& tr = event_trace_;
+    tr.i64(event);
+    tr.f64(t);
+    tr.i32(pool.active_molecule_count());
+    tr.i32(static_cast<int32_t>(pool.complexes().size()));
+  }
+
+  // Called just before fire_rule on an event the trace wants: the samples
+  // that fall due, then the complexes the event's reactants sit in.
+  void event_trace_pre(int64_t event, const ReactionMatch& match) {
+    auto& tr = event_trace_;
+    if (tr.written() == 0) {
+      event_trace_null_base_ = null_event_count;
+      tr.u8('B');
+      event_trace_population(event, current_time);
+    }
+    if (tr.sample_due()) {
+      tr.u8('S');
+      event_trace_population(event, current_time);
+      for (const auto& rs : rule_states) {
+        tr.f64(rs.propensity);
+        tr.f64(rs.a_total);
+        tr.f64(rs.b_total);
+      }
+      for (int t = 0; t < static_cast<int>(model.molecule_types.size()); ++t)
+        tr.i32(static_cast<int32_t>(pool.molecules_of_type(t).size()));
+    }
+    if (tr.heavy_due()) {
+      tr.u8('H');
+      tr.i64(event);
+      size_t largest = 0;
+      for (const auto& kv : pool.complexes())
+        largest = std::max(largest, kv.second.size());
+      tr.i32(static_cast<int32_t>(largest));
+      for (const auto& rs : rule_states) {
+        int ma = 0;
+        int mb = 0;
+        for (const auto& row : rs.mol_data) {
+          ma = std::max(ma, row.count_a);
+          mb = std::max(mb, row.count_b);
+        }
+        tr.i32(ma);
+        tr.i32(mb);
+      }
+    }
+    tr.scratch_cx.clear();
+    tr.scratch_size.clear();
+    for (int const mid : match.mol_ids) {
+      if (mid < 0 || mid >= pool.molecule_count() || !pool.molecule(mid).active)
+        continue;
+      int const cx = pool.complex_of(mid);
+      if (std::find(tr.scratch_cx.begin(), tr.scratch_cx.end(), cx) != tr.scratch_cx.end())
+        continue;
+      tr.scratch_cx.push_back(cx);
+      tr.scratch_size.push_back(static_cast<int>(pool.molecules_in_complex(cx).size()));
+    }
+  }
+
+  // Called just after fire_rule: the complexes the live molecules of the
+  // affected set are in now, and the affected set as fire_rule returned it,
+  // before any expansion.  The affected set holds every molecule the event
+  // changed, plus reactant molecules it did not; those sit in complexes the
+  // event read, which the analysis counts as written anyway.  Not
+  // event_mol_change_epoch: fire_rule stamps a molecule there only for a
+  // change to one of its first 64 components, so a split at a later
+  // component (v21's mRNA has 400) would go unseen.
+  void event_trace_post(int64_t event, int rule_idx, const std::unordered_set<int>& affected,
+                        bool bond_changed, bool deleted_any) {
+    auto& tr = event_trace_;
+    tr.scratch_post.clear();
+    tr.scratch_aff.assign(affected.begin(), affected.end());
+    std::sort(tr.scratch_aff.begin(), tr.scratch_aff.end());
+    for (int const mid : tr.scratch_aff) {
+      if (mid < 0 || mid >= pool.molecule_count() || !pool.molecule(mid).active)
+        continue;
+      int const cx = pool.complex_of(mid);
+      if (std::find(tr.scratch_post.begin(), tr.scratch_post.end(), cx) == tr.scratch_post.end())
+        tr.scratch_post.push_back(cx);
+    }
+    uint8_t flags = 0;
+    if (bond_changed)
+      flags |= 1U;
+    for (const auto& op : model.rules[rule_idx].operations)
+      if (op.type == OpType::AddMolecule) {
+        flags |= 2U;
+        break;
+      }
+    if (deleted_any)
+      flags |= 4U;
+    if ((event_trace_rule_flags_[rule_idx] & 2U) != 0)
+      flags |= 8U;
+    if ((event_trace_rule_flags_[rule_idx] & 1U) != 0)
+      flags |= 16U;
+
+    tr.u8('E');
+    tr.i64(event);
+    tr.f64(current_time);
+    tr.i32(rule_idx);
+    tr.u8(flags);
+    tr.u16(static_cast<uint16_t>(tr.scratch_cx.size()));
+    for (size_t i = 0; i < tr.scratch_cx.size(); ++i) {
+      tr.i32(tr.scratch_cx[i]);
+      tr.i32(tr.scratch_size[i]);
+    }
+    tr.u16(static_cast<uint16_t>(tr.scratch_post.size()));
+    tr.i32s(tr.scratch_post);
+    tr.u32(static_cast<uint32_t>(tr.scratch_aff.size()));
+    tr.i32s(tr.scratch_aff);
+    tr.count_event();
+    if (tr.full())
+      event_trace_finish(event + 1);
+  }
+
+  void event_trace_finish(int64_t next_event) {
+    auto& tr = event_trace_;
+    if (!tr.open())
+      return;
+    tr.u8('Z');
+    event_trace_population(next_event, current_time);
+    tr.i64(null_event_count - event_trace_null_base_);
+    tr.close();
+    std::fprintf(stderr, "[event_trace] wrote %lld events to %s\n",
+                 static_cast<long long>(tr.written()), tr.path().c_str());
+    if (tr.full() && tr.exit_when_full())
+      std::_Exit(0); // NOLINT(concurrency-mt-unsafe)
+  }
+
   Result run_ssa(const TimeSpec& ts, const CancelCallback& should_continue = {}) {
+    if constexpr (kEventTrace)
+      event_trace_open();
     Result result;
     result.observable_names = model.observable_names_ordered;
     result.observable_data.reserve(result.observable_names.size());
@@ -12673,8 +12882,21 @@ struct Engine::Impl {
         continue;
       }
 
+      bool trace_event = false;
+      if constexpr (kEventTrace) {
+        trace_event = event_trace_.wants(event_count, current_time);
+        if (trace_event)
+          event_trace_pre(event_count, match);
+      }
+
       auto fire_result = fire_rule(selected, match);
       auto& affected = fire_result.affected;
+
+      if constexpr (kEventTrace) {
+        if (trace_event)
+          event_trace_post(event_count, selected, affected, fire_result.bond_changed,
+                           !fire_result.deleted.empty());
+      }
 
       // Undo this event's effect on any Fixed-species populations
       // (BNG2 ODE semantics: d/dt = 0 for Fixed species).  Must run
@@ -12785,6 +13007,11 @@ struct Engine::Impl {
     while (next_sample < static_cast<int>(sample_times.size())) {
       record_at(sample_times[next_sample]);
       ++next_sample;
+    }
+
+    if constexpr (kEventTrace) {
+      if (event_trace_.open() && event_trace_.started())
+        event_trace_finish(event_count);
     }
 
     timing_wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - wall_t0).count();

@@ -1316,4 +1316,12 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${_rulemonkey_test_dir}/harness/test_ref_manifest.py
     )
     set_tests_properties(ref_manifest_test PROPERTIES TIMEOUT 300)
+
+    # The event-trace analysis (issue #177) on a hand-made trace whose
+    # rounds, steps and depths were worked out by hand.  Pure stdlib.
+    add_test(
+        NAME event_trace_width_selftest
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/harness/event_trace_width.py --self-test
+    )
+    set_tests_properties(event_trace_width_selftest PROPERTIES TIMEOUT 60)
 endif()
