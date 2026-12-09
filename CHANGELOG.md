@@ -23,6 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   writes NFsim's v21 TASEP model at any number of codons. These are tools
   for judging GPU acceleration; nothing in the simulator changes.
 
+- **`harness/perf_baseline.py` measures engine time per event on a fixed
+  list of 17 models (issue #126).** It is the speed table every PR in
+  #124 reports. Each model runs three times at seed 1 with
+  `RM_PRINT_TIMING=1`, and the median engine time divided by the number
+  of events is reported with each phase's share. `--ref-driver` adds a
+  second driver and the ratio, `--nfsim` adds NFsim as a yardstick, and
+  `--profile-driver` adds per-event visits, recounts, multi-molecule
+  matches and changed counts from a dev-profiles build. Run parameters
+  come from the suites' `sim_params.tsv` and are checked against the
+  list. `docs/internals.md` gives the commands.
+
 - **`harness/refactor_equivalence.py` checks a branch against RuleMonkey
   built at its merge-base with `main` (issue #125).** It is the oracle for
   the efficiency work in #124, which must not change what RuleMonkey
