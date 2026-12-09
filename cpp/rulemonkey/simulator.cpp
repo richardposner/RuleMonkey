@@ -2361,12 +2361,8 @@ Model load_model(const std::string& xml_path,
           if (!qty.empty())
             pat.quantity = std::stoi(qty);
 
-          // `{MatchOnce}` (issue #165).  BNG2 writes "1"; NFsim also reads
-          // "true" and "True".
-          std::string mo = trim(opt_attr(pn, "matchOnce"));
-          std::transform(mo.begin(), mo.end(), mo.begin(),
-                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-          pat.match_once = (mo == "1" || mo == "true");
+          // `{MatchOnce}` (issue #165).
+          pat.match_once = xml_flag_set(opt_attr(pn, "matchOnce"));
 
           obs.patterns.push_back(std::move(pat));
         }
