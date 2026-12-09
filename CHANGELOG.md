@@ -93,7 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   factor on each reactant, or one local `Function`. It binds a called
   function's arguments as BNG2 does: by position, except one whose name a
   call on the way bound already, which keeps that binding, so in a rate law
-  of the tags `x` and `y`, `fx(y)` for `fx(x)` reads `x`. A unary minus on
+  of the tags `x` and `y`, `fx(y)` for `fx(x)` reads `x` (which looks like a
+  BNG2 bug, filed as RuleWorld/bionetgen#376). A unary minus on
   an operand is taken off it, so that no factor is negative where the rate
   law is not. A rate law that cannot be taken apart so (a sum or a built-in
   of both tags, or two tags on one reactant pattern) is refused, with a

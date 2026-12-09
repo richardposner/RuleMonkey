@@ -279,8 +279,9 @@ The runtime severity model is two-level:
     binds a called function's arguments as BNG2 does
     (`Function::evaluate_local`): by position, except one whose name a
     call on the way bound already, which keeps that binding. In a rate law
-    of the tags `x` and `y`, `fx(x)*fx(y)` reads `fx` at `x` twice. A
-    factor on each reactant runs as this `FunctionProduct`; a
+    of the tags `x` and `y`, `fx(x)*fx(y)` reads `fx` at `x` twice. That
+    looks like a BNG2 bug, filed as RuleWorld/bionetgen#376; RM follows
+    BNG2 until it changes. A factor on each reactant runs as this `FunctionProduct`; a
     `FunctionProduct` whose two factors both read one reactant, or one
     molecule of a unimolecular rule, runs as a single local `Function` of
     their product. A rate law that cannot be taken apart so is refused:

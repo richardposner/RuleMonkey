@@ -13,7 +13,8 @@
 // bound already, which keeps that binding (Function::evaluate_local sets
 // each with ParamList::set's no_overwrite, which looks the name up through
 // every enclosing list): inside a rate law of the tags x and y, `fx(y)` for
-// `fx(x)` reads x.  These routines bind the same way.
+// `fx(x)` reads x.  These routines bind the same way, and should follow
+// BNG2 if RuleWorld/bionetgen#376 changes that.
 //
 // RM prices a local rate law as one factor per reactant pattern, read at one
 // molecule or complex of that pattern's match: a unimolecular rule's
