@@ -23,6 +23,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   model has changed before each run, so it hit this on fitting and scan
   points (lanl/bngsim#1788). `nan_refusal_test` covers it.
 
+- **`harness/refactor_equivalence.py` checks a branch against RuleMonkey
+  built at its merge-base with `main` (issue #125).** It is the oracle for
+  the efficiency work in #124, which must not change what RuleMonkey
+  computes. `--build-ref` builds the reference `rm_driver` into
+  `build/reference-<sha>/`. `--mode exact` requires byte-identical `.gdat`
+  output and sorted species files at seeds 1 and 2, through both the
+  one-shot and the session path. `--mode stat`, for a change to the random
+  stream, compares the two drivers' ensembles of each observable's time
+  integral and fails at `|z| >= 5`. It runs five suites: the corpus,
+  basicmodels, feature_coverage, bng_oracle, and `no_bscb`, the first and
+  third again under `-no-bscb`, which no other suite runs.
+  `docs/internals.md` gives the commands. `benchmark_feature_coverage.py`
+  now builds a model's `rm_driver` flags in `rm_flags_for()`, which both
+  harnesses call.
+
+  Test infrastructure only: no engine, API or build-system behaviour
+  changes for a consumer of the library.
+
 ### Changed
 
 - **A rate that evaluates negative, NaN or infinite is refused, not
