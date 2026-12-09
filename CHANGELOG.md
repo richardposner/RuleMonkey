@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An event trace, for measuring how many events could run concurrently
+  (issue #177).** A dev-profiles build (`-DRULEMONKEY_ENABLE_DEV_PROFILES=ON`)
+  run with `RM_EVENT_TRACE=<path>` writes, for each accepted event, the
+  complexes its reactants sat in, the complexes its affected molecules
+  sit in after it, and the molecules `fire_rule` marked affected, with rule
+  totals every 100 events. It only reads the engine, so the run's output is
+  byte-identical (checked on `e1`, `tcr`, `tlbr` and `AN`); no standard build
+  compiles it. `harness/event_trace_width.py` turns a trace into
+  critical-path widths and the rejection cost a null-event sampler would
+  pay, `harness/event_trace_scale.py` scales a model's XML to a larger
+  system at the same concentrations, and `harness/event_trace_v21.py`
+  writes NFsim's v21 TASEP model at any number of codons. These are tools
+  for judging GPU acceleration; nothing in the simulator changes.
+
 - **`set_params` takes several parameter overrides as one change (issue
   #159).** Since #146, `set_param` refuses an override that makes any
   parameter NaN, and it checks after every call. A host that moved several
