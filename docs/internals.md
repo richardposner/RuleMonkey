@@ -433,3 +433,59 @@ on `Simulator::save_state` in `include/rulemonkey/simulator.hpp`.
   which of `fire_rule` / `incr_update` / `record_at` it lives in.
   Sampling the process (`sample`, `perf`) then names the function
   directly — this is how the pool side tables above were found.
+
+## Verifying a refactor
+
+A change meant to leave results alone is checked against RuleMonkey
+itself, built at the branch's merge-base with `main`, by
+`harness/refactor_equivalence.py` (#124, #125). Rebase onto current
+`main` first, so that the reference is `main` as it stands. The script
+runs five suites: the corpus, basicmodels, feature_coverage, bng_oracle,
+and `no_bscb`, which is the corpus and feature_coverage again under
+`-no-bscb`. Both drivers get identical arguments, taken from the code
+the other harnesses already use.
+
+```bash
+cmake --build --preset release --target rm_driver
+python3 harness/refactor_equivalence.py --build-ref
+```
+
+`--build-ref` checks the merge-base out into a temporary worktree,
+builds its `rm_driver` in Release with tests off, and keeps the binary
+at `build/reference-<sha>/rm_driver`. `--ref-commit` picks another
+commit. A built reference is reused, since a commit never changes.
+
+**Class A (byte-identical).** Code moves, and speedups that keep the
+random stream.
+
+```bash
+python3 harness/refactor_equivalence.py --mode exact --jobs 12
+```
+
+Every model runs at seeds 1 and 2, once through the one-shot path and
+once with `--species` (session mode). The `.gdat` on stdout must match
+byte for byte, and the final species files after sorting their lines.
+The PR passes when the report, `build/refactor_equivalence_report.md`,
+lists every model IDENTICAL. The script refuses a `build/release`
+driver older than the sources, which would otherwise compare the
+reference with itself.
+
+**Class B (stream-changing).** List the models exact mode finds
+different, explain why each can differ, and show the ensembles agree.
+
+```bash
+python3 harness/refactor_equivalence.py --mode exact --allow-diff --jobs 12
+python3 harness/refactor_equivalence.py --mode stat --from-exact-report --reps 200 --jobs 12
+```
+
+Stat mode runs N single-seed replicates per driver (seeds 1..N),
+reduces each observable to its trapezoidal time integral, and fails a
+model at `max |z| >= 5` on the difference of the two ensemble means, or
+when an observable is constant in both ensembles at different values.
+The per-time-point `|z|` it also prints is a screen and does not gate.
+The default of 20 replicates sees a shift of about 1.6 replicate
+standard deviations; a class B PR runs 200. Reference replicates are
+cached under the reference directory.
+
+`--quick` skips models whose reference run takes over 5 s, timed once
+per reference and cached. `--suite` and `--models` narrow the set.
