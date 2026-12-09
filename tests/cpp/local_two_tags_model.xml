@@ -605,6 +605,230 @@
           <StateChange site="RR9_RP1_M1_C1" finalState="1"/>
         </ListOfOperations>
       </ReactionRule>
+      <ReactionRule id="RR10" name="mixed_part" symmetry_factor="1">
+        <ListOfReactantPatterns>
+          <ReactantPattern id="RR10_RP1">
+            <ListOfMolecules>
+              <Molecule id="RR10_RP1_M1" name="A" label="x">
+                <ListOfComponents>
+                  <Component id="RR10_RP1_M1_C1" name="b" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+          <ReactantPattern id="RR10_RP2">
+            <ListOfMolecules>
+              <Molecule id="RR10_RP2_M1" name="B" label="y">
+                <ListOfComponents>
+                  <Component id="RR10_RP2_M1_C1" name="a" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+        </ListOfReactantPatterns>
+        <ListOfProductPatterns>
+          <ProductPattern id="RR10_PP1">
+            <ListOfMolecules>
+              <Molecule id="RR10_PP1_M1" name="A" label="x">
+                <ListOfComponents>
+                  <Component id="RR10_PP1_M1_C1" name="b" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+              <Molecule id="RR10_PP1_M2" name="B" label="y">
+                <ListOfComponents>
+                  <Component id="RR10_PP1_M2_C1" name="a" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+            <ListOfBonds>
+              <Bond id="RR10_PP1_B1" site1="RR10_PP1_M1_C1" site2="RR10_PP1_M2_C1"/>
+            </ListOfBonds>
+          </ProductPattern>
+        </ListOfProductPatterns>
+        <RateLaw id="RR10_RateLaw" type="Function" name="_rateLaw7" totalrate="0">
+          <ListOfArguments>
+            <Argument id="y" type="ObjectReference" value="RR10_RP2_M1"/>
+            <Argument id="x" type="ObjectReference" value="RR10_RP1_M1"/>
+          </ListOfArguments>
+        </RateLaw>
+        <Map>
+          <MapItem sourceID="RR10_RP1_M1" targetID="RR10_PP1_M1"/>
+          <MapItem sourceID="RR10_RP1_M1_C1" targetID="RR10_PP1_M1_C1"/>
+          <MapItem sourceID="RR10_RP2_M1" targetID="RR10_PP1_M2"/>
+          <MapItem sourceID="RR10_RP2_M1_C1" targetID="RR10_PP1_M2_C1"/>
+        </Map>
+        <ListOfOperations>
+          <AddBond site1="RR10_RP1_M1_C1" site2="RR10_RP2_M1_C1"/>
+        </ListOfOperations>
+      </ReactionRule>
+      <ReactionRule id="RR11" name="split_bare" symmetry_factor="1">
+        <ListOfReactantPatterns>
+          <ReactantPattern id="RR11_RP1">
+            <ListOfMolecules>
+              <Molecule id="RR11_RP1_M1" name="A" label="x">
+                <ListOfComponents>
+                  <Component id="RR11_RP1_M1_C1" name="b" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+          <ReactantPattern id="RR11_RP2">
+            <ListOfMolecules>
+              <Molecule id="RR11_RP2_M1" name="B" label="y">
+                <ListOfComponents>
+                  <Component id="RR11_RP2_M1_C1" name="a" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+        </ListOfReactantPatterns>
+        <ListOfProductPatterns>
+          <ProductPattern id="RR11_PP1">
+            <ListOfMolecules>
+              <Molecule id="RR11_PP1_M1" name="A" label="x">
+                <ListOfComponents>
+                  <Component id="RR11_PP1_M1_C1" name="b" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+              <Molecule id="RR11_PP1_M2" name="B" label="y">
+                <ListOfComponents>
+                  <Component id="RR11_PP1_M2_C1" name="a" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+            <ListOfBonds>
+              <Bond id="RR11_PP1_B1" site1="RR11_PP1_M1_C1" site2="RR11_PP1_M2_C1"/>
+            </ListOfBonds>
+          </ProductPattern>
+        </ListOfProductPatterns>
+        <RateLaw id="RR11_RateLaw" type="Function" name="_rateLaw8" totalrate="0">
+          <ListOfArguments>
+            <Argument id="x" type="ObjectReference" value="RR11_RP1_M1"/>
+            <Argument id="y" type="ObjectReference" value="RR11_RP2_M1"/>
+          </ListOfArguments>
+        </RateLaw>
+        <Map>
+          <MapItem sourceID="RR11_RP1_M1" targetID="RR11_PP1_M1"/>
+          <MapItem sourceID="RR11_RP1_M1_C1" targetID="RR11_PP1_M1_C1"/>
+          <MapItem sourceID="RR11_RP2_M1" targetID="RR11_PP1_M2"/>
+          <MapItem sourceID="RR11_RP2_M1_C1" targetID="RR11_PP1_M2_C1"/>
+        </Map>
+        <ListOfOperations>
+          <AddBond site1="RR11_RP1_M1_C1" site2="RR11_RP2_M1_C1"/>
+        </ListOfOperations>
+      </ReactionRule>
+      <ReactionRule id="RR12" name="split_user" symmetry_factor="1">
+        <ListOfReactantPatterns>
+          <ReactantPattern id="RR12_RP1">
+            <ListOfMolecules>
+              <Molecule id="RR12_RP1_M1" name="A" label="x">
+                <ListOfComponents>
+                  <Component id="RR12_RP1_M1_C1" name="b" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+          <ReactantPattern id="RR12_RP2">
+            <ListOfMolecules>
+              <Molecule id="RR12_RP2_M1" name="B" label="y">
+                <ListOfComponents>
+                  <Component id="RR12_RP2_M1_C1" name="a" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+        </ListOfReactantPatterns>
+        <ListOfProductPatterns>
+          <ProductPattern id="RR12_PP1">
+            <ListOfMolecules>
+              <Molecule id="RR12_PP1_M1" name="A" label="x">
+                <ListOfComponents>
+                  <Component id="RR12_PP1_M1_C1" name="b" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+              <Molecule id="RR12_PP1_M2" name="B" label="y">
+                <ListOfComponents>
+                  <Component id="RR12_PP1_M2_C1" name="a" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+            <ListOfBonds>
+              <Bond id="RR12_PP1_B1" site1="RR12_PP1_M1_C1" site2="RR12_PP1_M2_C1"/>
+            </ListOfBonds>
+          </ProductPattern>
+        </ListOfProductPatterns>
+        <RateLaw id="RR12_RateLaw" type="Function" name="_rateLaw9" totalrate="0">
+          <ListOfArguments>
+            <Argument id="x" type="ObjectReference" value="RR12_RP1_M1"/>
+            <Argument id="y" type="ObjectReference" value="RR12_RP2_M1"/>
+          </ListOfArguments>
+        </RateLaw>
+        <Map>
+          <MapItem sourceID="RR12_RP1_M1" targetID="RR12_PP1_M1"/>
+          <MapItem sourceID="RR12_RP1_M1_C1" targetID="RR12_PP1_M1_C1"/>
+          <MapItem sourceID="RR12_RP2_M1" targetID="RR12_PP1_M2"/>
+          <MapItem sourceID="RR12_RP2_M1_C1" targetID="RR12_PP1_M2_C1"/>
+        </Map>
+        <ListOfOperations>
+          <AddBond site1="RR12_RP1_M1_C1" site2="RR12_RP2_M1_C1"/>
+        </ListOfOperations>
+      </ReactionRule>
+      <ReactionRule id="RR13" name="mixed_shared" symmetry_factor="1">
+        <ListOfReactantPatterns>
+          <ReactantPattern id="RR13_RP1">
+            <ListOfMolecules>
+              <Molecule id="RR13_RP1_M1" name="A" label="x">
+                <ListOfComponents>
+                  <Component id="RR13_RP1_M1_C1" name="b" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+          <ReactantPattern id="RR13_RP2">
+            <ListOfMolecules>
+              <Molecule id="RR13_RP2_M1" name="B" label="y">
+                <ListOfComponents>
+                  <Component id="RR13_RP2_M1_C1" name="a" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+        </ListOfReactantPatterns>
+        <ListOfProductPatterns>
+          <ProductPattern id="RR13_PP1">
+            <ListOfMolecules>
+              <Molecule id="RR13_PP1_M1" name="A" label="x">
+                <ListOfComponents>
+                  <Component id="RR13_PP1_M1_C1" name="b" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+              <Molecule id="RR13_PP1_M2" name="B" label="y">
+                <ListOfComponents>
+                  <Component id="RR13_PP1_M2_C1" name="a" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+            <ListOfBonds>
+              <Bond id="RR13_PP1_B1" site1="RR13_PP1_M1_C1" site2="RR13_PP1_M2_C1"/>
+            </ListOfBonds>
+          </ProductPattern>
+        </ListOfProductPatterns>
+        <RateLaw id="RR13_RateLaw" type="Function" name="_rateLaw10" totalrate="0">
+          <ListOfArguments>
+            <Argument id="y" type="ObjectReference" value="RR13_RP2_M1"/>
+            <Argument id="x" type="ObjectReference" value="RR13_RP1_M1"/>
+          </ListOfArguments>
+        </RateLaw>
+        <Map>
+          <MapItem sourceID="RR13_RP1_M1" targetID="RR13_PP1_M1"/>
+          <MapItem sourceID="RR13_RP1_M1_C1" targetID="RR13_PP1_M1_C1"/>
+          <MapItem sourceID="RR13_RP2_M1" targetID="RR13_PP1_M2"/>
+          <MapItem sourceID="RR13_RP2_M1_C1" targetID="RR13_PP1_M2_C1"/>
+        </Map>
+        <ListOfOperations>
+          <AddBond site1="RR13_RP1_M1_C1" site2="RR13_RP2_M1_C1"/>
+        </ListOfOperations>
+      </ReactionRule>
     </ListOfReactionRules>
     <ListOfObservables>
       <Observable id="O1" name="SA" type="Molecules" output="1">
@@ -647,17 +871,17 @@
     <ListOfFunctions>
       <Function id="sAB">
         <ListOfArguments>
-          <Argument id="x"/>
-          <Argument id="y"/>
+          <Argument id="p"/>
+          <Argument id="q"/>
         </ListOfArguments>
         <ListOfReferences>
           <Reference name="k" type="Constant"/>
-          <Reference name="x" type="Local"/>
-          <Reference name="y" type="Local"/>
+          <Reference name="p" type="Local"/>
+          <Reference name="q" type="Local"/>
           <Reference name="SA" type="Observable"/>
           <Reference name="SB" type="Observable"/>
         </ListOfReferences>
-        <Expression> (2*k)*(SA(x)+SB(y)) </Expression>
+        <Expression> (2*k)*(SA(p)+SB(q)) </Expression>
       </Function>
       <Function id="eAB">
         <ListOfArguments>
@@ -752,17 +976,42 @@
       </Function>
       <Function id="hDC">
         <ListOfArguments>
-          <Argument id="p"/>
-          <Argument id="z"/>
+          <Argument id="m"/>
+          <Argument id="n"/>
         </ListOfArguments>
         <ListOfReferences>
           <Reference name="k1" type="Constant"/>
-          <Reference name="p" type="Local"/>
-          <Reference name="z" type="Local"/>
+          <Reference name="m" type="Local"/>
+          <Reference name="n" type="Local"/>
           <Reference name="SC" type="Observable"/>
           <Reference name="SD" type="Observable"/>
         </ListOfReferences>
-        <Expression> (k1*(1+SD(p)))*(1+SC(z)) </Expression>
+        <Expression> (k1*(1+SD(m)))*(1+SC(n)) </Expression>
+      </Function>
+      <Function id="mAB">
+        <ListOfArguments>
+          <Argument id="x"/>
+          <Argument id="y"/>
+        </ListOfArguments>
+        <ListOfReferences>
+          <Reference name="k" type="Constant"/>
+          <Reference name="x" type="Local"/>
+          <Reference name="y" type="Local"/>
+          <Reference name="SA" type="Observable"/>
+          <Reference name="SB" type="Observable"/>
+        </ListOfReferences>
+        <Expression> ((k*(1+SA(x)))*(SA/100))*(1+SB(y)) </Expression>
+      </Function>
+      <Function id="mA">
+        <ListOfArguments>
+          <Argument id="x"/>
+        </ListOfArguments>
+        <ListOfReferences>
+          <Reference name="k" type="Constant"/>
+          <Reference name="x" type="Local"/>
+          <Reference name="SA" type="Observable"/>
+        </ListOfReferences>
+        <Expression> k*(SA(x)+(SA/100)) </Expression>
       </Function>
       <Function id="_rateLaw1">
         <ListOfArguments>
@@ -897,6 +1146,59 @@
           <Reference name="x" type="Local"/>
         </ListOfReferences>
         <Expression> fD(x) </Expression>
+      </Function>
+      <Function id="_rateLaw7">
+        <ListOfArguments>
+          <Argument id="y"/>
+          <Argument id="x"/>
+        </ListOfArguments>
+        <ListOfReferences>
+          <Reference name="k" type="Constant"/>
+          <Reference name="fB" type="Function"/>
+          <Reference name="x" type="Local"/>
+          <Reference name="y" type="Local"/>
+          <Reference name="SA" type="Observable"/>
+        </ListOfReferences>
+        <Expression> (k*(SA(x)+(SA/100)))*fB(y) </Expression>
+      </Function>
+      <Function id="_rateLaw8">
+        <ListOfArguments>
+          <Argument id="x"/>
+          <Argument id="y"/>
+        </ListOfArguments>
+        <ListOfReferences>
+          <Reference name="k" type="Constant"/>
+          <Reference name="fB" type="Function"/>
+          <Reference name="x" type="Local"/>
+          <Reference name="y" type="Local"/>
+          <Reference name="SA" type="Observable"/>
+        </ListOfReferences>
+        <Expression> ((k*(1+SA(x)))*(SA/100))*fB(y) </Expression>
+      </Function>
+      <Function id="_rateLaw9">
+        <ListOfArguments>
+          <Argument id="x"/>
+          <Argument id="y"/>
+        </ListOfArguments>
+        <ListOfReferences>
+          <Reference name="mAB" type="Function"/>
+          <Reference name="x" type="Local"/>
+          <Reference name="y" type="Local"/>
+        </ListOfReferences>
+        <Expression> mAB(x,y) </Expression>
+      </Function>
+      <Function id="_rateLaw10">
+        <ListOfArguments>
+          <Argument id="y"/>
+          <Argument id="x"/>
+        </ListOfArguments>
+        <ListOfReferences>
+          <Reference name="fB" type="Function"/>
+          <Reference name="mA" type="Function"/>
+          <Reference name="x" type="Local"/>
+          <Reference name="y" type="Local"/>
+        </ListOfReferences>
+        <Expression> mA(x)*fB(y) </Expression>
       </Function>
     </ListOfFunctions>
   </model>

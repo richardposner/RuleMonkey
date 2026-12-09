@@ -4838,8 +4838,15 @@ struct Engine::Impl {
   // `v`, the value of `rule`'s rate law, or `rule`'s rate-law function `fn`
   // where the law is local; refused unless it is a valid rate.
   double checked_rate(const Rule& rule, double v, const std::string& fn) {
-    if (!valid_rate(v))
-      refuse_rate(rule, fn.empty() ? std::string("rate") : "rate function '" + fn + "'", v);
+    if (!valid_rate(v)) {
+      std::string what = fn.empty() ? std::string("rate") : "rate function '" + fn + "'";
+      // The loader's name for one factor of a rate law it took apart, one
+      // factor per tag (issue #183).
+      if (fn.rfind("__rm_", 0) == 0)
+        what += ", the factor of its rate law that RM reads at one of its tags, since RM "
+                "prices a rate law reading two tags as the product of one factor per tag,";
+      refuse_rate(rule, what, v);
+    }
     return v;
   }
 

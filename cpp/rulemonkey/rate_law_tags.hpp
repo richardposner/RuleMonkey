@@ -8,7 +8,12 @@
 // pattern tag over the reactant's complex (Observable::evaluate).  A rate law
 // may read several tags -- `fA(x)*fB(y)`, which BNG2 writes as one Function
 // of two arguments, a user function `fAB(x,y)`, a FunctionProduct factor
-// `hAB(x,y)` -- and BNG2 binds each where it sits.
+// `hAB(x,y)` -- and BNG2 binds each where it sits.  It binds a called
+// function's arguments by position, except one whose name a call on the way
+// bound already, which keeps that binding (Function::evaluate_local sets
+// each with ParamList::set's no_overwrite, which looks the name up through
+// every enclosing list): inside a rate law of the tags x and y, `fx(y)` for
+// `fx(x)` reads x.  These routines bind the same way.
 //
 // RM prices a local rate law as one factor per reactant pattern, read at one
 // molecule or complex of that pattern's match: a unimolecular rule's
@@ -56,9 +61,11 @@ struct TaggedCall {
 };
 
 // The places `call` reads: those of its arguments its function applies an
-// observable to, directly or through the local functions it calls, each of
-// which binds its own arguments by position.  An argument the function
-// never applies an observable to is not read.
+// observable to, directly or through the local functions it calls, each
+// binding its arguments as BNG2 does.  An argument the function never
+// applies an observable to is not read, and nor is a name a function
+// applies an observable to that is not one of its own arguments, since RM
+// evaluates that observable system-wide (expr::classify_by_tag_application).
 std::set<TagTarget> tags_read(const Model& model, const TaggedCall& call);
 
 // A rate law -- the product of `calls` -- taken apart into one factor per
@@ -66,17 +73,19 @@ std::set<TagTarget> tags_read(const Model& model, const TaggedCall& call);
 struct RateLawFactors {
   struct Factor {
     TagTarget target; // the one place the factor reads; pattern -1 when no part reads any
-    std::string tag;  // the name the parts' calls give that place
+    std::string tag;  // the rule's name for that place, the Argument id that binds it
     // The parts whose product is the factor, each as the function it comes
-    // from writes it, with every argument naming `target` renamed `tag`.
-    // A part that reads no place goes on the first factor.
+    // from writes it, with every argument of that function naming `target`
+    // renamed `tag`.  A part that reads no place goes on the first factor,
+    // and so does a -1 where the signs written on the parts' operands do
+    // not cancel.
     std::vector<expr::ProductFactor> parts;
   };
   std::vector<Factor> factors; // by place, so by reactant pattern
 
   // When the rate law cannot be taken apart into one factor per place: the
-  // two places that would have to share a factor, the names the rate law
-  // gives them, and, if it is one part that reads both, that part's text.
+  // two places that would have to share a factor, the rule's names for
+  // them, and, if it is one part that reads both, that part's text.
   bool separable = true;
   TagTarget first, second;
   std::string first_tag, second_tag;
@@ -84,10 +93,12 @@ struct RateLawFactors {
 };
 
 // The rate law that multiplies `calls` together, taken apart at its `*` and
-// `/`, and inside the local functions it calls, until each part reads one
-// place at most, the parts then grouped by place.  It is separable when every
-// part reads one place at most and no two places it reads lie in one reactant
-// pattern.
+// `/`, and inside the local functions it calls where a part reads two
+// places, down to parts that are no product and read one place at most, the
+// parts then grouped by place.  A unary minus on an operand is taken off it,
+// so that no factor is negative where the rate law is not.  It is separable
+// when every part reads one place at most and no two places it reads lie in
+// one reactant pattern.
 RateLawFactors factor_rate_law(const Model& model, const std::vector<TaggedCall>& calls);
 
 } // namespace rulemonkey

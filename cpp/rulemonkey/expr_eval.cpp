@@ -394,6 +394,31 @@ std::optional<Call> whole_call(const std::string& expr) {
   return Call{s.substr(0, name_end), call_args(s, open, s.size() - 1)};
 }
 
+std::optional<std::string> negated(const std::string& expr) {
+  std::string const s = unwrapped(expr);
+  if (s.empty() || s[0] != '-')
+    return std::nullopt;
+  std::string rest = trimmed(s.substr(1));
+  if (rest.empty())
+    return std::nullopt;
+  size_t end = 0;
+  if (starts_number(rest, 0)) {
+    end = skip_number(rest, 0);
+  } else if (is_name_start(rest[0])) {
+    end = skip_name(rest, 0);
+    if (size_t const open = open_paren_at(rest, end); open != std::string::npos) {
+      size_t const close = matching_paren(rest, open);
+      end = close == std::string::npos ? 0 : close + 1;
+    }
+  } else if (rest[0] == '(') {
+    size_t const close = matching_paren(rest, 0);
+    end = close == std::string::npos ? 0 : close + 1;
+  }
+  if (end == 0 || end != rest.size())
+    return std::nullopt;
+  return rest;
+}
+
 std::vector<Call> calls_in(const std::string& expr) {
   std::vector<Call> out;
   size_t i = 0;

@@ -795,9 +795,17 @@ void record_match_once_slots(const Rule& rule, const std::vector<char>& match_on
 // Written BOTH ways in one function (`O + O(x)`) the observable wants two
 // values out of one eval-layout slot, which RM cannot express.  The tagged
 // reading wins — it is the one that needs the local machinery — and, where
-// `mixed` is given, the model is flagged rather than quietly mis-evaluated.
+// `mixed` is given, the model is flagged rather than quietly mis-evaluated:
+// the observable is recorded with the function, which a message calls
+// `where`, or "function 'NAME'" where that is empty.
+struct MixedScope {
+  std::string observable;
+  std::string function;
+  std::string where;
+};
+
 void split_observable_scope(GlobalFunction& gf, const std::vector<std::string>& referenced,
-                            std::vector<std::string>* mixed) {
+                            std::vector<MixedScope>* mixed, const std::string& where = "") {
   if (!gf.is_local())
     return;
   auto const scoped = expr::classify_by_tag_application(gf.expression_text, gf.argument_names);
@@ -810,7 +818,7 @@ void split_observable_scope(GlobalFunction& gf, const std::vector<std::string>& 
     gf.local_observable_names.push_back(obs_name);
     if (mixed != nullptr &&
         std::find(scoped.bare.begin(), scoped.bare.end(), obs_name) != scoped.bare.end())
-      mixed->push_back("'" + obs_name + "' in function '" + gf.name + "'");
+      mixed->push_back({obs_name, gf.name, where.empty() ? "function '" + gf.name + "'" : where});
   }
 }
 
@@ -823,9 +831,11 @@ std::string unused_symbol(const Model& model, std::string base) {
   return base;
 }
 
-// Add a local function of the one argument `tag` to the model.
+// Add a local function of the one argument `tag` to the model, recording in
+// `mixed` an observable it reads both at the tag and bare, as `where`.
 void add_local_function(Model& model, const std::string& name, const std::string& tag,
-                        const std::string& expression) {
+                        const std::string& expression, std::vector<MixedScope>& mixed,
+                        const std::string& where) {
   GlobalFunction gf;
   gf.name = name;
   gf.expression_text = expression;
@@ -834,9 +844,7 @@ void add_local_function(Model& model, const std::string& name, const std::string
   for (const auto& tok : expr::collect_variables(expression))
     if (model.observable_index.count(tok) != 0U)
       referenced.push_back(tok);
-  // Each part is a span of one function as the model writes it, so a scope
-  // mixed in a part was flagged on that function already.
-  split_observable_scope(gf, referenced, nullptr);
+  split_observable_scope(gf, referenced, &mixed, where);
   model.function_index[name] = static_cast<int>(model.functions.size());
   model.functions.push_back(std::move(gf));
 }
@@ -873,9 +881,19 @@ std::string describe_tag(const Rule& rule, const Model& model, const TagTarget& 
 // FunctionProduct of the two, and one place, a FunctionProduct whose factors
 // both read the same molecule among them, a Function of one.  A rate law that
 // cannot be taken apart so is refused, and keeps the reading it had.
+// What taking rate laws apart leaves for the rest of the load to report: the
+// rate laws refused, the observables a function made for a factor reads both
+// at its tag and bare, and the functions a rate law taken apart called,
+// which the engine evaluates only if something else still calls them.
+struct RateLawRewrites {
+  std::vector<UnsupportedFeature> refused;
+  std::vector<MixedScope> mixed;
+  std::set<std::string> replaced;
+};
+
 void take_rate_law_apart(Rule& rule, const std::vector<TaggedCall>& calls,
                          const std::string& rl_type, Model& model, int& local_arg_rp_idx,
-                         std::vector<UnsupportedFeature>& refused) {
+                         RateLawRewrites& rewrites) {
   int const n_rp = static_cast<int>(rule.reactant_pattern_starts.size());
   // A local rate law on three or more reactant patterns is refused by the
   // engine (nary_shape_supported).
@@ -911,9 +929,13 @@ void take_rate_law_apart(Rule& rule, const std::vector<TaggedCall>& calls,
            "places are in different reactant patterns. Pass --ignore-unsupported to run "
            "anyway, with the rate law read at one molecule, at a rate BNG2 does not give "
            "the rule.";
-    refused.push_back({Severity::Error, "RateLaw@type=" + rl_type, msg});
+    rewrites.refused.push_back({Severity::Error, "RateLaw@type=" + rl_type, msg});
     return;
   }
+  for (const auto& c : calls)
+    rewrites.replaced.insert(c.function);
+  std::string const where =
+      "the rate law of rule '" + rule.id + "' (" + rule.name + "), as RM takes it apart,";
 
   // Each factor becomes a function of its place's tag.  A part that is a
   // call of an observable or of a function goes into it as written, and so
@@ -941,7 +963,7 @@ void take_rate_law_apart(Rule& rule, const std::vector<TaggedCall>& calls,
       if (!as_written) {
         std::string const name =
             unused_symbol(model, "__rm_" + id + "_part" + std::to_string(++n_parts));
-        add_local_function(model, name, f.tag, part.text);
+        add_local_function(model, name, f.tag, part.text, rewrites.mixed, where);
         term = name + "(" + f.tag + ")";
       }
       std::string& side = part.divides ? den : num;
@@ -952,7 +974,7 @@ void take_rate_law_apart(Rule& rule, const std::vector<TaggedCall>& calls,
       expression.insert(0, "(").append(")/(").append(den).append(")");
     std::string const name = unused_symbol(
         model, "__rm_" + id + "_rp" + std::to_string(std::max(f.target.pattern, 0) + 1));
-    add_local_function(model, name, f.tag, expression);
+    add_local_function(model, name, f.tag, expression, rewrites.mixed, where);
     names.push_back(name);
   }
 
@@ -2630,7 +2652,7 @@ Model load_model(const std::string& xml_path,
   // ---- 5. Functions ----
   // Observables a local function references both tagged and bare — RM
   // resolves them as tagged and warns (see the split below).
-  std::vector<std::string> mixed_scope_observables;
+  std::vector<MixedScope> mixed_scope_observables;
   auto* func_list = find_child(*model_node, "ListOfFunctions");
   if (func_list) {
     for (auto& fn : func_list->children) {
@@ -2784,7 +2806,7 @@ Model load_model(const std::string& xml_path,
   // the exact path whose rate stays bounded, surfaced as warnings.
   std::vector<ArrheniusRefusal> refused_arrhenius;
   // Local rate laws RM cannot read each tag of where it sits (issue #183).
-  std::vector<UnsupportedFeature> refused_rate_laws;
+  RateLawRewrites rate_law_rewrites;
   std::vector<ArrheniusRefusal> slow_arrhenius;
   // The exact Arrhenius path reads molecules through these names whether or
   // not the model has energy patterns (an Arrhenius rule may carry only
@@ -3527,7 +3549,7 @@ Model load_model(const std::string& xml_path,
 
         // A rate law that reads tags in more than one place, taken apart
         // into one factor per place, or refused (issue #183).
-        take_rate_law_apart(rule, calls, rl_type, model, local_arg_rp_idx, refused_rate_laws);
+        take_rate_law_apart(rule, calls, rl_type, model, local_arg_rp_idx, rate_law_rewrites);
 
         // NFsim DOR1 — a bimolecular rule with ONE tagged reactant, e.g.
         //   R: S(s~0) + E()%x -> S(s~1) + E()%x   lf(x)
@@ -3999,8 +4021,8 @@ Model load_model(const std::string& xml_path,
                "be silently dropped. Pass --ignore-unsupported to run anyway without that "
                "rule."});
     // A local rate law whose tags RM cannot read where they sit (#183).
-    unsupported_out->insert(unsupported_out->end(), refused_rate_laws.begin(),
-                            refused_rate_laws.end());
+    unsupported_out->insert(unsupported_out->end(), rate_law_rewrites.refused.begin(),
+                            rate_law_rewrites.refused.end());
     // MatchOnce on a transformed reactant a complex can hold twice (#153).
     BondGraph const bond_graph = model_bond_graph(model);
     for (const auto& slot : model.match_once_slots) {
@@ -4022,14 +4044,44 @@ Model load_model(const std::string& xml_path,
                "any molecule of the pattern the rule changes or its rate law tags. Pass "
                "--ignore-unsupported to run anyway, counting each placement."});
     }
-    for (const auto& what : mixed_scope_observables)
+    // A function that only rate laws RM took apart called is no longer
+    // evaluated, and its observables are read in the functions made for the
+    // factors, flagged on their own (issue #183).
+    // The functions `roots` call, themselves included, through every call.
+    auto const called_from = [&model](std::vector<std::string> todo) {
+      std::set<std::string> out;
+      while (!todo.empty()) {
+        std::string const name = todo.back();
+        todo.pop_back();
+        auto const it = model.function_index.find(name);
+        if (it == model.function_index.end() || !out.insert(name).second)
+          continue;
+        for (const auto& c : expr::calls_in(model.functions[it->second].expression_text))
+          todo.push_back(c.name);
+      }
+      return out;
+    };
+    std::vector<std::string> rate_law_functions;
+    for (const auto& r : model.rules)
+      for (const auto* fn : {&r.rate_law.function_name, &r.rate_law.function_name_b})
+        if (!fn->empty())
+          rate_law_functions.push_back(*fn);
+    std::set<std::string> const evaluated = called_from(rate_law_functions);
+    std::set<std::string> const replaced =
+        called_from({rate_law_rewrites.replaced.begin(), rate_law_rewrites.replaced.end()});
+    mixed_scope_observables.insert(mixed_scope_observables.end(), rate_law_rewrites.mixed.begin(),
+                                   rate_law_rewrites.mixed.end());
+    for (const auto& mixed : mixed_scope_observables) {
+      if (replaced.count(mixed.function) != 0U && evaluated.count(mixed.function) == 0U)
+        continue;
       unsupported_out->push_back(
           {Severity::Warn, "Function/Expression",
-           "Observable " + what +
+           "Observable '" + mixed.observable + "' in " + mixed.where +
                " is referenced both applied to the function's tag and bare, i.e. "
                "at local and at global scope in one expression. RM evaluates it "
                "at local scope throughout; the bare reference reads the local "
                "value rather than the system-wide count."});
+    }
     // ERROR-level: a negative Michaelis constant (issue #46).  The law's
     // sFree is the positive root of a quadratic whose discriminant is
     // (S-Km-E)^2 + 4*Km*S; with Km < 0 that can go negative, and where it

@@ -24,8 +24,9 @@
 //        - the `ln` alias is natural log
 //
 //   3. The rate-law scanners of issue #183 -- expr::split_product,
-//      expr::whole_call, expr::calls_in, expr::rename_call_args -- which
-//      take a local rate law apart into one factor per tag at load.
+//      expr::negated, expr::whole_call, expr::calls_in,
+//      expr::rename_call_args -- which take a local rate law apart into one
+//      factor per tag at load.
 
 #include "expr_eval.hpp"
 
@@ -261,8 +262,29 @@ void expect_split_keeps_value(const std::string& expr) {
             std::to_string(parts));
 }
 
+// negated(expr) gives `want`, and -(want) evaluates to what `expr` does,
+// with a and b bound.
+void expect_negated(const std::string& expr, const std::string& want) {
+  auto const got = rulemonkey::expr::negated(expr);
+  check(got && *got == want,
+        "negated(" + expr + ") = " + (got ? *got : std::string("nothing")) + ", expected " + want);
+  if (!got)
+    return;
+  bngsim::ExprTkEvaluator ev;
+  double a = 1.7;
+  double b = -0.6;
+  ev.define_variable("a", &a);
+  ev.define_variable("b", &b);
+  double const whole = ev.evaluate(ev.compile(expr));
+  double const minus = ev.evaluate(ev.compile("-(" + *got + ")"));
+  check(std::abs(whole - minus) <= 1e-12 * std::max(1.0, std::abs(whole)),
+        "negated keeps the value of " + expr + ": " + std::to_string(whole) + " vs " +
+            std::to_string(minus));
+}
+
 void test_rate_law_scanners() {
   using rulemonkey::expr::calls_in;
+  using rulemonkey::expr::negated;
   using rulemonkey::expr::rename_call_args;
   using rulemonkey::expr::whole_call;
 
@@ -291,6 +313,20 @@ void test_rate_law_scanners() {
   for (const char* e : {"a*b/c", "a/b*c", "a/(b*c)", "-a*b/-c", "(a*b)/(c*a)", "a*b+c", "a*b^2",
                         "a*-b^2", "2e-1*a/b", "a*b>c", "a/b/c"})
     expect_split_keeps_value(e);
+
+  // negated: a unary minus on one primary, the expression's enclosing
+  // parentheses removed.
+  expect_negated("-a", "a");
+  expect_negated(" (-(a+b)) ", "(a+b)");
+  expect_negated("- a ", "a");
+  expect_negated("-2e-3", "2e-3");
+  expect_negated("-(-a)", "(-a)");
+  expect_negated("-max(a, b)", "max(a, b)");
+  // Nothing where the minus covers less than the whole expression, or is no
+  // unary minus.  ExprTk reads -a^2 as -(a^2), so a^2's base is no operand.
+  for (const char* e : {"-a*b", "-a+b", "-a^2", "-(a)^2", "-2^2", "-max(a, b)*b", "(-a)*b", "a",
+                        "--a", "-", "-(a", "a-b"})
+    check(!negated(e), std::string("negated(") + e + ") is nothing");
 
   // whole_call: one call covering all of the expression.
   auto const f = whole_call(" (f(x, y)) ");

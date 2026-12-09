@@ -12,18 +12,32 @@
 //
 //   * the exact set of rules local_two_tags_model.xml refuses (its header
 //     comment gives the shape of each), the element each refusal names, and
-//     that each message names both tags where they sit, and the span of the
-//     rate law that reads both where there is one;
+//     that each message names both tags where they sit, by the rule's names
+//     for them, and the span of the rate law that reads both, as written,
+//     where there is one;
+//   * which of the fixture's rules that read an observable both at a tag and
+//     bare are warned (#38): those whose mixed reading RM still evaluates,
+//     and not those whose rate law RM took apart so that the bare reading
+//     is a part of its own;
 //   * that the refused model still runs, for --ignore-unsupported;
 //   * that the oracle model, every rate law of which RM takes apart, loads
-//     with no error, and that the functions RM adds for the factors are not
-//     among the model's global functions.
+//     with no error or warning, and that the functions RM adds for the
+//     factors are not among the model's global functions;
+//   * that a factor that goes negative stops the run with a message that
+//     says what the function it names is, and that a rate law whose signs
+//     do not cancel, `(-fA17(x))*fB17(y)` in place of the oracle model's
+//     `(-fA17(x))*(-fB17(y))`, stops it too, as any negative rate does,
+//     rather than running at the rate's magnitude.
 
 #include "rulemonkey/simulator.hpp"
 
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
 #include <map>
+#include <set>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -77,7 +91,7 @@ const std::map<std::string, std::string> kRefused = {
 // What each message says the rate law reads, after "reads ".
 const std::map<std::string, std::string> kReads = {
     {"sum_ab", "the tag x on A in reactant pattern 1 and the tag y on B in reactant pattern 2, "
-               "both in SA(x)+SB(y)."},
+               "both in SA(p)+SB(q)."},
     {"sum_inline", "the tag x on A in reactant pattern 1 and the tag y on B in reactant "
                    "pattern 2, both in fA(x)+fB(y)."},
     {"exp_ab", "the tag x on A in reactant pattern 1 and the tag y on B in reactant pattern 2, "
@@ -120,6 +134,30 @@ void test_refused(const std::string& xml) {
           rule + ": message says how to run anyway");
   }
 
+  // The observables read both at a tag and bare, by where each warning
+  // says the mixed reading is: function 'mA', which RM still evaluates as
+  // the factor of mixed_shared's x, and the part of mixed_part's rate law
+  // that reads x.  split_bare and split_user read SA bare in a part of its
+  // own, so the functions that mix the two, which RM no longer evaluates,
+  // are not warned.
+  std::set<std::string> mixed;
+  for (const auto& f : sim.unsupported_features()) {
+    if (f.severity != rulemonkey::Severity::Warn ||
+        f.feature.find("is referenced both applied to the function's tag and bare") ==
+            std::string::npos)
+      continue;
+    check(f.element == "Function/Expression", "mixed-scope element: " + f.element);
+    if (f.feature.find("Observable 'SA' in function 'mA' is") != std::string::npos)
+      mixed.insert("mA");
+    else if (f.feature.find("Observable 'SA' in the rate law of rule '") != std::string::npos &&
+             f.feature.find("' (mixed_part), as RM takes it apart, is") != std::string::npos)
+      mixed.insert("mixed_part");
+    else
+      check(false, "unexpected mixed-scope warning: " + f.feature);
+  }
+  check(mixed == std::set<std::string>{"mA", "mixed_part"},
+        "mixed-scope warnings for mA and mixed_part");
+
   // Under --ignore-unsupported the refused rules run with the reading RM
   // gave them before; the run has to complete.
   auto const result = sim.run({0.0, 10.0, 2}, /*seed=*/1);
@@ -127,25 +165,80 @@ void test_refused(const std::string& xml) {
 }
 
 void test_oracle_model_loads(const std::string& xml) {
-  rulemonkey::RuleMonkeySimulator const sim(xml);
+  rulemonkey::RuleMonkeySimulator sim(xml);
+  // No warning either: P18 reads SA18 at its tag and bare, which the
+  // function BNG2 writes for its rate law mixes, but RM reads the bare one
+  // in a part of its own.
   for (const auto& f : sim.unsupported_features())
-    check(f.severity != rulemonkey::Severity::Error,
-          "local_two_tags oracle model loads with no error: " + f.feature);
+    check(false, "local_two_tags oracle model loads with no error or warning: " + f.feature);
   for (const auto& name : sim.function_names())
     check(name.rfind("__rm_", 0) != 0,
           "a function RM adds for a factor is not a global function: " + name);
+
+  // k < 0 makes R1's factor at x, k*(1+SA1(x)), negative.  The run stops
+  // at t=0 on R1, the first rule, naming the function RM made for that
+  // factor, which the message has to explain.
+  sim.set_param("k", -1e-4);
+  std::string err;
+  try {
+    sim.run({0.0, 1.0, 1}, /*seed=*/1);
+  } catch (const std::runtime_error& e) {
+    err = e.what();
+  }
+  check(err.find("rule 'RR1' (R1): rate function '__rm_RR1_") != std::string::npos,
+        "a negative factor names the function RM made for it: " + err);
+  check(err.find(", the factor of its rate law that RM reads at one of its tags, since RM "
+                 "prices a rate law reading two tags as the product of one factor per tag,") !=
+            std::string::npos,
+        "a negative factor's message says what the function is: " + err);
+}
+
+// The text of the file at `path`; empty if it cannot be read.
+std::string read_file(const std::string& path) {
+  std::ifstream const f(path);
+  std::stringstream ss;
+  ss << f.rdbuf();
+  return ss.str();
+}
+
+void test_negative_rate_law(const std::string& oracle_xml, const std::string& scratch) {
+  std::string xml = read_file(oracle_xml);
+  std::string const law = "(-fA17(x))*(-fB17(y))";
+  auto const at = xml.find(law);
+  check(at != std::string::npos && xml.find(law, at + 1) == std::string::npos,
+        "the oracle model writes R17's rate law once, as " + law);
+  if (at == std::string::npos)
+    return;
+  xml.replace(at, law.size(), "(-fA17(x))*fB17(y)");
+  {
+    std::ofstream out(scratch);
+    out << xml;
+  }
+  rulemonkey::RuleMonkeySimulator sim(scratch);
+  std::string err;
+  try {
+    sim.run({0.0, 1.0, 1}, /*seed=*/1);
+  } catch (const std::runtime_error& e) {
+    err = e.what();
+  }
+  check(err.find("(R17): rate function '__rm_") != std::string::npos &&
+            err.find("a rate must be a finite, non-negative number") != std::string::npos,
+        "a rate law negative overall stops the run: " + (err.empty() ? "it ran" : err));
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 3) {
-    std::fprintf(stderr, "usage: %s local_two_tags_model.xml bng_oracle/xml/local_two_tags.xml\n",
+  if (argc != 4) {
+    std::fprintf(stderr,
+                 "usage: %s local_two_tags_model.xml bng_oracle/xml/local_two_tags.xml "
+                 "scratch.xml\n",
                  argv[0]);
     return 2;
   }
   test_refused(argv[1]);
   test_oracle_model_loads(argv[2]);
+  test_negative_rate_law(argv[2], argv[3]);
   if (g_failures > 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

@@ -1,6 +1,7 @@
 #include "rate_law_tags.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 
@@ -8,12 +9,34 @@ namespace rulemonkey {
 
 namespace {
 
-// What each name a function's expression gives an argument names.
-using Env = std::map<std::string, TagTarget>;
-
 // Deeper than any chain of local functions a model writes; a chain that goes
 // on is a reference cycle, which the engine refuses at init.
 constexpr int kMaxDepth = 64;
+
+// Where a function's expression is read, what its names mean.  `names` holds
+// every name a call on the way there bound, with the place it names, or
+// nothing for a name bound to something that is not a tag.  `own` holds the
+// function's own arguments: RM evaluates an observable at a tag only where it
+// is applied to one of them (expr::classify_by_tag_application), so only
+// those read a place.
+struct Scope {
+  std::map<std::string, std::optional<TagTarget>> names;
+  std::set<std::string> own;
+
+  // The function's own arguments that name a place, with that place.
+  std::map<std::string, TagTarget> places() const {
+    std::map<std::string, TagTarget> out;
+    for (const auto& n : own) {
+      auto const it = names.find(n);
+      if (it == names.end())
+        continue;
+      const std::optional<TagTarget>& target = it->second;
+      if (target.has_value())
+        out[n] = *target;
+    }
+    return out;
+  }
+};
 
 const GlobalFunction* local_function(const Model& model, const std::string& name) {
   auto const it = model.function_index.find(name);
@@ -23,146 +46,171 @@ const GlobalFunction* local_function(const Model& model, const std::string& name
   return gf.is_local() ? &gf : nullptr;
 }
 
-// What `gf` calls each of its arguments, given the arguments a call passes it
-// in the caller's names, by position.
-Env callee_env(const GlobalFunction& gf, const std::vector<std::string>& args, const Env& env) {
-  Env sub;
-  for (std::size_t k = 0; k < gf.argument_names.size() && k < args.size(); ++k) {
-    auto const it = env.find(args[k]);
-    if (it != env.end())
-      sub[gf.argument_names[k]] = it->second;
+// The scope `gf`'s expression is read in when `scope` calls it with `args`.
+// BNG2 (Function::evaluate_local) makes a child of the caller's ParamList and
+// sets each argument there by position with no_overwrite, and
+// ParamList::set looks the name up through every enclosing list first: an
+// argument whose name a call on the way bound already keeps that binding,
+// and the value passed for it is dropped.  So `fx(x)*fx(y)` read inside a
+// rate law of the tags x and y reads fx at x both times.
+Scope callee_scope(const GlobalFunction& gf, const std::vector<std::string>& args,
+                   const Scope& scope) {
+  Scope sub;
+  sub.names = scope.names;
+  for (std::size_t k = 0; k < gf.argument_names.size(); ++k) {
+    const std::string& name = gf.argument_names[k];
+    sub.own.insert(name);
+    if (scope.names.count(name) != 0U)
+      continue;
+    std::optional<TagTarget> value;
+    if (k < args.size()) {
+      auto const it = scope.names.find(args[k]);
+      if (it != scope.names.end())
+        value = it->second;
+    }
+    sub.names[name] = value;
   }
   return sub;
 }
 
-void collect_reads(const Model& model, const std::string& text, const Env& env, int depth,
+void collect_reads(const Model& model, const std::string& text, const Scope& scope, int depth,
                    std::set<TagTarget>& out) {
+  auto const places = scope.places();
   for (const auto& call : expr::calls_in(text)) {
     if (model.observable_index.count(call.name) != 0U) {
       for (const auto& a : call.args) {
-        auto const it = env.find(a);
-        if (it != env.end())
+        auto const it = places.find(a);
+        if (it != places.end())
           out.insert(it->second);
       }
     } else if (const GlobalFunction* gf = local_function(model, call.name);
                gf != nullptr && depth < kMaxDepth) {
-      collect_reads(model, gf->expression_text, callee_env(*gf, call.args, env), depth + 1, out);
+      collect_reads(model, gf->expression_text, callee_scope(*gf, call.args, scope), depth + 1,
+                    out);
     }
   }
 }
 
-std::set<TagTarget> reads(const Model& model, const std::string& text, const Env& env, int depth) {
+std::set<TagTarget> reads(const Model& model, const std::string& text, const Scope& scope,
+                          int depth) {
   std::set<TagTarget> out;
-  collect_reads(model, text, env, depth, out);
+  collect_reads(model, text, scope, depth, out);
   return out;
 }
 
-// A name `env` gives `target`, the first in name order.
-std::string name_of(const Env& env, const TagTarget& target) {
-  for (const auto& [name, t] : env)
-    if (t == target)
-      return name;
-  return "";
-}
-
-// The text a call makes when its function's arguments are passed under the
-// function's own names: `f(x,y)` for f(x,y).
-std::string call_text(const Model& model, const TaggedCall& call, Env& env) {
-  auto const it = model.function_index.find(call.function);
-  std::string text = call.function + "(";
-  if (it != model.function_index.end()) {
-    const GlobalFunction& gf = model.functions[it->second];
-    for (std::size_t k = 0; k < gf.argument_names.size(); ++k) {
-      const std::string& name = gf.argument_names[k];
-      text += (k > 0 ? "," : "") + name;
-      auto const bound = call.args.find(name);
-      if (bound != call.args.end())
-        env[name] = bound->second;
-    }
+// The scope a rate law's call is read in, and its text: `F(a,b)` for F of
+// the arguments a and b, which BNG2 lists by those names.
+std::pair<Scope, std::string> top_level(const Model& model, const TaggedCall& call) {
+  Scope scope;
+  for (const auto& [name, target] : call.args) {
+    scope.names[name] = target;
+    scope.own.insert(name);
   }
-  return text + ")";
+  std::string text = call.function + "(";
+  auto const it = model.function_index.find(call.function);
+  if (it != model.function_index.end()) {
+    const auto& names = model.functions[it->second].argument_names;
+    for (std::size_t k = 0; k < names.size(); ++k)
+      text += (k > 0 ? "," : "") + names[k];
+  }
+  return {std::move(scope), text + ")"};
 }
 
 struct Part {
   std::string text;
   bool divides = false;
-  Env env;
+  std::map<std::string, TagTarget> places; // own arguments naming a place
   std::set<TagTarget> reads;
 };
 
 class Splitter {
 public:
-  Splitter(const Model& model, RateLawFactors& out) : model_(&model), out_(&out) {}
+  Splitter(const Model& model, std::map<TagTarget, std::string> rule_names, RateLawFactors& out)
+      : model_(&model), rule_names_(std::move(rule_names)), out_(&out) {}
 
-  // Take `text` apart until each part reads one place at most.  False, with
-  // `out_` saying why, when a part that reads two cannot be taken apart.
-  bool split(const std::string& text, const Env& env, bool divides, int depth) {
-    std::set<TagTarget> r = reads(*model_, text, env, depth);
-    if (r.size() <= 1) {
-      parts.push_back({text, divides, env, std::move(r)});
-      return true;
+  // Take `text` apart at its `*` and `/`, and inside the local functions it
+  // calls where one part reads two places, down to parts that are not a
+  // product and read one place at most.  False, with `out_` saying why, when
+  // a part that reads two cannot be taken apart.
+  bool split(const std::string& text, const Scope& scope, bool divides, int depth) {
+    std::string t = text;
+    // A sign written on an operand is the rate law's, not the factor's: a
+    // law that is not negative may have negative operands, `-k*f(x)*-g(y)`.
+    while (auto inner = expr::negated(t)) {
+      t = *inner;
+      negative = !negative;
     }
-    auto const factors = expr::split_product(text);
+    auto const factors = expr::split_product(t);
     if (factors.size() > 1)
       return std::all_of(factors.begin(), factors.end(), [&](const expr::ProductFactor& f) {
-        return split(f.text, env, divides != f.divides, depth);
+        return split(f.text, scope, divides != f.divides, depth);
       });
-    if (auto const call = expr::whole_call(text); call && depth < kMaxDepth) {
+    std::set<TagTarget> r = reads(*model_, t, scope, depth);
+    if (r.size() <= 1) {
+      parts.push_back({t, divides, scope.places(), std::move(r)});
+      return true;
+    }
+    if (auto const call = expr::whole_call(t); call && depth < kMaxDepth) {
       if (const GlobalFunction* gf = local_function(*model_, call->name))
-        return split(gf->expression_text, callee_env(*gf, call->args, env), divides, depth + 1);
+        return split(gf->expression_text, callee_scope(*gf, call->args, scope), divides, depth + 1);
     }
     auto it = r.begin();
     out_->separable = false;
     out_->first = *it;
     out_->second = *++it;
-    out_->first_tag = name_of(env, out_->first);
-    out_->second_tag = name_of(env, out_->second);
+    out_->first_tag = rule_name(out_->first);
+    out_->second_tag = rule_name(out_->second);
     out_->unseparable_part = factors.front().text;
     return false;
   }
 
+  // The rule's name for `t`: the id of the Argument that binds it.
+  std::string rule_name(const TagTarget& t) const {
+    auto const it = rule_names_.find(t);
+    return it == rule_names_.end() ? "?" : it->second;
+  }
+
   std::vector<Part> parts;
+  bool negative = false;
 
 private:
   const Model* model_;
+  std::map<TagTarget, std::string> rule_names_;
   RateLawFactors* out_;
 };
 
 } // namespace
 
 std::set<TagTarget> tags_read(const Model& model, const TaggedCall& call) {
-  Env env;
-  std::string const text = call_text(model, call, env);
-  return reads(model, text, env, 0);
+  auto const [scope, text] = top_level(model, call);
+  return reads(model, text, scope, 0);
 }
 
 RateLawFactors factor_rate_law(const Model& model, const std::vector<TaggedCall>& calls) {
   RateLawFactors out;
-  Splitter splitter(model, out);
+  // Each place by the first name the rate law's Arguments give it.
+  std::map<TagTarget, std::string> rule_names;
+  for (const auto& call : calls)
+    for (const auto& [name, target] : call.args)
+      rule_names.emplace(target, name);
+  Splitter splitter(model, rule_names, out);
   for (const auto& call : calls) {
-    Env env;
-    std::string const text = call_text(model, call, env);
-    if (!splitter.split(text, env, false, 0))
+    auto const [scope, text] = top_level(model, call);
+    if (!splitter.split(text, scope, false, 0))
       return out;
   }
 
-  // Each place's factor, in place order; a place's name is the first name a
-  // part reading it gives it.
+  // One factor per place, in place order, named as the rule names the place.
   std::map<TagTarget, std::size_t> factor_of;
-  for (const auto& p : splitter.parts) {
-    if (p.reads.empty())
-      continue;
-    TagTarget const t = *p.reads.begin();
-    if (factor_of.count(t) == 0U) {
-      factor_of[t] = 0;
-      RateLawFactors::Factor f;
-      f.target = t;
-      f.tag = name_of(p.env, t);
-      out.factors.push_back(std::move(f));
-    }
+  for (const auto& p : splitter.parts)
+    for (const auto& t : p.reads)
+      factor_of.emplace(t, 0);
+  for (const auto& entry : factor_of) {
+    RateLawFactors::Factor f;
+    f.target = entry.first;
+    f.tag = splitter.rule_name(entry.first);
+    out.factors.push_back(std::move(f));
   }
-  std::sort(out.factors.begin(), out.factors.end(),
-            [](const auto& a, const auto& b) { return a.target < b.target; });
   for (std::size_t i = 0; i < out.factors.size(); ++i) {
     factor_of[out.factors[i].target] = i;
     if (i > 0 && out.factors[i].target.pattern == out.factors[i - 1].target.pattern) {
@@ -176,30 +224,32 @@ RateLawFactors factor_rate_law(const Model& model, const std::vector<TaggedCall>
     }
   }
   if (out.factors.empty()) {
+    // No part reads a place: one factor, of the first name the rate law has.
     RateLawFactors::Factor f;
-    for (const auto& p : splitter.parts)
-      for (const auto& [name, t] : p.env)
-        if (f.tag.empty())
-          f.tag = name;
+    if (!rule_names.empty())
+      f.tag = rule_names.begin()->second;
     out.factors.push_back(std::move(f));
   }
 
-  // Each part on its place's factor, written with the factor's name for the
-  // place.  Only the arguments of observables and local functions name a
-  // place; the arguments of a built-in are expressions.
+  // Each part on its place's factor, with the names its function gives that
+  // place written as the factor's.  Only the arguments of observables and
+  // local functions name a place; the arguments of a built-in are
+  // expressions.
   auto const names_places = [&model](const std::string& name) {
     return model.observable_index.count(name) != 0U || local_function(model, name) != nullptr;
   };
   for (const auto& p : splitter.parts) {
     RateLawFactors::Factor& f = out.factors[p.reads.empty() ? 0 : factor_of.at(*p.reads.begin())];
     std::unordered_map<std::string, std::string> rename;
-    for (const auto& [name, t] : p.env)
+    for (const auto& [name, t] : p.places)
       if (t == f.target && name != f.tag)
         rename[name] = f.tag;
     f.parts.push_back(
         {rename.empty() ? p.text : expr::rename_call_args(p.text, names_places, rename),
          p.divides});
   }
+  if (splitter.negative)
+    out.factors.front().parts.push_back({"-1", false});
   return out;
 }
 

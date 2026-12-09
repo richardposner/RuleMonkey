@@ -195,6 +195,11 @@ The runtime severity model is two-level:
     observable used *both ways inside one function* (`O + O(x)`) cannot be
     represented — RM holds one value slot per observable — so RM resolves
     it at local scope and emits a load-time warning naming the function.
+    A rate law that reads two tags is taken apart first (see "A rate law
+    that reads two tags" below), so where its bare reading is a part of
+    its own, as in `k*(1+O(x))*(O/1000)*fB(y)`, that part reads `O`
+    system-wide, as BNG2 does, and nothing is warned; a part that still
+    reads `O` both ways is warned, naming the rule.
     The **pinned NFsim release gets the scope right but never refreshes**:
     its initial slope matches the true bare-observable value and then the
     whole run proceeds at that t=0 value. `ft_local_fcn_mixed_scope` is
@@ -268,13 +273,20 @@ The runtime severity model is two-level:
     law where it sits: `fA(x)*fB(y)`, a function `fAB(x,y)` of both, and
     `FunctionProduct("hAB(x,y)","fB(y)")` all read `x` at the `A` and `y`
     at the `B` (issue #183). RM takes such a rate law apart at load into
-    one factor for each place it reads, through the functions it calls,
-    each argument bound by position, and splitting at `*` and `/`. A
+    one factor for each place it reads, splitting at `*` and `/` and
+    through the functions it calls, and taking a unary minus off an
+    operand, so that no factor is negative where the rate law is not. It
+    binds a called function's arguments as BNG2 does
+    (`Function::evaluate_local`): by position, except one whose name a
+    call on the way bound already, which keeps that binding. In a rate law
+    of the tags `x` and `y`, `fx(x)*fx(y)` reads `fx` at `x` twice. A
     factor on each reactant runs as this `FunctionProduct`; a
     `FunctionProduct` whose two factors both read one reactant, or one
     molecule of a unimolecular rule, runs as a single local `Function` of
     their product. A rate law that cannot be taken apart so is refused:
-    see "Tier-0 refusals" below.
+    see "Tier-0 refusals" below. A factor that goes negative at run time
+    stops the run, as any negative rate does, with a message naming the
+    function RM made for it (`__rm_<rule>_rp<N>`).
 - **`MM(kcat, Km)`** — Michaelis-Menten via NFsim's QSS formula:
   `sFree = 0.5·((S − Km − E) + √((S − Km − E)² + 4·Km·S))`,
   `a = kcat·sFree·E/(Km + sFree)`. Mirrors `MMRxnClass::update_a` in

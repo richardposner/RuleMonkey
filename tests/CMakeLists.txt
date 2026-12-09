@@ -884,7 +884,9 @@ add_test(
 
 # A local rate law that reads two tags (issue #183): the shapes RM cannot
 # take apart into one factor per reactant pattern are refused at load, and
-# the oracle model, whose every rate law RM takes apart, loads clean.  The
+# the oracle model, whose every rate law RM takes apart, loads clean; a
+# factor that goes negative, or a law whose signs do not cancel, stops the
+# run (a scratch copy of the oracle XML is edited for the second).  The
 # rates of the shapes RM runs are pinned against BNG2 by the local_two_tags
 # model in the BNG2-oracle suite.
 add_executable(local_two_tags_test cpp/local_two_tags_test.cpp)
@@ -895,6 +897,7 @@ add_test(
     COMMAND local_two_tags_test
         ${_rulemonkey_test_dir}/cpp/local_two_tags_model.xml
         ${_rulemonkey_test_dir}/bng_oracle/xml/local_two_tags.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/local_two_tags_scratch.xml
 )
 
 # block_same_complex_binding = false (CLI -no-bscb) is deprecated and goes in

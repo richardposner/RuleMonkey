@@ -152,6 +152,13 @@ struct Call {
 // `f(x)*g(y)` included.  `f()` has no arguments.
 std::optional<Call> whole_call(const std::string& expr);
 
+// The operand of `expr` when `expr`, once the parentheses that enclose all
+// of it are removed, is a unary minus applied to one primary: a number, a
+// name, a call, or an expression in parentheses.  `-k` gives k and
+// `(-(a+b))` gives (a+b).  Nothing for anything else: `-a*b`, `-a+b`, and
+// `-a^2`, which ExprTk reads as -(a^2), though the primary is a^2's base.
+std::optional<std::string> negated(const std::string& expr);
+
 // Every call in `expr`, a call inside another's arguments included, in the
 // order they open: `exp(SA(x))*f(y)` gives exp, SA and f.  Numeric literals
 // are read whole, so the exponent of `2e3(` is no call of `e3`.

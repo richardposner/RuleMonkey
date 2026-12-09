@@ -24,7 +24,8 @@
 #       k with the swap undone, 3k or 2k read at one molecule.
 #   P3  FunctionProduct("h3(x,y)","fB3(y)"): a factor that reads both
 #       reactants, and divides by 2.  4k; k or 2k as 3.14.0 read it, by the
-#       order BNG2 wrote h3's arguments in.
+#       order BNG2 wrote h3's arguments in.  h3 calls its arguments u and v,
+#       so the factor on B3 reads it as v in one part and y in the other.
 #   P4  FunctionProduct("fB4(y)","h4(x,y)"): the same, factors written the
 #       other way round.  4k.
 #   P5  FunctionProduct("fA5(x)","gA5(x)"), B5 untagged: both factors on one
@@ -38,6 +39,27 @@
 #       = k*(1+3*Hc8(x)), so 4k*2 = 8k per pair; 2k at the molecule.
 #   P9  fG9(x,y) reads a bare observable beside the tags: FreeB9, the free B9
 #       left, read system-wide.  4k*FreeB9/1000 per pair.
+#   P13 FunctionProduct("fA13(x)","g13(x,y)"), g13 reading only y: a factor
+#       of two tags that reads one.  4k; 2k read at the A13.
+#   P14 FunctionProduct("g14(x,y)","fB14(y)"), g14 reading only x.  4k.
+#       3.14.0 read each factor at the first Argument BNG2 listed for it, in
+#       hash order, so whichever order BNG2 wrote, it read P13 or P14 at the
+#       wrong molecule unless both orders fell its way.
+#   P15 fx15(x)*fx15(y)/k: one function called at both tags.  BNG2 binds a
+#       called function's arguments by position, except one whose name a
+#       call on the way bound already, which keeps that binding
+#       (Function::evaluate_local sets each with ParamList::set's
+#       no_overwrite, which looks the name up through every enclosing
+#       list).  The rate law binds x, so fx15(y) reads fx15's x at the A15,
+#       as fx15(x) does: k*2 * k*2 / k = 4k per pair, where reading it at
+#       the B15 would give 2k.
+#   P16 G16(x,y), G16(p,q) = k*g16(q), g16(p) = 1+SA16(p): the same through
+#       a function of the tags.  g16's p is G16's, the A16, so G16 reads one
+#       place: 2k per pair, k read at the B16.
+#   P17 -fA17(x)*(-fB17(y)): signs on the operands that cancel.  4k.
+#   P18 k*(1+SA18(x))*(SA18/1000)*fB18(y): SA18 at the tag and bare, the
+#       bare one read system-wide, 1000 throughout.  4k, where reading the
+#       bare one at the A18 gives 4k/1000.
 #   U10 A10%x(s~0) -> A10%x(s~1), FunctionProduct("gU10(x)","hU10(x)"): a
 #       unimolecular FunctionProduct, 2*k1 * 2 = 4*k1 per A10.  Never fired
 #       in 3.14.0.
@@ -83,6 +105,18 @@ begin molecule types
   C11(a)
   A12(c,s~0~1)
   C12(a)
+  A13(b)
+  B13(a)
+  A14(b)
+  B14(a)
+  A15(b)
+  B15(a)
+  A16(b)
+  B16(a)
+  A17(b)
+  B17(a)
+  A18(b)
+  B18(a)
 end molecule types
 
 begin seed species
@@ -107,6 +141,18 @@ begin seed species
   A10(s~0) 1000
   A11(c!1,s~0).C11(a!1) 1000
   A12(c!1,s~0).C12(a!1) 1000
+  A13(b) 1000
+  B13(a) 1000
+  A14(b) 1000
+  B14(a) 1000
+  A15(b) 1000
+  B15(a) 1000
+  A16(b) 1000
+  B16(a) 1000
+  A17(b) 1000
+  B17(a) 1000
+  A18(b) 1000
+  B18(a) 1000
 end seed species
 
 begin observables
@@ -119,6 +165,12 @@ begin observables
   Molecules P7  A7(b!+)
   Molecules P8  C8(b!+)
   Molecules P9  A9(b!+)
+  Molecules P13 A13(b!+)
+  Molecules P14 A14(b!+)
+  Molecules P15 A15(b!+)
+  Molecules P16 A16(b!+)
+  Molecules P17 A17(b!+)
+  Molecules P18 A18(b!+)
   Molecules U10 A10(s~1)
   Molecules U11 A11(s~1)
   Molecules U12 A12(s~1)
@@ -143,15 +195,25 @@ begin observables
   Molecules SA10 A10()
   Molecules SA11 A11()
   Molecules SC12 C12()
+  Molecules SA13 A13()
+  Molecules SB13 B13()
+  Molecules SA14 A14()
+  Molecules SB14 B14()
+  Molecules SA15 A15()
+  Molecules SA16 A16()
+  Molecules SA17 A17()
+  Molecules SB17 B17()
+  Molecules SA18 A18()
+  Molecules SB18 B18()
 end observables
 
 begin functions
   fA1(x) = k*(1+SA1(x))
   fB1(y) = 1+SB1(y)
   q2(p,q) = k*(1+2*SA2(q))*(1+SB2(p))
-  h3(x,y) = k*(1+SA3(x))*(1+SB3(y))/2
+  h3(u,v) = k*(1+SA3(u))*(1+SB3(v))/2
   fB3(y) = 1+SB3(y)
-  h4(x,y) = k*(1+SA4(x))*(1+SB4(y))/2
+  h4(u,v) = k*(1+SA4(u))*(1+SB4(v))/2
   fB4(y) = 1+SB4(y)
   fA5(x) = k*(1+SA5(x))
   gA5(x) = 1+SA5(x)
@@ -166,6 +228,16 @@ begin functions
   hU10(x) = 1+SA10(x)
   f11(x,y) = k1*(1+SA11(x))
   f12(x,y) = k1*(1+SC12(y))
+  fA13(x) = k*(1+SA13(x))
+  g13(x,y) = 1+SB13(y)
+  g14(x,y) = k*(1+SA14(x))
+  fB14(y) = 1+SB14(y)
+  fx15(x) = k*(1+SA15(x))
+  g16(p) = 1+SA16(p)
+  G16(p,q) = k*g16(q)
+  fA17(x) = k*(1+SA17(x))
+  fB17(y) = 1+SB17(y)
+  fB18(y) = 1+SB18(y)
 end functions
 
 begin reaction rules
@@ -178,6 +250,12 @@ begin reaction rules
   R7:  A7%x(b) + B7%y(a) -> A7%x(b!1).B7%y(a!1)  fA7(x)/dB7(y)
   R8:  %x:C8(b,h!1).H8(c!1) + B8%y(a) -> %x:C8(b!2,h!1).H8(c!1).B8%y(a!2)  fC8(x)*fB8(y)
   R9:  A9%x(b) + B9%y(a) -> A9%x(b!1).B9%y(a!1)  fG9(x,y)
+  R13: A13%x(b) + B13%y(a) -> A13%x(b!1).B13%y(a!1)  FunctionProduct("fA13(x)","g13(x,y)")
+  R14: A14%x(b) + B14%y(a) -> A14%x(b!1).B14%y(a!1)  FunctionProduct("g14(x,y)","fB14(y)")
+  R15: A15%x(b) + B15%y(a) -> A15%x(b!1).B15%y(a!1)  fx15(x)*fx15(y)/k
+  R16: A16%x(b) + B16%y(a) -> A16%x(b!1).B16%y(a!1)  G16(x,y)
+  R17: A17%x(b) + B17%y(a) -> A17%x(b!1).B17%y(a!1)  -fA17(x)*(-fB17(y))
+  R18: A18%x(b) + B18%y(a) -> A18%x(b!1).B18%y(a!1)  k*(1+SA18(x))*(SA18/1000)*fB18(y)
   R10: A10%x(s~0) -> A10%x(s~1)  FunctionProduct("gU10(x)","hU10(x)")
   R11: A11%x(c!1,s~0).C11%y(a!1) -> A11%x(c!1,s~1).C11%y(a!1)  f11(x,y)
   R12: A12%x(c!1,s~0).C12%y(a!1) -> A12%x(c!1,s~1).C12%y(a!1)  f12(x,y)
