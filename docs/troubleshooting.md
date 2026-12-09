@@ -152,7 +152,7 @@ resolve.  Most common causes:
   `min` / `max`, `pow`, …) are provided by ExprTk; user-defined global
   functions need a matching `<Function>` block in the XML.
 
-### "XML: rule '…': <StateChange site="…"> names no component of the rule's reactant patterns"
+### `XML: rule '…': <StateChange site="…"> names no component of the rule's reactant patterns`
 
 An operation in a rule's `<ListOfOperations>` names an id that no pattern
 of that rule holds, or a state its component does not declare, or is not
@@ -191,6 +191,27 @@ Two forms do come from BNG2.pl 2.9.5, and their messages say so:
   `P%1(b) + B(a) -> P%1(b,b!1).B(a!1)` gets the same message. NFsim exits
   on such XML too. List the component on the reactant as well:
   `A%1(x,y) + B(a) -> A%1(x,y!1).B(a!1)`.
+
+### `XML: …: <Bond id="…" site2="…"> names no component of its pattern` (or `of its species`, or `bonds a component to itself`)
+
+A `<Bond>` of a pattern (of an observable, a rule's reactant, product or
+constraint pattern, or an energy pattern) or of a seed species names a
+site that is not one of that pattern's or species' own components, or
+bonds a component to itself:
+
+```
+XML: observable 'O1' (AB): <Bond id="O1_P1_B1" site2="O1_P1_M2_C9"> names no component of its pattern
+XML: species 'S2' (A(b!1,s~0).B(a!1)): <Bond id="S2_B1" site2="S2_M2"> names no component of its species
+XML: rule 'RR1' (flip): <Bond id="RR1_RP1_B1" site1="RR1_RP1_M1_C1" site2="RR1_RP1_M1_C1"> bonds a component to itself
+```
+
+BNG2 names a bond's two sites by the ids of two distinct components of the
+bond's own pattern or species. The message names the observable, rule,
+energy pattern or species, and quotes the bond, so you can find it in the
+XML. It comes from XML written or edited by something other than BNG2;
+regenerate the XML with `writeXML()`. RM refuses it rather than drop the
+bond and match the pattern, or make the species, without it, which it used
+to do.
 
 ### "ExprTk compilation failed for expression: '...'"
 
