@@ -5,11 +5,11 @@
     "name": "BNGsim",
     "repo_remote": "git@github.com:lanl/bngsim.git",
     "repo_subdir": ".",
-    "branch_or_ref": "b0f0c4e7141098deb20a03cd081484b02cc649c0",
-    "current_branch": "main",
-    "commit": "b0f0c4e7141098deb20a03cd081484b02cc649c0"
+    "branch_or_ref": "c420b55c9971feb1f464ba503cb47418c38f29fb",
+    "current_branch": "vendor/rulemonkey-3.14.1",
+    "commit": "c420b55c9971feb1f464ba503cb47418c38f29fb"
   },
-  "imported_at_utc": "2026-12-08T05:26:43+00:00",
+  "imported_at_utc": "2026-12-10T16:35:02+00:00",
   "files": {
     "exprtk_header": {
       "path": "third_party/exprtk/exprtk.hpp",
@@ -35,8 +35,8 @@
     "dual_header": {
       "path": "third_party/bngsim_expr/include/bngsim/dual.hpp",
       "source_path": "include/bngsim/dual.hpp",
-      "sha256": "da2737756b2e036972b133863942c8a812ced34a0d8cc5679ad324a406470668",
-      "bytes": 20290,
+      "sha256": "90bbe0542ef7f0bb529095dd8b474ffd168600dab28fd0fdae86d2dfe43d3eeb",
+      "bytes": 20952,
       "description": "BNGsim forward-mode dual number type (lanl/bngsim#1330)"
     },
     "c_locale_numbers_header": {
