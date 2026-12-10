@@ -1,0 +1,260 @@
+# A rate law that reads two local-function tags (issue #183).
+#
+# BNG2 reads each tag of a rate law where it sits: an observable applied to a
+# molecule tag counts at that molecule, one applied to a pattern tag over the
+# reactant's complex.  RuleMonkey 3.14.0 kept one tag per rate law, the last
+# Argument of a Function and the first of each FunctionProduct factor, and
+# read every tagged observable there; it put a FunctionProduct's factors on
+# the A and B sides by reactant pattern, so two factors on one pattern left
+# one side empty.  It ran most of the columns below at a rate BNG2 does not
+# give them, and the unimolecular FunctionProduct never fired.
+#
+# Each column is a pair of molecule types of its own, 1000 of each, and every
+# rate law is a product of one factor per reactant, which RM now takes apart
+# at load and prices as NFsim's DOR2 (or DOR1, or a unimolecular local rate).
+# A free X is a species of its own, so SX(tag) is 1 at an X and 0 at any
+# other molecule, and Hc(tag) counts the H bound to a C; so every reading of
+# a tag at the wrong molecule, over the wrong scope, or through the wrong
+# argument position gives a rate of its own:
+#
+#   P1  fA1(x)*fB1(y), a product BNG2 writes as one Function of two
+#       arguments.  4k per pair; 2k read at the A, as 3.14.0 did.
+#   P2  q2(y,x), a two-argument function called with its arguments swapped
+#       against its own names: q2(p,q) reads A at q and B at p.  6k per pair;
+#       k with the swap undone, 3k or 2k read at one molecule.
+#   P3  FunctionProduct("h3(x,y)","fB3(y)"): a factor that reads both
+#       reactants, and divides by 2.  4k; k or 2k as 3.14.0 read it, by the
+#       order BNG2 wrote h3's arguments in.  h3 calls its arguments u and v,
+#       so the factor on B3 reads it as v in one part and y in the other.
+#   P4  FunctionProduct("fB4(y)","h4(x,y)"): the same, factors written the
+#       other way round.  4k.
+#   P5  FunctionProduct("fA5(x)","gA5(x)"), B5 untagged: both factors on one
+#       reactant.  4k; 2k in 3.14.0.
+#   P6  FunctionProduct("u6(y)","v6(y)"), A6 untagged: both on the second.
+#       4k.
+#   P7  fA7(x)/dB7(y), dB7 = 1/(1+SB7(y)): a quotient across the reactants.
+#       4k.
+#   P8  %x on the pattern C8(b,h!1).H8(c!1), %y on B8: Hc8(x) counts the H8
+#       in the complex, 1, where at the C8 molecule it would count 0.  fC8(x)
+#       = k*(1+3*Hc8(x)), so 4k*2 = 8k per pair; 2k at the molecule.
+#   P13 FunctionProduct("fA13(x)","g13(x,y)"), g13 reading only y: a factor
+#       of two tags that reads one.  4k; 2k read at the A13.
+#   P14 FunctionProduct("g14(x,y)","fB14(y)"), g14 reading only x.  4k.
+#       3.14.0 read each factor at the first Argument BNG2 listed for it, in
+#       hash order, so whichever order BNG2 wrote, it read P13 or P14 at the
+#       wrong molecule unless both orders fell its way.
+#   P15 fx15(x)*fx15(y)/k: one function called at both tags.  BNG2 binds a
+#       called function's arguments by position, except one whose name a
+#       call on the way bound already, which keeps that binding
+#       (Function::evaluate_local sets each with ParamList::set's
+#       no_overwrite, which looks the name up through every enclosing
+#       list).  The rate law binds x, so fx15(y) reads fx15's x at the A15,
+#       as fx15(x) does: k*2 * k*2 / k = 4k per pair, where reading it at
+#       the B15 would give 2k.
+#   P16 G16(x,y), G16(p,q) = k*g16(q), g16(p) = 1+SA16(p): the same through
+#       a function of the tags.  g16's p is G16's, the A16, so G16 reads one
+#       place: 2k per pair, k read at the B16.
+#   P17 -fA17(x)*(-fB17(y)): signs on the operands that cancel.  4k.
+#   P18 k*(1+SA18(x))*(SA18/1000)*fB18(y): SA18 at the tag and bare, the
+#       bare one read system-wide, 1000 throughout.  4k, where reading the
+#       bare one at the A18 gives 4k/1000.
+#   U10 A10%x(s~0) -> A10%x(s~1), FunctionProduct("gU10(x)","hU10(x)"): a
+#       unimolecular FunctionProduct, 2*k1 * 2 = 4*k1 per A10.  Never fired
+#       in 3.14.0.
+#   U11 A11%x(c!1,s~0).C11%y(a!1), f11(x,y) reading only x: a function of
+#       two tags that reads one.  2*k1 per A11; k1 read at the C11.
+#   U12 the same, f12(x,y) reading only y, at the C12.  2*k1; k1 at the A12.
+#       BNG2 lists a Function's Arguments in hash order, which differs from
+#       one rate law to the next, and 3.14.0 kept the last; whichever order
+#       BNG2 wrote, it read U11 or U12 at the wrong molecule.
+#
+# P9, a bare observable beside the tags that moves as the rule fires, is
+# local_two_tags_bare: RM rescans such a rule in full whenever the
+# observable moves, and a rescan walks the whole pool, so beside these
+# columns it would cost the suite ten times what they do.
+#
+# Model 2 of the issue, two tags on two molecules of one reactant pattern,
+# and a sum across the reactants are refused at load; tests/cpp/
+# local_two_tags_test.cpp pins those.
+
+begin model
+begin parameters
+  k   1e-4
+  k1  0.1
+end parameters
+
+begin molecule types
+  A1(b)
+  B1(a)
+  A2(b)
+  B2(a)
+  A3(b)
+  B3(a)
+  A4(b)
+  B4(a)
+  A5(b)
+  B5(a)
+  A6(b)
+  B6(a)
+  A7(b)
+  B7(a)
+  C8(b,h)
+  H8(c)
+  B8(a)
+  A10(s~0~1)
+  A11(c,s~0~1)
+  C11(a)
+  A12(c,s~0~1)
+  C12(a)
+  A13(b)
+  B13(a)
+  A14(b)
+  B14(a)
+  A15(b)
+  B15(a)
+  A16(b)
+  B16(a)
+  A17(b)
+  B17(a)
+  A18(b)
+  B18(a)
+end molecule types
+
+begin seed species
+  A1(b) 1000
+  B1(a) 1000
+  A2(b) 1000
+  B2(a) 1000
+  A3(b) 1000
+  B3(a) 1000
+  A4(b) 1000
+  B4(a) 1000
+  A5(b) 1000
+  B5(a) 1000
+  A6(b) 1000
+  B6(a) 1000
+  A7(b) 1000
+  B7(a) 1000
+  C8(b,h!1).H8(c!1) 1000
+  B8(a) 1000
+  A10(s~0) 1000
+  A11(c!1,s~0).C11(a!1) 1000
+  A12(c!1,s~0).C12(a!1) 1000
+  A13(b) 1000
+  B13(a) 1000
+  A14(b) 1000
+  B14(a) 1000
+  A15(b) 1000
+  B15(a) 1000
+  A16(b) 1000
+  B16(a) 1000
+  A17(b) 1000
+  B17(a) 1000
+  A18(b) 1000
+  B18(a) 1000
+end seed species
+
+begin observables
+  Molecules P1  A1(b!+)
+  Molecules P2  A2(b!+)
+  Molecules P3  A3(b!+)
+  Molecules P4  A4(b!+)
+  Molecules P5  A5(b!+)
+  Molecules P6  A6(b!+)
+  Molecules P7  A7(b!+)
+  Molecules P8  C8(b!+)
+  Molecules P13 A13(b!+)
+  Molecules P14 A14(b!+)
+  Molecules P15 A15(b!+)
+  Molecules P16 A16(b!+)
+  Molecules P17 A17(b!+)
+  Molecules P18 A18(b!+)
+  Molecules U10 A10(s~1)
+  Molecules U11 A11(s~1)
+  Molecules U12 A12(s~1)
+  Molecules SA1 A1()
+  Molecules SB1 B1()
+  Molecules SA2 A2()
+  Molecules SB2 B2()
+  Molecules SA3 A3()
+  Molecules SB3 B3()
+  Molecules SA4 A4()
+  Molecules SB4 B4()
+  Molecules SA5 A5()
+  Molecules SA6 A6()
+  Molecules SB6 B6()
+  Molecules SA7 A7()
+  Molecules SB7 B7()
+  Molecules Hc8 H8()
+  Molecules SB8 B8()
+  Molecules SA10 A10()
+  Molecules SA11 A11()
+  Molecules SC12 C12()
+  Molecules SA13 A13()
+  Molecules SB13 B13()
+  Molecules SA14 A14()
+  Molecules SB14 B14()
+  Molecules SA15 A15()
+  Molecules SA16 A16()
+  Molecules SA17 A17()
+  Molecules SB17 B17()
+  Molecules SA18 A18()
+  Molecules SB18 B18()
+end observables
+
+begin functions
+  fA1(x) = k*(1+SA1(x))
+  fB1(y) = 1+SB1(y)
+  q2(p,q) = k*(1+2*SA2(q))*(1+SB2(p))
+  h3(u,v) = k*(1+SA3(u))*(1+SB3(v))/2
+  fB3(y) = 1+SB3(y)
+  h4(u,v) = k*(1+SA4(u))*(1+SB4(v))/2
+  fB4(y) = 1+SB4(y)
+  fA5(x) = k*(1+SA5(x))
+  gA5(x) = 1+SA5(x)
+  u6(y) = k*(1+SB6(y))
+  v6(y) = 1+SB6(y)
+  fA7(x) = k*(1+SA7(x))
+  dB7(y) = 1/(1+SB7(y))
+  fC8(x) = k*(1+3*Hc8(x))
+  fB8(y) = 1+SB8(y)
+  gU10(x) = k1*(1+SA10(x))
+  hU10(x) = 1+SA10(x)
+  f11(x,y) = k1*(1+SA11(x))
+  f12(x,y) = k1*(1+SC12(y))
+  fA13(x) = k*(1+SA13(x))
+  g13(x,y) = 1+SB13(y)
+  g14(x,y) = k*(1+SA14(x))
+  fB14(y) = 1+SB14(y)
+  fx15(x) = k*(1+SA15(x))
+  g16(p) = 1+SA16(p)
+  G16(p,q) = k*g16(q)
+  fA17(x) = k*(1+SA17(x))
+  fB17(y) = 1+SB17(y)
+  fB18(y) = 1+SB18(y)
+end functions
+
+begin reaction rules
+  R1:  A1%x(b) + B1%y(a) -> A1%x(b!1).B1%y(a!1)  fA1(x)*fB1(y)
+  R2:  A2%x(b) + B2%y(a) -> A2%x(b!1).B2%y(a!1)  q2(y,x)
+  R3:  A3%x(b) + B3%y(a) -> A3%x(b!1).B3%y(a!1)  FunctionProduct("h3(x,y)","fB3(y)")
+  R4:  A4%x(b) + B4%y(a) -> A4%x(b!1).B4%y(a!1)  FunctionProduct("fB4(y)","h4(x,y)")
+  R5:  A5%x(b) + B5(a) -> A5%x(b!1).B5(a!1)  FunctionProduct("fA5(x)","gA5(x)")
+  R6:  A6(b) + B6%y(a) -> A6(b!1).B6%y(a!1)  FunctionProduct("u6(y)","v6(y)")
+  R7:  A7%x(b) + B7%y(a) -> A7%x(b!1).B7%y(a!1)  fA7(x)/dB7(y)
+  R8:  %x:C8(b,h!1).H8(c!1) + B8%y(a) -> %x:C8(b!2,h!1).H8(c!1).B8%y(a!2)  fC8(x)*fB8(y)
+  R13: A13%x(b) + B13%y(a) -> A13%x(b!1).B13%y(a!1)  FunctionProduct("fA13(x)","g13(x,y)")
+  R14: A14%x(b) + B14%y(a) -> A14%x(b!1).B14%y(a!1)  FunctionProduct("g14(x,y)","fB14(y)")
+  R15: A15%x(b) + B15%y(a) -> A15%x(b!1).B15%y(a!1)  fx15(x)*fx15(y)/k
+  R16: A16%x(b) + B16%y(a) -> A16%x(b!1).B16%y(a!1)  G16(x,y)
+  R17: A17%x(b) + B17%y(a) -> A17%x(b!1).B17%y(a!1)  -fA17(x)*(-fB17(y))
+  R18: A18%x(b) + B18%y(a) -> A18%x(b!1).B18%y(a!1)  k*(1+SA18(x))*(SA18/1000)*fB18(y)
+  R10: A10%x(s~0) -> A10%x(s~1)  FunctionProduct("gU10(x)","hU10(x)")
+  R11: A11%x(c!1,s~0).C11%y(a!1) -> A11%x(c!1,s~1).C11%y(a!1)  f11(x,y)
+  R12: A12%x(c!1,s~0).C12%y(a!1) -> A12%x(c!1,s~1).C12%y(a!1)  f12(x,y)
+end reaction rules
+end model
+
+begin actions
+  writeXML({overwrite=>1})
+end actions
