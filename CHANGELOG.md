@@ -54,6 +54,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A component with more than one bond (`A(b!1!2)`) loaded from XML and
+  ran wrong (issue #171).** BNGL lets a component hold more than one bond,
+  and BNG2.pl 2.9.5 writes it as two `<Bond>` elements that name the same
+  site. RuleMonkey gives a component one bond, and the loader took the
+  second `<Bond>` without a word, so it replaced the first: with the seed
+  species `A(b!1!2).B(a!1).B(a!2)` at 3, the observable for that species
+  read 0. NFsim 2.0.1 exits on such XML. The loader now refuses it as
+  unsupported in a seed species or in any pattern, naming the element, the
+  bond and the component: `XML: species 'S1' (A(b!1!2).B(a!1).B(a!2)):
+  <Bond id="S1_B2" site1="S1_M1_C1"> bonds A(b), which an earlier <Bond> of
+  the species already bonds: …`. One case shows in no pattern: a rule
+  whose reactant does not write the component free, as
+  `A(b!?) + C(a) -> A(b!1).C(a!1)`, which BNG2 runs by giving a bound `b` a
+  second bond. RuleMonkey replaced the old bond on `A` while its old
+  partner still named `A`. The run now stops at the first such firing with
+  a message naming the rule and the component. Of 21,836 BNG XML files on
+  the development machine (1.37 million bonds), none has a component with
+  two bonds, and no AddBond lands on a component its reactant writes `!?`.
+
+- **A rule that moved a bond by deleting the old partner made no bond
+  (found with issue #171).** For
+  `A(b!1).B(a!1) + C(a) -> A(b!2).C(a!2) DeleteMolecules`, BNG2 writes no
+  DeleteBond: its AddBond comes while `A(b)` is still bound to `B`, and
+  its Delete of `B` after. RuleMonkey overwrote the bond on `A`, and
+  deleting `B` then broke the new one, so `A` ended free and `C` held a
+  bond to nothing. On NFsim's basic model `v34` (an enzyme turns bound `A`
+  and `B` into bound `P` and `Q`, `DeleteMolecules`), the observable
+  `E1(a!1).P(e1!1)` was always 0, against 0.44 at t = 20 from BNG2.pl
+  2.9.3's SSA. The AddBond now breaks a bond whose partner the rule
+  deletes, as the Delete would. `v34` agrees with BNG2's SSA (2,000 BNG2
+  and 4,000 RM runs; every |z| < 1.6 for `P` and `E1.P` at t = 5 to 20).
+  New test `multi_bond_test`, on two models BNG2 wrote, covers both
+  entries and fails on `main`. All 212 model XMLs in the test tree run
+  byte-identical to `main` at seed 1.
+
 - **A pattern or seed bond whose site its pattern does not hold was dropped,
   or indexed component -1 (issue #169).** BNG2 names each `<Bond>`'s two
   sites by the ids of two distinct components of the bond's own pattern or
