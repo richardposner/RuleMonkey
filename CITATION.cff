@@ -11,7 +11,7 @@ abstract: >-
   C++17 rewrite, designed to be embedded as an in-process simulation
   kernel.
 type: software
-version: 3.14.0
+version: 3.14.1
 date-released: '2026-12-09'
 license: MIT
 repository-code: 'https://github.com/richardposner/RuleMonkey'
