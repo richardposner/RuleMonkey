@@ -102,6 +102,7 @@ MODELS = {
     "match_once": {"kind": "ode", "t_end": 500, "n_steps": 2},
     "observable_match_once": {"kind": "ode", "t_end": 100, "n_steps": 2},
     "local_two_tags": {"kind": "ode", "t_end": 2, "n_steps": 2},
+    "local_two_tags_bare": {"kind": "ode", "t_end": 2, "n_steps": 2},
 }
 
 

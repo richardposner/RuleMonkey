@@ -1,0 +1,50 @@
+# A rate law that reads two local-function tags and a bare observable that
+# moves (issue #183), split from local_two_tags.
+#
+# fG9(x,y) reads SA9 at the A9, SB9 at the B9, and FreeB9, the free B9 left,
+# system-wide: 4k*FreeB9/1000 per pair, with 1000 of each.  RM takes the rate
+# law apart into a factor on each reactant, and the bare FreeB9 into the
+# first, read system-wide as BNG2 reads it.  Read at the A9 instead, FreeB9
+# is 0 and the rule never fires; RuleMonkey 3.14.0 read SB9 at the A9 too,
+# for 2k*FreeB9/1000.
+#
+# A local rate that reads a global that moves is rescanned in full each time
+# the global moves (issue #38), and a rescan walks the whole pool.  That is
+# why this column is a model of its own: beside local_two_tags's 36000
+# molecules it cost the sanitizer builds' oracle run ten times what the rest
+# of that model does.
+
+begin model
+begin parameters
+  k   1e-4
+end parameters
+
+begin molecule types
+  A9(b)
+  B9(a)
+end molecule types
+
+begin seed species
+  A9(b) 1000
+  B9(a) 1000
+end seed species
+
+begin observables
+  Molecules P9  A9(b!+)
+  Molecules SA9 A9()
+  Molecules SB9 B9()
+  Molecules FreeB9 B9(a)
+end observables
+
+begin functions
+  fG9(x,y) = k*(1+SA9(x))*(1+SB9(y))*FreeB9/1000
+end functions
+
+begin reaction rules
+  R9:  A9%x(b) + B9%y(a) -> A9%x(b!1).B9%y(a!1)  fG9(x,y)
+end reaction rules
+end model
+
+begin actions
+  writeXML({overwrite=>1})
+end actions

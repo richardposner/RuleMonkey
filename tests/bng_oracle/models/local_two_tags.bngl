@@ -37,8 +37,6 @@
 #   P8  %x on the pattern C8(b,h!1).H8(c!1), %y on B8: Hc8(x) counts the H8
 #       in the complex, 1, where at the C8 molecule it would count 0.  fC8(x)
 #       = k*(1+3*Hc8(x)), so 4k*2 = 8k per pair; 2k at the molecule.
-#   P9  fG9(x,y) reads a bare observable beside the tags: FreeB9, the free B9
-#       left, read system-wide.  4k*FreeB9/1000 per pair.
 #   P13 FunctionProduct("fA13(x)","g13(x,y)"), g13 reading only y: a factor
 #       of two tags that reads one.  4k; 2k read at the A13.
 #   P14 FunctionProduct("g14(x,y)","fB14(y)"), g14 reading only x.  4k.
@@ -70,6 +68,11 @@
 #       one rate law to the next, and 3.14.0 kept the last; whichever order
 #       BNG2 wrote, it read U11 or U12 at the wrong molecule.
 #
+# P9, a bare observable beside the tags that moves as the rule fires, is
+# local_two_tags_bare: RM rescans such a rule in full whenever the
+# observable moves, and a rescan walks the whole pool, so beside these
+# columns it would cost the suite ten times what they do.
+#
 # Model 2 of the issue, two tags on two molecules of one reactant pattern,
 # and a sum across the reactants are refused at load; tests/cpp/
 # local_two_tags_test.cpp pins those.
@@ -98,8 +101,6 @@ begin molecule types
   C8(b,h)
   H8(c)
   B8(a)
-  A9(b)
-  B9(a)
   A10(s~0~1)
   A11(c,s~0~1)
   C11(a)
@@ -136,8 +137,6 @@ begin seed species
   B7(a) 1000
   C8(b,h!1).H8(c!1) 1000
   B8(a) 1000
-  A9(b) 1000
-  B9(a) 1000
   A10(s~0) 1000
   A11(c!1,s~0).C11(a!1) 1000
   A12(c!1,s~0).C12(a!1) 1000
@@ -164,7 +163,6 @@ begin observables
   Molecules P6  A6(b!+)
   Molecules P7  A7(b!+)
   Molecules P8  C8(b!+)
-  Molecules P9  A9(b!+)
   Molecules P13 A13(b!+)
   Molecules P14 A14(b!+)
   Molecules P15 A15(b!+)
@@ -189,9 +187,6 @@ begin observables
   Molecules SB7 B7()
   Molecules Hc8 H8()
   Molecules SB8 B8()
-  Molecules SA9 A9()
-  Molecules SB9 B9()
-  Molecules FreeB9 B9(a)
   Molecules SA10 A10()
   Molecules SA11 A11()
   Molecules SC12 C12()
@@ -223,7 +218,6 @@ begin functions
   dB7(y) = 1/(1+SB7(y))
   fC8(x) = k*(1+3*Hc8(x))
   fB8(y) = 1+SB8(y)
-  fG9(x,y) = k*(1+SA9(x))*(1+SB9(y))*FreeB9/1000
   gU10(x) = k1*(1+SA10(x))
   hU10(x) = 1+SA10(x)
   f11(x,y) = k1*(1+SA11(x))
@@ -249,7 +243,6 @@ begin reaction rules
   R6:  A6(b) + B6%y(a) -> A6(b!1).B6%y(a!1)  FunctionProduct("u6(y)","v6(y)")
   R7:  A7%x(b) + B7%y(a) -> A7%x(b!1).B7%y(a!1)  fA7(x)/dB7(y)
   R8:  %x:C8(b,h!1).H8(c!1) + B8%y(a) -> %x:C8(b!2,h!1).H8(c!1).B8%y(a!2)  fC8(x)*fB8(y)
-  R9:  A9%x(b) + B9%y(a) -> A9%x(b!1).B9%y(a!1)  fG9(x,y)
   R13: A13%x(b) + B13%y(a) -> A13%x(b!1).B13%y(a!1)  FunctionProduct("fA13(x)","g13(x,y)")
   R14: A14%x(b) + B14%y(a) -> A14%x(b!1).B14%y(a!1)  FunctionProduct("g14(x,y)","fB14(y)")
   R15: A15%x(b) + B15%y(a) -> A15%x(b!1).B15%y(a!1)  fx15(x)*fx15(y)/k
