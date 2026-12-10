@@ -65,6 +65,7 @@ add_library(rulemonkey STATIC
     cpp/rulemonkey/engine.cpp
     cpp/rulemonkey/simulator.cpp
     cpp/rulemonkey/expr_eval.cpp
+    cpp/rulemonkey/rate_law_tags.cpp
     cpp/rulemonkey/table_function.cpp
     cpp/rulemonkey/canonical.cpp
     cpp/rulemonkey/pattern_parser.cpp

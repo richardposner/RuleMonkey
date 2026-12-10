@@ -1,0 +1,109 @@
+# Fixture for tests/cpp/local_two_tags_test.cpp: local rate laws that read
+# two tags RM cannot read where they sit (issue #183).  BNG2 reads each tag
+# of a rate law at the molecule or complex it sits on.  RM prices a local
+# rate law as one factor per reactant pattern, each read at one molecule or
+# over one complex, so it runs a rate law reading two places only where the
+# law is a product of a factor for each and the places lie in different
+# reactant patterns (tests/bng_oracle/models/local_two_tags.bngl pins those
+# against BNG2).  It refuses the rest at load.  The test pins the exact set
+# refused:
+#
+#   sum_ab      sAB(p,q) = 2*k*(SA(p)+SB(q)): a sum across the reactants,
+#               which the message names by the rule's tags, x and y, and
+#               quotes as sAB writes it.
+#   sum_inline  fA(x)+fB(y) written in the rule, which BNG2 wraps in a
+#               function of its own.
+#   exp_ab      eAB(x,y) = k*exp(SA(x)-SB(y)): a built-in of both tags.
+#   bi_one_rp   Model 2 of the issue, bimolecular: FunctionProduct of a
+#               factor on D and one on C, both in the first reactant
+#               pattern, the second pattern untagged.
+#   uni_two_mol Model 2, unimolecular: the same two molecules, the rule's
+#               one reactant pattern.
+#   pat_and_mol a pattern tag and a molecule tag on one reactant pattern,
+#               read by hDC(m,n).
+#
+# and that the rules below, which read their tags where they sit, load with
+# no error:
+#
+#   ok_product  fA(x)*fB(y).
+#   ok_two_arg  fAB(x,y), both tags in one function.
+#   ok_uni_fp   a unimolecular FunctionProduct on one molecule.
+#
+# The rest read an observable both at a tag and bare (#38: RM reads the bare
+# one at the tag too, and warns).  The test pins which of them warn now that
+# RM takes their rate laws apart:
+#
+#   mixed_part   k*(SA(x)+SA/100)*fB(y): the part that reads x reads SA
+#                both ways, so the function RM makes for it does: warned,
+#                naming the rule.
+#   split_bare   k*(1+SA(x))*(SA/100)*fB(y): the bare SA is a part of its
+#                own, read system-wide, as BNG2 reads it.  The function BNG2
+#                writes for the rate law reads SA both ways, but RM no
+#                longer evaluates it: no warning.
+#   split_user   mAB(x,y), which reads SA as split_bare does: no warning.
+#   mixed_shared mA(x)*fB(y), with mA(x) = k*(SA(x)+SA/100): RM still
+#                evaluates mA, as the factor of x: warned, naming mA.
+
+begin model
+begin parameters
+  k  1e-4
+  k1 0.1
+end parameters
+
+begin molecule types
+  A(b)
+  B(a)
+  D(b,c,s~0~1)
+  C(a)
+  E(d)
+end molecule types
+
+begin seed species
+  A(b) 100
+  B(a) 100
+  D(b,c!1,s~0).C(a!1) 100
+  E(d) 100
+end seed species
+
+begin observables
+  Molecules SA A()
+  Molecules SB B()
+  Molecules SD D()
+  Molecules SC C()
+end observables
+
+begin functions
+  sAB(p,q) = 2*k*(SA(p)+SB(q))
+  eAB(x,y) = k*exp(SA(x)-SB(y))
+  fA(x) = k*(1+SA(x))
+  fB(y) = 1+SB(y)
+  fAB(x,y) = k*(1+SA(x))*(1+SB(y))
+  fD(x) = k*(1+SD(x))
+  fC(z) = 1+SC(z)
+  gD(x) = k1*(1+SD(x))
+  gC(z) = 1+SC(z)
+  hDC(m,n) = k1*(1+SD(m))*(1+SC(n))
+  mAB(x,y) = k*(1+SA(x))*(SA/100)*(1+SB(y))
+  mA(x) = k*(SA(x)+SA/100)
+end functions
+
+begin reaction rules
+  sum_ab:      A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  sAB(x,y)
+  sum_inline:  A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  fA(x)+fB(y)
+  exp_ab:      A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  eAB(x,y)
+  bi_one_rp:   D%x(b,c!1).C%z(a!1) + E(d) -> D%x(b!2,c!1).C%z(a!1).E(d!2)  FunctionProduct("fD(x)","fC(z)")
+  uni_two_mol: D%x(c!1,s~0).C%z(a!1) -> D%x(c!1,s~1).C%z(a!1)  FunctionProduct("gD(x)","gC(z)")
+  pat_and_mol: %p:D(c!1,s~1).C%z(a!1) -> %p:D(c!1,s~0).C%z(a!1)  hDC(p,z)
+  ok_product:  A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  fA(x)*fB(y)
+  ok_two_arg:  A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  fAB(x,y)
+  ok_uni_fp:   D%x(s~0) -> D%x(s~1)  FunctionProduct("gD(x)","fD(x)")
+  mixed_part:   A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  k*(SA(x)+SA/100)*fB(y)
+  split_bare:   A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  k*(1+SA(x))*(SA/100)*fB(y)
+  split_user:   A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  mAB(x,y)
+  mixed_shared: A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  mA(x)*fB(y)
+end reaction rules
+end model
+
+begin actions
+  writeXML({overwrite=>1})
+end actions

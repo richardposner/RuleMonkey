@@ -195,6 +195,11 @@ The runtime severity model is two-level:
     observable used *both ways inside one function* (`O + O(x)`) cannot be
     represented — RM holds one value slot per observable — so RM resolves
     it at local scope and emits a load-time warning naming the function.
+    A rate law that reads two tags is taken apart first (see "A rate law
+    that reads two tags" below), so where its bare reading is a part of
+    its own, as in `k*(1+O(x))*(O/1000)*fB(y)`, that part reads `O`
+    system-wide, as BNG2 does, and nothing is warned; a part that still
+    reads `O` both ways is warned, naming the rule.
     The **pinned NFsim release gets the scope right but never refreshes**:
     its initial slope matches the true bare-observable value and then the
     whole run proceeds at that t=0 value. `ft_local_fcn_mixed_scope` is
@@ -264,6 +269,28 @@ The runtime severity model is two-level:
   exact otherwise), matching NFsim's `DOR2RxnClass`. Each factor honors
   per-molecule or complex-wide scope independently, like a single local
   `Function`.
+  - **A rate law that reads two tags.** BNG2 reads each tag of a rate
+    law where it sits: `fA(x)*fB(y)`, a function `fAB(x,y)` of both, and
+    `FunctionProduct("hAB(x,y)","fB(y)")` all read `x` at the `A` and `y`
+    at the `B` (issue #183). RM takes such a rate law apart at load into
+    one factor for each place it reads, splitting at `*` and `/` and
+    through the functions it calls, and taking a unary minus written on
+    an operand off it, so `-fA(x)*(-fB(y))` runs as `fA(x)*fB(y)`. It
+    binds a called function's arguments as BNG2 does
+    (`Function::evaluate_local`): by position, except one whose name a
+    call on the way bound already, which keeps that binding. In a rate law
+    of the tags `x` and `y`, `fx(x)*fx(y)` reads `fx` at `x` twice. That
+    looks like a BNG2 bug, filed as RuleWorld/bionetgen#376; RM follows
+    BNG2 until it changes. A factor on each reactant runs as this
+    `FunctionProduct`; a `FunctionProduct` whose two factors both read one
+    reactant, or one molecule of a unimolecular rule, or one of whose
+    factors reads no tag, runs as a single local `Function` of their
+    product, read where the other factor reads. A rate law that cannot be
+    taken apart so is refused: see "Tier-0 refusals" below. A factor that
+    is negative at run time stops the run, as any negative rate does, with
+    a message naming the function RM made for it (`__rm_<rule>_rp<N>`).
+    That holds where the other factor is negative too: BNG2 runs the
+    positive product, but RM checks each factor as a rate of its own.
 - **`MM(kcat, Km)`** — Michaelis-Menten via NFsim's QSS formula:
   `sFree = 0.5·((S − Km − E) + √((S − Km − E)² + 4·Km·S))`,
   `a = kcat·sFree·E/(Km + sFree)`. Mirrors `MMRxnClass::update_a` in
@@ -585,6 +612,7 @@ treat at least one of these as a signal to refuse the model.
 | `{MatchOnce}` on a reactant pattern the rule transforms, where one complex can hold two placements of its reaction center (or two of a molecule its rate law tags) | BNG2 makes one reaction per species from such a reactant, at the first match it finds; RM counts one per placement of the reaction center, so it would fire the rule up to as many times faster as a complex holds matches — 2x on `{MatchOnce}A(s~0) -> A(s~1)` over `A(b!1,s~0).A(b!1,s~0)` (issue #153). Which match BNG2 finds first depends on how it orders the species' molecules and components, so RM refuses rather than guesses. The message names the rule, the pattern and the reason. See "MatchOnce" below for what runs. |
 | A rate law reading `reactant_N()` on a rule with fewer than `N` reactant patterns | There is no such reactant to count, so the placeholder never receives a value: a propensity of zero and a rule that silently never fires (issue #59). |
 | A rate law reading `reactant_N()` that is also a local (per-instance) function | RM resolves reactant counts for whole-rule rate functions only. The placeholder would again read zero, giving the same silent no-op. |
+| A local rate law that reads tags in two places, where it is not a product of a factor for each place, or the two places are in one reactant pattern | BNG2 reads each tag at the molecule or complex it sits on. RM prices a local rate law as one factor per reactant pattern, each read at one molecule or over one complex, so it cannot read a sum across the reactants (`k*(SA(x)+SB(y))`), a built-in of both tags (`exp(SA(x)-SB(y))`), or two tags on one reactant pattern (`FunctionProduct("fA(x)","fC(y)")` on `A%x(c!1).C%y(a!1)`). RuleMonkey 3.14.0 read each of them at one molecule, at a rate BNG2 does not give the rule, or not at all (issue #183). The message names the rule and both tags. |
 
 The CLI's `--ignore-unsupported` flag downgrades these to runs-anyway
 mode. Each error message includes the specific behavior change that
