@@ -86,26 +86,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one reactant. On `A%x(b) + B%y(a)` at 1000 each, `fA(x)*fB(y)`,
   `fAB(x,y)` and `FunctionProduct("fA(x)","gA(x)")` ran at half BNG2's
   rate, `FunctionProduct("hAB(x,y)","fB(y)")` at a quarter or a half by the
-  order BNG2 wrote `hAB`'s arguments in, and a unimolecular
+  order BNG2 wrote `hAB`'s arguments in, `FunctionProduct("c(y)","fB(y)")`
+  with a `c` that reads no tag at half, and a unimolecular
   `FunctionProduct` never fired. The loader now takes such a rate law apart
   into one factor for each place it reads, splitting at `*` and `/` and
   through the functions it calls, and runs it as a `FunctionProduct` of a
-  factor on each reactant, or one local `Function`. It binds a called
+  factor on each reactant, or one local `Function` where it reads one
+  place. It binds a called
   function's arguments as BNG2 does: by position, except one whose name a
   call on the way bound already, which keeps that binding, so in a rate law
   of the tags `x` and `y`, `fx(y)` for `fx(x)` reads `x` (which looks like a
-  BNG2 bug, filed as RuleWorld/bionetgen#376). A unary minus on
-  an operand is taken off it, so that no factor is negative where the rate
-  law is not. A rate law that cannot be taken apart so (a sum or a built-in
+  BNG2 bug, filed as RuleWorld/bionetgen#376). A unary minus written on
+  an operand is taken off it, so `-fA(x)*(-fB(y))` runs as `fA(x)*fB(y)`;
+  a factor negative by its value still stops the run, as any negative rate
+  does, even where the other is negative too and BNG2 runs the positive
+  product. A rate law that cannot be taken apart so (a sum or a built-in
   of both tags, or two tags on one reactant pattern) is refused, with a
   message naming the rule and both tags by the rule's names for them;
   `--ignore-unsupported` runs it as before. A rate law reading one place
   loads as it did. An observable a rate law reads both at a tag and bare
   (#38) is warned only where RM still reads the two in one function: where
   the bare one is a part of its own, RM now reads it system-wide, as BNG2
-  does. New oracle model `local_two_tags` pins eighteen shapes against
-  BNG2's ODE, and `local_two_tags_test` the refusals, the warnings, and the
-  message for a factor that goes negative at run time; both fail on `main`.
+  does. New oracle models `local_two_tags` and `local_two_tags_bare` pin
+  eighteen shapes against BNG2's ODE, and `local_two_tags_test` the
+  refusals, the warnings, the message for a factor that goes negative at
+  run time, and, against closed forms, the `FunctionProduct`s with a factor
+  that reads no tag, which no BNG2 tool simulates; all fail on `main`.
 
 ## [3.14.0] — 2026-12-09
 

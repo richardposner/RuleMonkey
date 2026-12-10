@@ -888,7 +888,11 @@ add_test(
 # factor that goes negative, or a law whose signs do not cancel, stops the
 # run (a scratch copy of the oracle XML is edited for the second).  The
 # rates of the shapes RM runs are pinned against BNG2 by the local_two_tags
-# model in the BNG2-oracle suite.
+# model in the BNG2-oracle suite, and those no BNG2 tool simulates, a
+# FunctionProduct with a factor that reads no tag, against closed forms by
+# the no-read fixture, a scratch copy of which also checks that a function
+# that calls itself is refused.  The timeout catches a load that reads such
+# a function again and again.
 add_executable(local_two_tags_test cpp/local_two_tags_test.cpp)
 target_link_libraries(local_two_tags_test PRIVATE rulemonkey)
 
@@ -897,8 +901,10 @@ add_test(
     COMMAND local_two_tags_test
         ${_rulemonkey_test_dir}/cpp/local_two_tags_model.xml
         ${_rulemonkey_test_dir}/bng_oracle/xml/local_two_tags.xml
+        ${_rulemonkey_test_dir}/cpp/local_two_tags_noread_model.xml
         ${CMAKE_CURRENT_BINARY_DIR}/local_two_tags_scratch.xml
 )
+set_tests_properties(local_two_tags_test PROPERTIES TIMEOUT 300)
 
 # block_same_complex_binding = false (CLI -no-bscb) is deprecated and goes in
 # 4.0 (issue #139).  Until then this pins the mode on one dimer whose free

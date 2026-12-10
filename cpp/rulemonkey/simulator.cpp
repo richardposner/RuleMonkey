@@ -864,23 +864,6 @@ std::string describe_tag(const Rule& rule, const Model& model, const TagTarget& 
   return out + "reactant pattern " + std::to_string(t.pattern + 1);
 }
 
-// Read each tag of a local rate law where it sits, as BNG2 does (issue
-// #183).  `calls` is the rate law as the XML makes it, one call for a
-// Function and two for a FunctionProduct, and the loader has already read it
-// the way RM always has: the whole rate law evaluated at one molecule, for a
-// Function the one its last-listed Argument names, and for a FunctionProduct
-// each factor at the one its first Argument names, the factors placed on the
-// A and B sides by reactant pattern.  That is exact where each call reads one
-// place, and for a FunctionProduct the two places lie in different reactant
-// patterns; the branch that read the call has then bound it to the place
-// its function reads.
-//
-// Anywhere else the rate law is taken apart into one factor per place
-// (factor_rate_law) and each factor becomes a local function of its own,
-// added to the model: two places in two reactant patterns make the rule a
-// FunctionProduct of the two, and one place, a FunctionProduct whose factors
-// both read the same molecule among them, a Function of one.  A rate law that
-// cannot be taken apart so is refused, and keeps the reading it had.
 // What taking rate laws apart leaves for the rest of the load to report: the
 // rate laws refused, the observables a function made for a factor reads both
 // at its tag and bare, and the functions a rate law taken apart called,
@@ -891,6 +874,24 @@ struct RateLawRewrites {
   std::set<std::string> replaced;
 };
 
+// Read each tag of a local rate law where it sits, as BNG2 does (issue
+// #183).  `calls` is the rate law as the XML makes it, one call for a
+// Function and two for a FunctionProduct, and the loader has already read it
+// the way RM always has: the whole rate law evaluated at one molecule, for a
+// Function the one its last-listed Argument names, and for a FunctionProduct
+// each factor at the one its first Argument names, the factors placed on the
+// A and B sides by reactant pattern.  That is exact where each call reads one
+// place, and for a FunctionProduct each factor reads one and the two places
+// lie in different reactant patterns; the branch that read the call has then
+// bound it to the place its function reads.
+//
+// Anywhere else the rate law is taken apart into one factor per place
+// (factor_rate_law) and each factor becomes a local function of its own,
+// added to the model: two places in two reactant patterns make the rule a
+// FunctionProduct of the two, and one place, a FunctionProduct whose factors
+// both read the same molecule among them, or one of whose factors reads no
+// tag, a Function of one.  A rate law that cannot be taken apart so is
+// refused, and keeps the reading it had.
 void take_rate_law_apart(Rule& rule, const std::vector<TaggedCall>& calls,
                          const std::string& rl_type, Model& model, int& local_arg_rp_idx,
                          RateLawRewrites& rewrites) {
@@ -908,9 +909,14 @@ void take_rate_law_apart(Rule& rule, const std::vector<TaggedCall>& calls,
   }
   // A FunctionProduct on one reactant pattern has no B side to put its
   // second factor on, and one whose factors read the same pattern would put
-  // both on one side; either way the factors are one factor.
-  if (product && (n_rp < 2 || (!read[0].empty() && !read[1].empty() &&
-                               read[0].begin()->pattern == read[1].begin()->pattern)))
+  // both on one side.  One with a factor that reads no tag would put the
+  // other by the pattern the first Argument of the one that reads none
+  // names, which may be the other pattern.  Each way the factors are one
+  // factor, read where the one that reads does.
+  bool const one_reads_none = product && read[0].empty() != read[1].empty();
+  if (product && (n_rp < 2 || one_reads_none ||
+                  (!read[0].empty() && !read[1].empty() &&
+                   read[0].begin()->pattern == read[1].begin()->pattern)))
     split = true;
   if (!split)
     return;
@@ -920,8 +926,13 @@ void take_rate_law_apart(Rule& rule, const std::vector<TaggedCall>& calls,
     std::string msg = "Rule '" + rule.id + "' (" + rule.name + ") has a rate law that reads " +
                       describe_tag(rule, model, parts.first, parts.first_tag) + " and " +
                       describe_tag(rule, model, parts.second, parts.second_tag);
-    if (!parts.unseparable_part.empty())
+    if (!parts.unseparable_part.empty()) {
       msg += ", both in " + parts.unseparable_part;
+      // A function the model wrote, not one BNG2 wrote for the rate law.
+      const std::string& fn = parts.unseparable_function;
+      if (!fn.empty() && fn.rfind("_rateLaw", 0) != 0 && fn.rfind("_localFunc", 0) != 0)
+        msg += " in function '" + fn + "'";
+    }
     msg += ". BNG2 reads each tag at the molecule or complex it sits on. RM prices a local "
            "rate law as one factor for each reactant pattern, read at one molecule or over one "
            "complex, so it runs a rate law that reads tags in two places only where the law "

@@ -27,11 +27,18 @@
 //     says what the function it names is, and that a rate law whose signs
 //     do not cancel, `(-fA17(x))*fB17(y)` in place of the oracle model's
 //     `(-fA17(x))*(-fB17(y))`, stops it too, as any negative rate does,
-//     rather than running at the rate's magnitude.
+//     rather than running at the rate's magnitude;
+//   * the means of local_two_tags_noread_model.xml, whose FunctionProducts
+//     have a factor that takes a tag but reads none, which no BNG2 tool
+//     simulates, against the closed forms its header comment gives;
+//   * that a function on the way to a tag that calls itself, twice, is
+//     refused as the engine refuses any function that reads itself, rather
+//     than read again and again while the rate law is taken apart.
 
 #include "rulemonkey/simulator.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -91,7 +98,7 @@ const std::map<std::string, std::string> kRefused = {
 // What each message says the rate law reads, after "reads ".
 const std::map<std::string, std::string> kReads = {
     {"sum_ab", "the tag x on A in reactant pattern 1 and the tag y on B in reactant pattern 2, "
-               "both in SA(p)+SB(q)."},
+               "both in SA(p)+SB(q) in function 'sAB'."},
     {"sum_inline", "the tag x on A in reactant pattern 1 and the tag y on B in reactant "
                    "pattern 2, both in fA(x)+fB(y)."},
     {"exp_ab", "the tag x on A in reactant pattern 1 and the tag y on B in reactant pattern 2, "
@@ -187,9 +194,8 @@ void test_oracle_model_loads(const std::string& xml) {
   }
   check(err.find("rule 'RR1' (R1): rate function '__rm_RR1_") != std::string::npos,
         "a negative factor names the function RM made for it: " + err);
-  check(err.find(", the factor of its rate law that RM reads at one of its tags, since RM "
-                 "prices a rate law reading two tags as the product of one factor per tag,") !=
-            std::string::npos,
+  check(err.find(", a factor of the rule's rate law, which RM takes apart into one factor "
+                 "for each reactant pattern whose tags it reads,") != std::string::npos,
         "a negative factor's message says what the function is: " + err);
 }
 
@@ -226,19 +232,78 @@ void test_negative_rate_law(const std::string& oracle_xml, const std::string& sc
         "a rate law negative overall stops the run: " + (err.empty() ? "it ran" : err));
 }
 
+// N1-N5 of the no-read fixture, at t = 2 from 1000 of each reactant: a
+// bimolecular rule at 4k per pair and a unimolecular one at 0.35 per
+// molecule.  Before the fixture RM priced N1-N3 at 2k (285.7) and, at
+// 3.14.0, never fired N4 and N5.
+void test_no_read_factor(const std::string& xml) {
+  rulemonkey::RuleMonkeySimulator sim(xml);
+  for (const auto& f : sim.unsupported_features())
+    check(false, "the no-read fixture loads with no error or warning: " + f.feature);
+  rulemonkey::EnsembleSpec spec;
+  spec.n_reps = 32;
+  auto const r = sim.run_ensemble({0.0, 2.0, 2}, spec, /*base_seed=*/7);
+  double const bi = 1000.0 - (1000.0 / (1.0 + (1000.0 * 4e-4 * 2.0)));
+  double const uni = 1000.0 * (1.0 - std::exp(-0.35 * 2.0));
+  const std::map<std::string, double> expected = {
+      {"N1", bi}, {"N2", bi}, {"N3", bi}, {"N4", uni}, {"N5", uni}};
+  for (const auto& [obs, want] : expected) {
+    auto const it = std::find(r.observable_names.begin(), r.observable_names.end(), obs);
+    check(it != r.observable_names.end(), "the no-read fixture has observable " + obs);
+    if (it == r.observable_names.end() || r.n_times() != 3)
+      continue;
+    auto const i = static_cast<std::size_t>(it - r.observable_names.begin());
+    double const mean = r.observable_mean[i][2];
+    double const sem = r.observable_sd[i][2] / std::sqrt(static_cast<double>(spec.n_reps));
+    check(std::abs(mean - want) <= (5.0 * sem) + 1.0, obs + " at t=2: " + std::to_string(mean) +
+                                                          " +/- " + std::to_string(sem) +
+                                                          ", closed form " + std::to_string(want));
+  }
+}
+
+// c3 of the no-read fixture made to read both tags and call itself twice.
+// Reading each call again would take 2^depth steps; RM reads a function
+// once on any one path and refuses the model as it refuses any function
+// that reads itself (BNG2 refuses it too).
+void test_self_reference(const std::string& noread_xml, const std::string& scratch) {
+  std::string xml = read_file(noread_xml);
+  std::string const body = "<Expression> (2*TA3)/1000 </Expression>";
+  auto const at = xml.find(body);
+  check(at != std::string::npos && xml.find(body, at + 1) == std::string::npos,
+        "the no-read fixture writes c3 once, as " + body);
+  if (at == std::string::npos)
+    return;
+  xml.replace(at, body.size(), "<Expression> (1+TA3(x))*(1+SB3(y))*c3(x,y)*c3(x,y) </Expression>");
+  {
+    std::ofstream out(scratch);
+    out << xml;
+  }
+  std::string err;
+  try {
+    rulemonkey::RuleMonkeySimulator sim(scratch);
+    sim.run({0.0, 1.0, 1}, /*seed=*/1);
+  } catch (const std::runtime_error& e) {
+    err = e.what();
+  }
+  check(err.find("function 'c3' depends on itself") != std::string::npos,
+        "a function that calls itself is refused: " + (err.empty() ? "it ran" : err));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 4) {
+  if (argc != 5) {
     std::fprintf(stderr,
                  "usage: %s local_two_tags_model.xml bng_oracle/xml/local_two_tags.xml "
-                 "scratch.xml\n",
+                 "local_two_tags_noread_model.xml scratch.xml\n",
                  argv[0]);
     return 2;
   }
   test_refused(argv[1]);
   test_oracle_model_loads(argv[2]);
-  test_negative_rate_law(argv[2], argv[3]);
+  test_negative_rate_law(argv[2], argv[4]);
+  test_no_read_factor(argv[3]);
+  test_self_reference(argv[3], argv[4]);
   if (g_failures > 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

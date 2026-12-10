@@ -274,20 +274,23 @@ The runtime severity model is two-level:
     `FunctionProduct("hAB(x,y)","fB(y)")` all read `x` at the `A` and `y`
     at the `B` (issue #183). RM takes such a rate law apart at load into
     one factor for each place it reads, splitting at `*` and `/` and
-    through the functions it calls, and taking a unary minus off an
-    operand, so that no factor is negative where the rate law is not. It
+    through the functions it calls, and taking a unary minus written on
+    an operand off it, so `-fA(x)*(-fB(y))` runs as `fA(x)*fB(y)`. It
     binds a called function's arguments as BNG2 does
     (`Function::evaluate_local`): by position, except one whose name a
     call on the way bound already, which keeps that binding. In a rate law
     of the tags `x` and `y`, `fx(x)*fx(y)` reads `fx` at `x` twice. That
     looks like a BNG2 bug, filed as RuleWorld/bionetgen#376; RM follows
-    BNG2 until it changes. A factor on each reactant runs as this `FunctionProduct`; a
-    `FunctionProduct` whose two factors both read one reactant, or one
-    molecule of a unimolecular rule, runs as a single local `Function` of
-    their product. A rate law that cannot be taken apart so is refused:
-    see "Tier-0 refusals" below. A factor that goes negative at run time
-    stops the run, as any negative rate does, with a message naming the
-    function RM made for it (`__rm_<rule>_rp<N>`).
+    BNG2 until it changes. A factor on each reactant runs as this
+    `FunctionProduct`; a `FunctionProduct` whose two factors both read one
+    reactant, or one molecule of a unimolecular rule, or one of whose
+    factors reads no tag, runs as a single local `Function` of their
+    product, read where the other factor reads. A rate law that cannot be
+    taken apart so is refused: see "Tier-0 refusals" below. A factor that
+    is negative at run time stops the run, as any negative rate does, with
+    a message naming the function RM made for it (`__rm_<rule>_rp<N>`).
+    That holds where the other factor is negative too: BNG2 runs the
+    positive product, but RM checks each factor as a rate of its own.
 - **`MM(kcat, Km)`** — Michaelis-Menten via NFsim's QSS formula:
   `sFree = 0.5·((S − Km − E) + √((S − Km − E)² + 4·Km·S))`,
   `a = kcat·sFree·E/(Km + sFree)`. Mirrors `MMRxnClass::update_a` in

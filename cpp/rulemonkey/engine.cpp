@@ -4840,11 +4840,11 @@ struct Engine::Impl {
   double checked_rate(const Rule& rule, double v, const std::string& fn) {
     if (!valid_rate(v)) {
       std::string what = fn.empty() ? std::string("rate") : "rate function '" + fn + "'";
-      // The loader's name for one factor of a rate law it took apart, one
-      // factor per tag (issue #183).
+      // The loader's name for a factor of a rate law it took apart, one
+      // factor per reactant pattern whose tags the law reads (issue #183).
       if (fn.rfind("__rm_", 0) == 0)
-        what += ", the factor of its rate law that RM reads at one of its tags, since RM "
-                "prices a rate law reading two tags as the product of one factor per tag,";
+        what += ", a factor of the rule's rate law, which RM takes apart into one factor for "
+                "each reactant pattern whose tags it reads,";
       refuse_rate(rule, what, v);
     }
     return v;

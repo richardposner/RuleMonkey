@@ -1,0 +1,93 @@
+# Fixture for tests/cpp/local_two_tags_test.cpp: FunctionProduct rate laws
+# with a factor that takes a tag but reads none (issue #183).  c(x) =
+# 2*TA/1000 reads only TA, a count of every A, 1000 throughout, so it is 2.
+# Neither BNG2's run_network ("Functions cannot contain arguments") nor
+# NFsim 2.0.1 (DOR2 needs two reactant patterns) simulates these, but BNG2's
+# network prices N1-N3 at 4k per pair, as `(k*(1+1))*_localFuncR1()`, and
+# the test checks RM's means against the closed forms, from 1000 of each:
+#
+#   N1 FunctionProduct("c1(y)","fB1(y)"), A1 untagged.   4k per pair.
+#   N2 FunctionProduct("fA2(x)","c2(x)"), B2 untagged.   4k.
+#   N3 FunctionProduct("c3(x,y)","fB3(y)").             4k.
+#      A bimolecular P(t) = 1000 - 1000/(1 + 1000*r*t): 444.4 at t = 2.
+#      RuleMonkey before this fixture put the factor that reads by the
+#      first Argument of the one that does not, at the A when it reads the
+#      B, for 2k: 285.7.
+#   N4 A4(s~0) -> A4(s~1), FunctionProduct("c4(x)","d4(x)"): a unimolecular
+#      FunctionProduct that reads no tag.  k1*2 per A4.
+#   N5 the same, FunctionProduct("g5(x)","c5(x)"), g5 reading the tag.
+#      k1*(1+1)*1 per A5.
+#      A unimolecular P(t) = 1000*(1 - exp(-r*t)): 503.4 at t = 2, r = 0.35.
+#      A unimolecular FunctionProduct has no second reactant pattern for
+#      its second factor, and RuleMonkey 3.14.0 never fired one.
+
+begin model
+begin parameters
+  k   1e-4
+  k1  0.175
+end parameters
+
+begin molecule types
+  A1(b)
+  B1(a)
+  A2(b)
+  B2(a)
+  A3(b)
+  B3(a)
+  A4(s~0~1)
+  A5(s~0~1)
+end molecule types
+
+begin seed species
+  A1(b) 1000
+  B1(a) 1000
+  A2(b) 1000
+  B2(a) 1000
+  A3(b) 1000
+  B3(a) 1000
+  A4(s~0) 1000
+  A5(s~0) 1000
+end seed species
+
+begin observables
+  Molecules N1 A1(b!+)
+  Molecules N2 A2(b!+)
+  Molecules N3 A3(b!+)
+  Molecules N4 A4(s~1)
+  Molecules N5 A5(s~1)
+  Molecules TA1 A1()
+  Molecules SB1 B1()
+  Molecules TA2 A2()
+  Molecules SA2 A2()
+  Molecules TA3 A3()
+  Molecules SB3 B3()
+  Molecules TA4 A4()
+  Molecules TA5 A5()
+  Molecules SA5 A5()
+end observables
+
+begin functions
+  c1(y) = 2*TA1/1000
+  fB1(y) = k*(1+SB1(y))
+  fA2(x) = k*(1+SA2(x))
+  c2(x) = 2*TA2/1000
+  c3(x,y) = 2*TA3/1000
+  fB3(y) = k*(1+SB3(y))
+  c4(x) = k1*TA4/1000
+  d4(x) = 2*TA4/1000
+  g5(x) = k1*(1+SA5(x))
+  c5(x) = TA5/1000
+end functions
+
+begin reaction rules
+  N1: A1(b) + B1%y(a) -> A1(b!1).B1%y(a!1)  FunctionProduct("c1(y)","fB1(y)")
+  N2: A2%x(b) + B2(a) -> A2%x(b!1).B2(a!1)  FunctionProduct("fA2(x)","c2(x)")
+  N3: A3%x(b) + B3%y(a) -> A3%x(b!1).B3%y(a!1)  FunctionProduct("c3(x,y)","fB3(y)")
+  N4: A4%x(s~0) -> A4%x(s~1)  FunctionProduct("c4(x)","d4(x)")
+  N5: A5%x(s~0) -> A5%x(s~1)  FunctionProduct("g5(x)","c5(x)")
+end reaction rules
+end model
+
+begin actions
+  writeXML({overwrite=>1})
+end actions

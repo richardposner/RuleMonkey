@@ -9,9 +9,20 @@ namespace rulemonkey {
 
 namespace {
 
-// Deeper than any chain of local functions a model writes; a chain that goes
-// on is a reference cycle, which the engine refuses at init.
-constexpr int kMaxDepth = 64;
+// Deeper than any chain of local functions a model writes.
+constexpr std::size_t kMaxDepth = 64;
+
+// The local functions whose expressions are being read, outermost first.  A
+// function already on the path calls itself, which the engine refuses at
+// init (BNG2 refuses it in the model); it is not read again, since reading a
+// function that calls itself twice again and again would take 2^depth
+// steps.
+using CallPath = std::vector<std::string>;
+
+// `gf` read from `path`: neither too deep nor a function on the path.
+bool enters(const CallPath& path, const GlobalFunction& gf) {
+  return path.size() < kMaxDepth && std::find(path.begin(), path.end(), gf.name) == path.end();
+}
 
 // Where a function's expression is read, what its names mean.  `names` holds
 // every name a call on the way there bound, with the place it names, or
@@ -73,7 +84,7 @@ Scope callee_scope(const GlobalFunction& gf, const std::vector<std::string>& arg
   return sub;
 }
 
-void collect_reads(const Model& model, const std::string& text, const Scope& scope, int depth,
+void collect_reads(const Model& model, const std::string& text, const Scope& scope, CallPath& path,
                    std::set<TagTarget>& out) {
   auto const places = scope.places();
   for (const auto& call : expr::calls_in(text)) {
@@ -84,17 +95,18 @@ void collect_reads(const Model& model, const std::string& text, const Scope& sco
           out.insert(it->second);
       }
     } else if (const GlobalFunction* gf = local_function(model, call.name);
-               gf != nullptr && depth < kMaxDepth) {
-      collect_reads(model, gf->expression_text, callee_scope(*gf, call.args, scope), depth + 1,
-                    out);
+               gf != nullptr && enters(path, *gf)) {
+      path.push_back(gf->name);
+      collect_reads(model, gf->expression_text, callee_scope(*gf, call.args, scope), path, out);
+      path.pop_back();
     }
   }
 }
 
 std::set<TagTarget> reads(const Model& model, const std::string& text, const Scope& scope,
-                          int depth) {
+                          CallPath& path) {
   std::set<TagTarget> out;
-  collect_reads(model, text, scope, depth, out);
+  collect_reads(model, text, scope, path, out);
   return out;
 }
 
@@ -128,11 +140,13 @@ public:
   Splitter(const Model& model, std::map<TagTarget, std::string> rule_names, RateLawFactors& out)
       : model_(&model), rule_names_(std::move(rule_names)), out_(&out) {}
 
-  // Take `text` apart at its `*` and `/`, and inside the local functions it
-  // calls where one part reads two places, down to parts that are not a
-  // product and read one place at most.  False, with `out_` saying why, when
-  // a part that reads two cannot be taken apart.
-  bool split(const std::string& text, const Scope& scope, bool divides, int depth) {
+  // Take `text`, the expression of `function` or, where that is empty, the
+  // rate law's own call, apart at its `*` and `/`, and inside the local
+  // functions it calls where one part reads two places, down to parts that
+  // are not a product and read one place at most.  False, with `out_` saying
+  // why, when a part that reads two cannot be taken apart.
+  bool split(const std::string& text, const Scope& scope, bool divides,
+             const std::string& function) {
     std::string t = text;
     // A sign written on an operand is the rate law's, not the factor's: a
     // law that is not negative may have negative operands, `-k*f(x)*-g(y)`.
@@ -143,16 +157,22 @@ public:
     auto const factors = expr::split_product(t);
     if (factors.size() > 1)
       return std::all_of(factors.begin(), factors.end(), [&](const expr::ProductFactor& f) {
-        return split(f.text, scope, divides != f.divides, depth);
+        return split(f.text, scope, divides != f.divides, function);
       });
-    std::set<TagTarget> r = reads(*model_, t, scope, depth);
+    std::set<TagTarget> r = reads(*model_, t, scope, path_);
     if (r.size() <= 1) {
       parts.push_back({t, divides, scope.places(), std::move(r)});
       return true;
     }
-    if (auto const call = expr::whole_call(t); call && depth < kMaxDepth) {
-      if (const GlobalFunction* gf = local_function(*model_, call->name))
-        return split(gf->expression_text, callee_scope(*gf, call->args, scope), divides, depth + 1);
+    if (auto const call = expr::whole_call(t)) {
+      if (const GlobalFunction* gf = local_function(*model_, call->name);
+          gf != nullptr && enters(path_, *gf)) {
+        path_.push_back(gf->name);
+        bool const ok =
+            split(gf->expression_text, callee_scope(*gf, call->args, scope), divides, gf->name);
+        path_.pop_back();
+        return ok;
+      }
     }
     auto it = r.begin();
     out_->separable = false;
@@ -161,6 +181,7 @@ public:
     out_->first_tag = rule_name(out_->first);
     out_->second_tag = rule_name(out_->second);
     out_->unseparable_part = factors.front().text;
+    out_->unseparable_function = function;
     return false;
   }
 
@@ -174,6 +195,7 @@ public:
   bool negative = false;
 
 private:
+  CallPath path_;
   const Model* model_;
   std::map<TagTarget, std::string> rule_names_;
   RateLawFactors* out_;
@@ -183,7 +205,8 @@ private:
 
 std::set<TagTarget> tags_read(const Model& model, const TaggedCall& call) {
   auto const [scope, text] = top_level(model, call);
-  return reads(model, text, scope, 0);
+  CallPath path;
+  return reads(model, text, scope, path);
 }
 
 RateLawFactors factor_rate_law(const Model& model, const std::vector<TaggedCall>& calls) {
@@ -196,7 +219,7 @@ RateLawFactors factor_rate_law(const Model& model, const std::vector<TaggedCall>
   Splitter splitter(model, rule_names, out);
   for (const auto& call : calls) {
     auto const [scope, text] = top_level(model, call);
-    if (!splitter.split(text, scope, false, 0))
+    if (!splitter.split(text, scope, false, ""))
       return out;
   }
 

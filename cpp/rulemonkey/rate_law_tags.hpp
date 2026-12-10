@@ -86,18 +86,22 @@ struct RateLawFactors {
 
   // When the rate law cannot be taken apart into one factor per place: the
   // two places that would have to share a factor, the rule's names for
-  // them, and, if it is one part that reads both, that part's text.
+  // them, and, if it is one part that reads both, that part's text, as the
+  // function it is in writes it, and that function's name (empty for the
+  // rate law's own call).
   bool separable = true;
   TagTarget first, second;
   std::string first_tag, second_tag;
   std::string unseparable_part;
+  std::string unseparable_function;
 };
 
 // The rate law that multiplies `calls` together, taken apart at its `*` and
 // `/`, and inside the local functions it calls where a part reads two
 // places, down to parts that are no product and read one place at most, the
-// parts then grouped by place.  A unary minus on an operand is taken off it,
-// so that no factor is negative where the rate law is not.  It is separable
+// parts then grouped by place.  A unary minus written on an operand is taken
+// off it, so a sign written on each of two operands makes neither factor
+// negative; a factor negative by its value stays negative.  It is separable
 // when every part reads one place at most and no two places it reads lie in
 // one reactant pattern.
 RateLawFactors factor_rate_law(const Model& model, const std::vector<TaggedCall>& calls);
