@@ -240,8 +240,10 @@ an `A` whose `b` is already bound, and BNG2 then gives `b` a second bond
 it, so RuleMonkey refuses at the first firing that would do it, and the
 run, ensemble or session stops there. If the rule should bind only a free
 `b`, write it free on the reactant: `A(b) + C(a) -> A(b!1).C(a!1)`. A rule
-that breaks the bond before it makes one, as
-`A(b!1).B(a!1) + C(a) -> A(b!2).C(a!2) + B(a)` does, is not affected.
+that moves a bond is not affected: one that breaks the old bond, as
+`A(b!1).B(a!1) + C(a) -> A(b!2).C(a!2) + B(a)` does, or one that deletes
+the old partner, as `A(b!1).B(a!1) + C(a) -> A(b!2).C(a!2) DeleteMolecules`
+does.
 
 ### "ExprTk compilation failed for expression: '...'"
 

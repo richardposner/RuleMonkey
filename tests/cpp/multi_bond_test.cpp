@@ -15,10 +15,14 @@
 //   - second_bond_model.xml: rule bind, A(b!?) + C(a) -> A(b!1).C(a!1),
 //     would give a bound A a second bond, as BNG2 does.  No pattern holds
 //     such a component, so the run, the ensemble and a session refuse at
-//     the first such firing.  Rule swap,
-//     A(b!1).B(a!1) + C(a) -> A(b!2).C(a!2) + B(a), breaks A's bond before
-//     it makes one, so with bind off (kbind = 0) it runs and turns all 5
-//     A.B into A.C.
+//     the first such firing.  Two rules move A's bond from B, and with
+//     bind off (kbind = 0) each runs and turns all 5 A.B into A.C or A.D:
+//     swap, A(b!1).B(a!1) + C(a) -> A(b!2).C(a!2) + B(a), breaks the bond
+//     before it makes one, and move,
+//     A(b!1).B(a!1) + D(a) -> A(b!2).D(a!2) DeleteMolecules, deletes B,
+//     for which BNG2 writes no DeleteBond: its AddBond comes while A(b) is
+//     still bound to B.  RM used to overwrite that bond, and deleting B
+//     then broke the new one, so move made no A.D.
 
 #include "rulemonkey/simulator.hpp"
 
@@ -26,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -111,7 +116,8 @@ void test_patterns(const std::string& xml) {
   };
 
   std::string text = read_file(xml);
-  auto const path = std::filesystem::temp_directory_path() / "rm_multi_bond.xml";
+  auto const path = std::filesystem::temp_directory_path() /
+                    ("rm_multi_bond_" + std::to_string(std::random_device{}()) + ".xml");
   for (const auto& s : steps) {
     std::ofstream(path) << text;
     auto const what = refusal([&] { rulemonkey::RuleMonkeySimulator const sim(path.string()); });
@@ -148,16 +154,29 @@ void test_second_bond(const std::string& xml) {
     check(!sim.has_session(), "session: a refused session ends");
   }
   {
-    // Bind off: swap breaks each A.B bond before it makes A.C.
-    rulemonkey::RuleMonkeySimulator sim(xml);
-    sim.set_param("kbind", 0);
-    try {
-      auto const result = sim.run(span(50.0), 1);
-      auto const n = result.n_times();
-      check(n == 11 && result.observable_data.size() == 1 && result.observable_data[0][n - 1] == 5,
-            "kbind = 0: swap turns all 5 A.B into A.C");
-    } catch (const std::exception& e) {
-      check(false, std::string("kbind = 0: threw ") + e.what());
+    // Bind off: one rule at a time moves each A.B bond.  The observables
+    // are AC, AD and Btot.
+    struct Move {
+      const char* off;  // the other moving rule's constant, set to 0
+      double ac, ad, b; // at t = 50
+      const char* label;
+    };
+    Move const moves[] = {{"kmove", 5, 0, 5, "swap turns all 5 A.B into A.C, freeing B"},
+                          {"kswap", 0, 5, 0, "move turns all 5 A.B into A.D, deleting B"}};
+    for (const auto& mv : moves) {
+      rulemonkey::RuleMonkeySimulator sim(xml);
+      sim.set_param("kbind", 0);
+      sim.set_param(mv.off, 0);
+      try {
+        auto const result = sim.run(span(50.0), 1);
+        auto const n = result.n_times();
+        auto const& d = result.observable_data;
+        check(n == 11 && d.size() == 3 && d[0][n - 1] == mv.ac && d[1][n - 1] == mv.ad &&
+                  d[2][n - 1] == mv.b,
+              std::string("kbind = 0, ") + mv.off + " = 0: " + mv.label);
+      } catch (const std::exception& e) {
+        check(false, std::string("kbind = 0, ") + mv.off + " = 0: threw " + e.what());
+      }
     }
   }
 }

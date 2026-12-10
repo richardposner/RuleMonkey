@@ -29,17 +29,21 @@ The runtime severity model is two-level:
   `Bound` (`x!+` or `x!?`), `BoundTo` (`x!1` shared label),
   `Wildcard` (component omitted).
 - Multi-molecule reactant patterns (`A(b!1).B(a!1)`), including
-  multi-bond rings.
+  multi-bond rings. A pattern counts one reaction per distinct placement
+  of its reaction center, whichever molecule it lists first; the sampler
+  draws among those, and rejects a draw in which two patterns (or two
+  molecules of one pattern) land on the same molecule — see
+  "Multi-molecule reactant patterns" below.
 - One bond per component. A component with more than one bond
   (`A(b!1!2)`) is refused: at load in a seed species or a pattern, and
   during a run at the firing where a rule would bond a component that is
   bound already, which a reactant that does not write it free
   (`A(b!?)`) can do (issue #171). Give the molecule one component per
-  bond, `A(b1,b2)` or `A(b,b)`. A pattern counts one reaction per distinct placement
-  of its reaction center, whichever molecule it lists first; the sampler
-  draws among those, and rejects a draw in which two patterns (or two
-  molecules of one pattern) land on the same molecule — see
-  "Multi-molecule reactant patterns" below.
+  bond, `A(b1,b2)` or `A(b,b)`. A rule that moves a bond runs: one that
+  breaks the old bond (`A(b!1).B(a!1) + C(a) -> A(b!2).C(a!2) + B(a)`),
+  and one that deletes the old partner
+  (`A(b!1).B(a!1) + C(a) -> A(b!2).C(a!2) DeleteMolecules`), for which
+  BNG2 writes no DeleteBond.
 - Three or more reactant patterns (`A + A + A -> P`,
   `A(s,d!1).D(d!1) + A(s) + A(s) -> P`) under an elementary rate law —
   see "N-ary reactant rules" below.

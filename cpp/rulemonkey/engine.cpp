@@ -996,6 +996,7 @@ public:
       --comps_[comp].state_index;
   }
   void set_partner(int comp, int partner) { comps_[comp].bond_partner = partner; }
+  bool bound(int comp) const { return comps_[comp].bond_partner >= 0; }
   void add_bond(int a, int b) {
     comps_[a].bond_partner = b;
     comps_[b].bond_partner = a;
@@ -4842,9 +4843,10 @@ struct Engine::Impl {
   // (A(b!1!2)).  RM holds one bond per component, and the new bond would
   // overwrite the old one on this end while its old partner still named
   // it.  A rule that breaks the bond first, as in a bond swap, frees the
-  // component before it gets here.  BNG2 writes every pattern that holds
-  // such a component, and the loader refuses those, so this is the one
-  // way a run can reach it.
+  // component before it gets here, and so does one that deletes the
+  // partner molecule (see the AddBond case of fire_rule).  BNG2 writes
+  // every pattern that holds such a component, and the loader refuses
+  // those, so this is the one way a run can reach it.
   void refuse_second_bond(const Rule& rule, int comp) {
     if (pool.component(comp).bond_partner < 0)
       return;
@@ -10606,6 +10608,12 @@ struct Engine::Impl {
       case OpType::AddBond: {
         int const ca = post_comp(op.comp_flat_a, op.product_mol_a, op.product_comp_a);
         int const cb = post_comp(op.comp_flat_b, op.product_mol_b, op.product_comp_b);
+        // A bond on a component still bound in the copy would be a second
+        // one, which fire_rule refuses (issue #171).  Let the event through
+        // to that refusal, rather than judge the constraints on a graph
+        // with the old bond overwritten.
+        if (ca >= 0 && cb >= 0 && (post.bound(ca) || post.bound(cb)))
+          return true;
         if (ca >= 0 && cb >= 0)
           post.add_bond(ca, cb);
         break;
@@ -11896,6 +11904,35 @@ struct Engine::Impl {
       }
 
       case OpType::AddBond: {
+        // Ready `comp` for the bond.  BNG2 writes no DeleteBond for a bond
+        // whose partner the rule deletes as a molecule, as in
+        // A(b!1).B(a!1) + C(a) -> A(b!2).C(a!2) DeleteMolecules: its
+        // AddBond comes while A(b) is still bound to B, and its Delete
+        // after (issue #171).  The bond goes with B, so break it here, as
+        // the Delete would; it used to be overwritten, and deleting B then
+        // broke the new one.  A component bound to anything else would get
+        // a second bond, which is refused.
+        auto free_for_bond = [&](int comp) {
+          int const partner = pool.component(comp).bond_partner;
+          if (partner < 0)
+            return;
+          int const partner_mol = pool.mol_of_comp(partner);
+          bool const deleted_later =
+              std::any_of(rule.operations.begin(), rule.operations.end(), [&](const RuleOp& d) {
+                return d.type == OpType::DeleteMolecule && !d.delete_connected &&
+                       d.delete_pattern_mol_idx >= 0 &&
+                       d.delete_pattern_mol_idx < static_cast<int>(match.mol_ids.size()) &&
+                       match.mol_ids[d.delete_pattern_mol_idx] == partner_mol;
+              });
+          if (!deleted_later)
+            refuse_second_bond(rule, comp);
+          affected.insert(partner_mol);
+          mark_comp(partner);
+          affected.insert(pool.mol_of_comp(comp));
+          mark_comp(comp);
+          pool.remove_bond(comp);
+          bond_changed = true;
+        };
         int comp_a = -1, comp_b = -1;
 
         if (op.comp_flat_a >= 0 && op.comp_flat_a < static_cast<int>(match.comp_ids.size()))
@@ -11922,8 +11959,8 @@ struct Engine::Impl {
         }
 
         if (comp_a >= 0 && comp_b >= 0) {
-          refuse_second_bond(rule, comp_a);
-          refuse_second_bond(rule, comp_b);
+          free_for_bond(comp_a);
+          free_for_bond(comp_b);
           pool.add_bond(comp_a, comp_b);
           affected.insert(pool.mol_of_comp(comp_a));
           affected.insert(pool.mol_of_comp(comp_b));

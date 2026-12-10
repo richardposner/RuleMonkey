@@ -69,12 +69,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `A(b!?) + C(a) -> A(b!1).C(a!1)`, which BNG2 runs by giving a bound `b` a
   second bond. RuleMonkey replaced the old bond on `A` while its old
   partner still named `A`. The run now stops at the first such firing with
-  a message naming the rule and the component; a rule that breaks the bond
-  before it makes one (a bond swap) is not affected. New test
-  `multi_bond_test`, on two models BNG2 wrote, fails on `main`. Of 21,836
-  BNG XML files on the development machine (1.37 million bonds), none has
-  a component with two bonds, and no AddBond lands on a component its
-  reactant writes `!?`. All 212 model XMLs in the test tree run
+  a message naming the rule and the component. Of 21,836 BNG XML files on
+  the development machine (1.37 million bonds), none has a component with
+  two bonds, and no AddBond lands on a component its reactant writes `!?`.
+
+- **A rule that moved a bond by deleting the old partner made no bond
+  (found with issue #171).** For
+  `A(b!1).B(a!1) + C(a) -> A(b!2).C(a!2) DeleteMolecules`, BNG2 writes no
+  DeleteBond: its AddBond comes while `A(b)` is still bound to `B`, and
+  its Delete of `B` after. RuleMonkey overwrote the bond on `A`, and
+  deleting `B` then broke the new one, so `A` ended free and `C` held a
+  bond to nothing. On NFsim's basic model `v34` (an enzyme turns bound `A`
+  and `B` into bound `P` and `Q`, `DeleteMolecules`), the observable
+  `E1(a!1).P(e1!1)` was always 0, against 0.44 at t = 20 from BNG2.pl
+  2.9.3's SSA. The AddBond now breaks a bond whose partner the rule
+  deletes, as the Delete would. `v34` agrees with BNG2's SSA (2,000 BNG2
+  and 4,000 RM runs; every |z| < 1.6 for `P` and `E1.P` at t = 5 to 20).
+  New test `multi_bond_test`, on two models BNG2 wrote, covers both
+  entries and fails on `main`. All 212 model XMLs in the test tree run
   byte-identical to `main` at seed 1.
 
 - **A pattern or seed bond whose site its pattern does not hold was dropped,
