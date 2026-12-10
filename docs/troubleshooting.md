@@ -213,6 +213,36 @@ regenerate the XML with `writeXML()`. RM refuses it rather than drop the
 bond and match the pattern, or make the species, without it, which it used
 to do.
 
+### `XML: …: <Bond id="…" site1="…"> bonds A(b), which an earlier <Bond> of the pattern already bonds` (or `of the species`)
+
+A seed species or a pattern (of an observable, a rule, a constraint or an
+energy pattern) has a component with more than one bond, as `A(b!1!2)`.
+BNGL allows it, and BNG2 writes it as two `<Bond>` elements that name the
+same site:
+
+```
+XML: species 'S1' (A(b!1!2).B(a!1).B(a!2)): <Bond id="S1_B2" site1="S1_M1_C1"> bonds A(b), which an earlier <Bond> of the species already bonds: a component with more than one bond (A(b!1!2) in BNGL) is not supported
+```
+
+RuleMonkey gives a component at most one bond, so it cannot run such a
+model. It used to load it without a word, and the second bond replaced the
+first: a seed `A(b!1!2).B(a!1).B(a!2)` made no such complex. NFsim 2.0.1
+exits on this XML too. To run the model here, give the molecule one
+component per bond, `A(b1,b2)` or `A(b,b)`, so that each bond has its own
+site.
+
+### `rule '…': makes a bond on A(b), which is bound already, at t=…`
+
+The same limit, met during a run. A rule's reactant does not write the
+component free, as `A(b!?) + C(a) -> A(b!1).C(a!1)` does, so it can match
+an `A` whose `b` is already bound, and BNG2 then gives `b` a second bond
+(its network holds `A(b!1!2).B(a!1).C(a!2)`). No pattern of the XML shows
+it, so RuleMonkey refuses at the first firing that would do it, and the
+run, ensemble or session stops there. If the rule should bind only a free
+`b`, write it free on the reactant: `A(b) + C(a) -> A(b!1).C(a!1)`. A rule
+that breaks the bond before it makes one, as
+`A(b!1).B(a!1) + C(a) -> A(b!2).C(a!2) + B(a)` does, is not affected.
+
 ### "ExprTk compilation failed for expression: '...'"
 
 A rate-law / function / parameter expression could not be compiled by

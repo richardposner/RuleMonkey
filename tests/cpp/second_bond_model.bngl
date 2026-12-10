@@ -1,0 +1,35 @@
+# Fixture for tests/cpp/multi_bond_test.cpp (issue #171).  A reactant that
+# does not write a component free, A(b!?), matches it bound, and BNG2 gives
+# it the rule's bond as a second one: its network holds A(b!1!2).B(a!1).C(a!2).
+# No pattern of the XML holds such a component, so the loader cannot see it;
+# the run must refuse at the first such firing rather than overwrite the
+# bond A already holds.  Rule swap moves B's bond on A to a C: it breaks
+# the bond before it makes one, so with kbind = 0 it runs past that check,
+# and all 5 A.B become A.C.
+
+begin model
+begin parameters
+  kbind 1
+  kswap 1
+end parameters
+begin molecule types
+  A(b)
+  B(a)
+  C(a)
+end molecule types
+begin seed species
+  A(b) 5
+  A(b!1).B(a!1) 5
+  C(a) 20
+end seed species
+begin observables
+  Molecules AC A(b!1).C(a!1)
+end observables
+begin reaction rules
+  bind: A(b!?) + C(a) -> A(b!1).C(a!1) kbind
+  swap: A(b!1).B(a!1) + C(a) -> A(b!2).C(a!2) + B(a) kswap
+end reaction rules
+end model
+begin actions
+writeXML({overwrite=>1})
+end actions

@@ -1,0 +1,32 @@
+# Fixture for tests/cpp/multi_bond_test.cpp (issue #171).  BNGL lets a
+# component hold more than one bond, as A(b!1!2), and BNG2 writes it as two
+# <Bond> on one site.  RuleMonkey gives a component one bond, so the loader
+# must refuse each: here in a seed species, an observable pattern, a rule's
+# reactant pattern and a rule's product pattern.  The test loads this XML,
+# then copies with the second bond of each in turn taken out, so the next
+# one is the one refused.
+
+begin model
+begin parameters
+  k 1
+end parameters
+begin molecule types
+  A(b)
+  B(a)
+end molecule types
+begin seed species
+  A(b!1!2).B(a!1).B(a!2) 3
+  A(b!1).B(a!1) 5
+  B(a) 5
+end seed species
+begin observables
+  Molecules ABB A(b!1!2).B(a!1).B(a!2)
+end observables
+begin reaction rules
+  split: A(b!1!2).B(a!1).B(a!2) -> A(b!1).B(a!1) + B(a) k
+  join: A(b!1).B(a!1) + B(a) -> A(b!1!2).B(a!1).B(a!2) k
+end reaction rules
+end model
+begin actions
+writeXML({overwrite=>1})
+end actions

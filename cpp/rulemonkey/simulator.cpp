@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -477,9 +478,18 @@ std::string xml_owner(const char* kind, const std::string& id, const std::string
 // and to take a molecule's id as component -1.  `owner` names the pattern's
 // or species' element for the message, and `holder` is what holds the ids:
 // "pattern" or "species".
+//
+// `bonded` holds the ends of the pattern's or species' earlier bonds, and
+// receives this one's.  A component one of them already bonds is refused
+// as unsupported (issue #171): BNGL lets a component hold more than one
+// bond (A(b!1!2)), and BNG2 writes it as two <Bond> on one site, but RM
+// gives a component one bond, so the second used to overwrite the first
+// without a word.  `component_text` names an end as BNGL, A(b), for that
+// message.
 std::array<std::pair<int, int>, 2>
 bond_ends(const XmlNode& bn, const std::unordered_map<std::string, std::pair<int, int>>& ids,
-          const std::string& owner, const char* holder) {
+          const std::string& owner, const char* holder, std::set<std::pair<int, int>>& bonded,
+          const std::function<std::string(std::pair<int, int>)>& component_text) {
   std::string const s1 = need_attr(bn, "site1");
   std::string const s2 = need_attr(bn, "site2");
   auto refuse = [&](const std::string& attrs, const std::string& why) {
@@ -519,6 +529,22 @@ bond_ends(const XmlNode& bn, const std::unordered_map<std::string, std::pair<int
     attrs += '"';
     throw refuse(attrs, "bonds a component to itself");
   }
+  for (int i = 0; i < 2; ++i) {
+    if (bonded.count(ends[i]) == 0)
+      continue;
+    std::string attrs = i == 0 ? "site1=\"" : "site2=\"";
+    attrs += i == 0 ? s1 : s2;
+    attrs += '"';
+    std::string why = "bonds ";
+    why += component_text(ends[i]);
+    why += ", which an earlier <Bond> of the ";
+    why += holder;
+    why += " already bonds: a component with more than one bond (A(b!1!2) in BNGL) is not "
+           "supported";
+    throw refuse(attrs, why);
+  }
+  bonded.insert(ends[0]);
+  bonded.insert(ends[1]);
   return ends;
 }
 
@@ -603,10 +629,15 @@ Pattern parse_pattern(const XmlNode& pat_node, const Model& model,
   // Bonds
   auto* bond_list = find_child(pat_node, "ListOfBonds");
   if (bond_list) {
+    std::set<std::pair<int, int>> bonded;
+    auto const component_text = [&](std::pair<int, int> end) {
+      const auto& pm = pat.molecules[end.first];
+      return pm.type_name + "(" + pm.components[end.second].name + ")";
+    };
     for (auto& bn : bond_list->children) {
       if (bn.name != "Bond")
         continue;
-      auto const [e1, e2] = bond_ends(bn, id_to_flat, owner, "pattern");
+      auto const [e1, e2] = bond_ends(bn, id_to_flat, owner, "pattern", bonded, component_text);
       PatternBond pb;
       pb.comp_flat_a = pat.flat_index(e1.first, e1.second);
       pb.comp_flat_b = pat.flat_index(e2.first, e2.second);
@@ -2298,10 +2329,15 @@ Model load_model(const std::string& xml_path,
         bl = find_child(*mol_list, "ListOfBonds");
       if (bl) {
         std::string const owner = xml_owner("species", si.id, si.name);
+        std::set<std::pair<int, int>> bonded;
+        auto const component_text = [&](std::pair<int, int> end) {
+          const auto& mol = si.molecules[end.first];
+          return mol.type_name + "(" + mol.comp_states[end.second].first + ")";
+        };
         for (auto& bn : bl->children) {
           if (bn.name != "Bond")
             continue;
-          auto const [e1, e2] = bond_ends(bn, id_map, owner, "species");
+          auto const [e1, e2] = bond_ends(bn, id_map, owner, "species", bonded, component_text);
           SpeciesInitBond bond;
           bond.mol_a = e1.first;
           bond.comp_a = e1.second;

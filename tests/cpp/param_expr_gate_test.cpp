@@ -46,9 +46,10 @@ int main(int argc, char* argv[]) {
     return 2;
   }
 
-  // Fixtures the loader refuses as malformed XML, by design.  The test that
-  // uses each one checks the refusal.
-  const std::set<std::string> refused_at_load = {"malformed_operations_label_model.xml"};
+  // Fixtures the loader refuses, as malformed XML or as unsupported, by
+  // design.  The test that uses each one checks the refusal.
+  const std::set<std::string> refused_at_load = {"malformed_operations_label_model.xml",
+                                                 "multi_bond_model.xml"};
 
   // Deterministic order: directory iteration order is unspecified.
   std::vector<std::string> xmls;

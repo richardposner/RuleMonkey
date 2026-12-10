@@ -559,6 +559,20 @@ add_test(
     COMMAND malformed_bonds_test ${_rulemonkey_test_dir}/cpp/malformed_bonds_model.xml
 )
 
+# A component with more than one bond, A(b!1!2), which BNG2 writes as two
+# <Bond> on one site, is refused (issue #171): at load in a seed species or
+# pattern, and at the firing where a rule whose reactant does not write the
+# component free, A(b!?), would bond a bound one.  The loader used to let
+# the second bond overwrite the first.
+add_executable(multi_bond_test cpp/multi_bond_test.cpp)
+target_link_libraries(multi_bond_test PRIVATE rulemonkey)
+
+add_test(
+    NAME multi_bond_test
+    COMMAND multi_bond_test ${_rulemonkey_test_dir}/cpp/multi_bond_model.xml
+        ${_rulemonkey_test_dir}/cpp/second_bond_model.xml
+)
+
 # A rate law that evaluates negative, NaN or infinite is refused (issue
 # #147), as BioNetGen's stochastic simulators refuse a negative rate; it used
 # to be clamped to 0 with one warning.  Pins the refusal from run(),

@@ -29,7 +29,13 @@ The runtime severity model is two-level:
   `Bound` (`x!+` or `x!?`), `BoundTo` (`x!1` shared label),
   `Wildcard` (component omitted).
 - Multi-molecule reactant patterns (`A(b!1).B(a!1)`), including
-  multi-bond rings. A pattern counts one reaction per distinct placement
+  multi-bond rings.
+- One bond per component. A component with more than one bond
+  (`A(b!1!2)`) is refused: at load in a seed species or a pattern, and
+  during a run at the firing where a rule would bond a component that is
+  bound already, which a reactant that does not write it free
+  (`A(b!?)`) can do (issue #171). Give the molecule one component per
+  bond, `A(b1,b2)` or `A(b,b)`. A pattern counts one reaction per distinct placement
   of its reaction center, whichever molecule it lists first; the sampler
   draws among those, and rejects a draw in which two patterns (or two
   molecules of one pattern) land on the same molecule — see

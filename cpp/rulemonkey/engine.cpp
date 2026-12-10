@@ -4835,6 +4835,33 @@ struct Engine::Impl {
                              "; a rate must be a finite, non-negative number");
   }
 
+  // A bond `rule` makes on component `comp`, refused if `comp` is bound
+  // already (issue #171).  BNG2 gives a component every bond a rule makes
+  // on it, so a reactant that does not write the component free, as
+  // A(b!?) + C(a) -> A(b!1).C(a!1) does, gives a bound one a second bond
+  // (A(b!1!2)).  RM holds one bond per component, and the new bond would
+  // overwrite the old one on this end while its old partner still named
+  // it.  A rule that breaks the bond first, as in a bond swap, frees the
+  // component before it gets here.  BNG2 writes every pattern that holds
+  // such a component, and the loader refuses those, so this is the one
+  // way a run can reach it.
+  void refuse_second_bond(const Rule& rule, int comp) {
+    if (pool.component(comp).bond_partner < 0)
+      return;
+    int const mid = pool.mol_of_comp(comp);
+    const auto& mol = pool.molecule(mid);
+    const auto& mt = model.molecule_types[mol.type_index];
+    auto const ci =
+        std::find(mol.comp_ids.begin(), mol.comp_ids.end(), comp) - mol.comp_ids.begin();
+    refused = true;
+    throw std::runtime_error("rule '" + rule.id + "' (" + rule.name + "): makes a bond on " +
+                             mt.name + "(" + mt.components[ci].name + "), which is bound " +
+                             "already, at t=" + format_number(current_time) +
+                             "; a component with more than one bond (A(b!1!2) in BNGL) is not "
+                             "supported. Write the component free on the reactant, " +
+                             mt.name + "(" + mt.components[ci].name + "), to bind only a free one");
+  }
+
   // `v`, the value of `rule`'s rate law, or `rule`'s rate-law function `fn`
   // where the law is local; refused unless it is a valid rate.
   double checked_rate(const Rule& rule, double v, const std::string& fn) {
@@ -11895,6 +11922,8 @@ struct Engine::Impl {
         }
 
         if (comp_a >= 0 && comp_b >= 0) {
+          refuse_second_bond(rule, comp_a);
+          refuse_second_bond(rule, comp_b);
           pool.add_bond(comp_a, comp_b);
           affected.insert(pool.mol_of_comp(comp_a));
           affected.insert(pool.mol_of_comp(comp_b));

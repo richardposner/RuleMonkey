@@ -54,6 +54,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A component with more than one bond (`A(b!1!2)`) loaded from XML and
+  ran wrong (issue #171).** BNGL lets a component hold more than one bond,
+  and BNG2.pl 2.9.5 writes it as two `<Bond>` elements that name the same
+  site. RuleMonkey gives a component one bond, and the loader took the
+  second `<Bond>` without a word, so it replaced the first: with the seed
+  species `A(b!1!2).B(a!1).B(a!2)` at 3, the observable for that species
+  read 0. NFsim 2.0.1 exits on such XML. The loader now refuses it as
+  unsupported in a seed species or in any pattern, naming the element, the
+  bond and the component: `XML: species 'S1' (A(b!1!2).B(a!1).B(a!2)):
+  <Bond id="S1_B2" site1="S1_M1_C1"> bonds A(b), which an earlier <Bond> of
+  the species already bonds: …`. One case shows in no pattern: a rule
+  whose reactant does not write the component free, as
+  `A(b!?) + C(a) -> A(b!1).C(a!1)`, which BNG2 runs by giving a bound `b` a
+  second bond. RuleMonkey replaced the old bond on `A` while its old
+  partner still named `A`. The run now stops at the first such firing with
+  a message naming the rule and the component; a rule that breaks the bond
+  before it makes one (a bond swap) is not affected. New test
+  `multi_bond_test`, on two models BNG2 wrote, fails on `main`. Of 21,836
+  BNG XML files on the development machine (1.37 million bonds), none has
+  a component with two bonds, and no AddBond lands on a component its
+  reactant writes `!?`. All 212 model XMLs in the test tree run
+  byte-identical to `main` at seed 1.
+
 - **A pattern or seed bond whose site its pattern does not hold was dropped,
   or indexed component -1 (issue #169).** BNG2 names each `<Bond>`'s two
   sites by the ids of two distinct components of the bond's own pattern or
