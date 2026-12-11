@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`harness/perf_baseline.py --nfsim` no longer passes `-utl` to NFsim.**
+  It took each model's `nfsim_flags` from `sim_params.tsv`, which lists
+  `-utl 5` for the ring models. On `rm_tlbr_rings` that run of NFsim 2.0.1
+  is wrong: bound-ligand counts 5 to 9 times the exact SSA reference. The
+  baseline posted on #124 showed NFsim at 1,519 µs per event there;
+  without `-utl` it is about 29,700 µs and agrees with the reference. On
+  `bench_blbr_rings_posner1995`, the other baseline model with `-utl 5`,
+  the flag changes nothing: 20 of 20 seeds give byte-identical output.
+
 ## [3.14.1] — 2026-12-09
 
 ### Added

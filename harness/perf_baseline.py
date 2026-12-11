@@ -15,7 +15,8 @@ Options add columns:
   --ref-driver PATH      a second rm_driver, timed the same way; its
                          microseconds per event and the ratio RM / Ref.
   --nfsim                NFsim from $NFSIM_BIN, run three times at seed 1
-                         with -bscb (plus the model's own nfsim_flags), median
+                         with -bscb (plus the model's own nfsim_flags, less
+                         any -utl), median
                          of its `CPU seconds/event` line.  A yardstick only.
   --profile-driver PATH  an rm_driver built with
                          -DRULEMONKEY_ENABLE_DEV_PROFILES=ON, run once.  From
@@ -107,8 +108,12 @@ PHASES = [
 # Below this share no phase dominates, and the table says "evenly split".
 DOMINANT_PHASE_PCT = 35.0
 
-# nfsim_flags entries the NFsim command line already sets.
-NF_SKIP_WITH_ARG = {"-sim", "-oSteps", "-seed", "-o", "-xml"}
+# nfsim_flags entries the NFsim command line already sets, and -utl.
+# sim_params.tsv lists -utl 5 for the ring models.  On rm_tlbr_rings
+# NFsim 2.0.1 then gives bound-ligand counts 5 to 9 times the exact SSA
+# reference, while without -utl it agrees with it (PROVENANCE.md).  A
+# yardstick must compute the right answer, so NFsim keeps its own limit.
+NF_SKIP_WITH_ARG = {"-sim", "-oSteps", "-seed", "-o", "-xml", "-utl"}
 NF_SKIP_SOLO = {"-bscb"}
 
 
@@ -431,7 +436,10 @@ def render(args, cases, rm, ref, nf, nf_version, nf_notes, prof) -> str:
     if args.profile_driver:
         lines.append(f"- Profile driver: `{show_path(args.profile_driver)}`")
     if args.nfsim:
-        lines.append(f"- NFsim: {nf_version or 'unknown version'} with `-bscb`, a yardstick only")
+        lines.append(
+            f"- NFsim: {nf_version or 'unknown version'} with `-bscb` and no `-utl`,"
+            " a yardstick only"
+        )
     lines.append(
         f"- Seed {SEED}, default flags, median of {args.reps} runs of the engine time"
         " (`[RM timing] total`), divided by the number of events"
