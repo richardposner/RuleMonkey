@@ -2,17 +2,25 @@
 """
 Custom Gillespie SSA simulator for the rm_tlbr_rings model.
 
-This purpose-built simulator exists because NFsim has two confirmed bugs
-that prevent it from generating correct reference data for this model:
+This purpose-built simulator exists because, in April 2026, NFsim had two
+bugs that prevented it from generating correct reference data for this
+model:
 
-1. NFsim's -bscb flag does not enforce product-side "+" for unimolecular
-   reverse rules (RuleWorld/nfsim#61).  Bond-breaking rules fire even
-   when the products remain in the same complex (ring bonds).
+1. NFsim's -bscb flag did not enforce product-side "+" for unimolecular
+   reverse rules (RuleWorld/nfsim#61).  Bond-breaking rules fired even
+   when the products remained in the same complex (ring bonds).
 
-2. NFsim under-counts embeddings for disjoint (connectedTo) patterns
+2. NFsim under-counted embeddings for disjoint (connectedTo) patterns
    when molecules have symmetric components (RuleWorld/nfsim#62).
-   The ring-closure rule L(r).R(l) is a disjoint pattern; NFsim finds
+   The ring-closure rule L(r).R(l) is a disjoint pattern; NFsim found
    fewer valid L-R intra-complex pairs than actually exist.
+
+Both were closed upstream on 2026-04-17 (fix 6840074, in NFsim v2.0.1).
+On 2026-12-11, 20 NFsim 2.0.1 replicates run without -utl agreed with
+this simulator's reference.  NFsim 2.0.1 with the -utl 5 that
+sim_params.tsv lists for this model does not: bound-ligand counts come
+out 5 to 9 times too high, likely because the traversal cap is far
+smaller than these aggregates.  The reference stays SSA output, which is exact.
 
 Other ring models (BLBR, A+B rings) avoid both bugs because they use
 fully-connected bond patterns for ring closure.
