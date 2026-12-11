@@ -31,7 +31,22 @@ SSA output, **not** NFsim output.
 | Model | Replaced | Commit | NFsim error | SSA script |
 |---|---|---|---|---|
 | `toy_jim` | 2026-04-13 | `9cfe36f` | NFsim over-counts `K(Y~P)` by ~12% on the disjoint transphosphorylation / multi-molecule dephosphorylation patterns. SSA confirmed RM is correct. | [`harness/ssa/toy_jim_ssa.py`](../../../harness/ssa/toy_jim_ssa.py) |
-| `rm_tlbr_rings` | 2026-04-12 | `05a9a12` | NFsim under-counts on disjoint + symmetric ring-closure patterns. SSA confirmed RM is correct. | [`harness/ssa/rm_tlbr_rings_ssa.py`](../../../harness/ssa/rm_tlbr_rings_ssa.py) |
+| `rm_tlbr_rings` | 2026-04-12 | `05a9a12` | The NFsim of 2026-04 under-counted on disjoint + symmetric ring-closure patterns (RuleWorld/nfsim#62, fixed in NFsim 2.0.1; see below). SSA confirmed RM is correct. | [`harness/ssa/rm_tlbr_rings_ssa.py`](../../../harness/ssa/rm_tlbr_rings_ssa.py) |
+
+**`rm_tlbr_rings` and NFsim 2.0.1.** RuleWorld/nfsim#61 and #62, the two
+bugs that ruled NFsim out for this model, were closed upstream on
+2026-04-17; the fix (`6840074`) is in NFsim v2.0.1, bundled with
+BioNetGen 2.9.5. Checked on 2026-12-11 with 20 NFsim 2.0.1 replicates
+(`-bscb`, seeds 1 to 20) against the SSA reference here: without `-utl`,
+the ligand-state integrals agree within 1.3%, as RuleMonkey's own 20
+replicates do; the largest |z| is 4.5 for NFsim and 5.0 for RuleMonkey,
+both on rare large-complex `Size_N` observables. With the `-utl 5` that
+`sim_params.tsv` lists for this model, NFsim 2.0.1 is far off: bound-ligand
+integrals +500 to +800%, `Size_1` +63%. The likely cause is the
+traversal cap of 5, far smaller than these aggregates; whether NFsim
+should do better under `-utl` was not looked into. Do not use `-utl 5`
+to regenerate this model's reference or to time NFsim on it. The SSA
+reference stays: it is exact.
 
 The SSA scripts in `harness/ssa/` are sufficient to regenerate these two
 models' references from scratch and should be re-run if the corresponding
@@ -173,5 +188,5 @@ and a one-line note on why the regen was needed.
 | Date | Commit | Scope | Notes |
 |---|---|---|---|
 | 2026-04-10 | `2de71bf` | All 71 models | First full regen with `-bscb` + locally-reverted upstream #61 bug |
-| 2026-04-12 | `05a9a12` | `rm_tlbr_rings` | NFsim reference replaced with hand-rolled SSA (NFsim under-counts on disjoint+symmetric ring patterns) |
+| 2026-04-12 | `05a9a12` | `rm_tlbr_rings` | NFsim reference replaced with hand-rolled SSA (NFsim under-counted on disjoint+symmetric ring patterns; fixed in NFsim 2.0.1) |
 | 2026-04-13 | `9cfe36f` | `toy_jim` | NFsim reference replaced with hand-rolled SSA (NFsim over-counts `K(Y~P)` by ~12%) |
