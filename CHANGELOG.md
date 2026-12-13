@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `$` species is held at its count when its copies hold equivalent
+  components' states in another order, or carry a bond between two of
+  their own components (issue #191).** The clamp that holds a Fixed
+  species decided which molecules were copies of it by comparing each
+  component's state in the order the seed writes them, and by the
+  molecule being alone in its complex. With equivalent components it
+  missed copies holding the same states in another order:
+  `$C(s~0,s~1) 100` beside `C(s~1,s~1) -> C(s~0,s~1)`, which makes
+  `C(s~1,s~0)` half the time, rose to 116.8 by t = 10 (mean of seeds 1
+  to 100), where BioNetGen's network holds it at 100. And it counted a
+  molecule whose bond joins two of its own components: `$A(a,b) 100`
+  beside `A(a,b) -> A(a!1,b!1)` fell to 68.5 by t = 10. The clamp now
+  compares each set of equivalent components' states as a multiset, as
+  BioNetGen does when it canonicalizes a species, and takes a copy to
+  carry no bond. The 17 corpus models with a `$` species give
+  byte-identical output (seeds 1 to 5). New test
+  `fixed_species_identity_test` holds three `$` species exactly at every
+  sample and checks the species they feed against closed forms.
+
 - **`harness/perf_baseline.py --nfsim` no longer passes `-utl` to NFsim.**
   It took each model's `nfsim_flags` from `sim_params.tsv`, which lists
   `-utl 5` for the ring models. On `rm_tlbr_rings` that run of NFsim 2.0.1

@@ -12136,16 +12136,58 @@ struct Engine::Impl {
 
   // --- Fixed-species clamping ---
 
+  // True iff `mol` (of type fs.mol_type_idx) is a copy of the Fixed
+  // species `fs`, by the identity BioNetGen gives species.
+  //
+  // The species is one molecule with no bonds, so a copy carries no bond.
+  // Testing that `mol` is alone in its complex is not enough: a bond
+  // between two of its own components (`A(a!1,b!1)`) leaves it alone in
+  // its complex, and it is not the species `A(a,b)`.  With no bond,
+  // `mol` is alone in its complex.
+  //
+  // Components that share a name are interchangeable, so each set of them
+  // must hold the seed's states in some order, not in the order the seed
+  // writes them (issue #191): `C(s~1,s~0)` is the species `C(s~0,s~1)`.
+  // `held` is scratch space, passed in so the scan does not allocate per
+  // molecule.
+  bool is_fixed_species_copy(const MoleculeInstance& mol, const FixedSpecies& fs,
+                             std::vector<int>& held) const {
+    for (int const cid : mol.comp_ids) {
+      if (pool.component(cid).bond_partner >= 0)
+        return false;
+    }
+    for (const auto& set : fs.match_sets) {
+      if (set.comps.size() == 1) {
+        if (pool.component(mol.comp_ids[set.comps[0]]).state_index != set.required[0])
+          return false;
+        continue;
+      }
+      held.clear();
+      for (int const ci : set.comps)
+        held.push_back(pool.component(mol.comp_ids[ci]).state_index);
+      std::sort(held.begin(), held.end());
+      // Multiset inclusion: each required state is held by a distinct
+      // component of the set; any components left over stand in for
+      // the seed's wildcards.
+      if (!std::includes(held.begin(), held.end(), set.required.begin(), set.required.end()))
+        return false;
+    }
+    return true;
+  }
+
   // Restore each declared Fixed species' population to its target count
   // by synthesizing or deleting singleton-complex molecules of the
   // matching type+state.  Called after every fire_rule() and before
   // incremental_update(), so the event's effect on a Fixed-species
   // population is undone within the same event.
   //
-  // v1 matching rule (enforced at load time in simulator.cpp):
+  // v1 matching rule (scope enforced at load time in simulator.cpp; see
+  // is_fixed_species_copy):
   //   - mol is of type FixedSpecies::mol_type_idx
-  //   - mol is alone in its complex (no bonds)
-  //   - each component in required_comp_state with value >= 0 matches
+  //   - mol carries no bond, so it is alone in its complex and has no
+  //     bond between two of its own components either
+  //   - each set of equivalent components holds the seed's states in
+  //     some order (FixedSpecies::match_sets)
   //
   // Creates/deletes thread through the existing `affected` set so the
   // subsequent incremental_update pass picks them up.  New mols have
@@ -12180,6 +12222,7 @@ struct Engine::Impl {
       event_mol_change_mask[mid] = ~uint64_t{0};
     };
 
+    std::vector<int> held; // scratch: the states one set of equivalent components holds
     for (const auto& fs : model.fixed_species) {
       std::vector<int> matching;
       for (int const mid : pool.molecules_of_type(fs.mol_type_idx)) {
@@ -12188,24 +12231,7 @@ struct Engine::Impl {
         const auto& mol = pool.molecule(mid);
         if (!mol.active)
           continue;
-        if (pool.molecules_in_complex(mol.complex_id).size() != 1)
-          continue;
-        bool state_ok = true;
-        for (int ci = 0; ci < static_cast<int>(fs.required_comp_state.size()); ++ci) {
-          int const req = fs.required_comp_state[ci];
-          if (req < 0)
-            continue;
-          if (ci >= static_cast<int>(mol.comp_ids.size())) {
-            state_ok = false;
-            break;
-          }
-          int const actual = pool.component(mol.comp_ids[ci]).state_index;
-          if (actual != req) {
-            state_ok = false;
-            break;
-          }
-        }
-        if (!state_ok)
+        if (!is_fixed_species_copy(mol, fs, held))
           continue;
         matching.push_back(mid);
       }

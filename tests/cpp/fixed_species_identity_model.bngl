@@ -1,0 +1,64 @@
+# Fixture for fixed_species_identity_test: three `$` species whose copies
+# the clamp must recognise as BioNetGen identifies species.
+#
+# C: the reproducer from issue #191.  The two `s` components are
+#    equivalent, so C(s~1,s~0), which Rc11 makes half the time, is the
+#    species C(s~0,s~1).
+# E: three equivalent `s` components, held at a state set with a repeat
+#    (0, 0, 1), turned over one component at a time.
+# A: a bond between two of the molecule's own components.  A(a!1,b!1) is
+#    alone in its complex but is not the species A(a,b).
+#
+# Every rule is first order and every species but the held ones starts at
+# zero, so with the clamps holding, each unheld species is Poisson with the
+# mean of the linear ODE, the held species feeding it at a constant rate:
+#
+#   C(s~0,s~1), E(s~0,s~0,s~1), A(a,b)   exactly 100 at every sample
+#   C(s~1,s~1)   mean kc01*100/(2*kc11) * (1 - exp(-2*kc11*t))
+#   A(a!1,b!1)   mean kring*100/kopen * (1 - exp(-kopen*t))
+#   E(s~0,s~0,s~0), E(s~0,s~1,s~1), E(s~1,s~1,s~1)
+#                means from
+#                  dE000/dt = ke10*100 - 3*ke01*E000
+#                  dE011/dt = 2*ke01*100 - (2*ke10 + ke01)*E011 + 3*ke10*E111
+#                  dE111/dt = ke01*E011 - 3*ke10*E111
+begin model
+begin parameters
+  kc01  0.05
+  kc11  0.2
+  ke01  0.1
+  ke10  0.2
+  kring 0.1
+  kopen 0.2
+end parameters
+begin molecule types
+  C(s~0~1,s~0~1)
+  E(s~0~1,s~0~1,s~0~1)
+  A(a,b)
+end molecule types
+begin seed species
+  $C(s~0,s~1)      100
+  $E(s~0,s~0,s~1)  100
+  $A(a,b)          100
+end seed species
+begin observables
+  Species C01  C(s~0,s~1)
+  Species C11  C(s~1,s~1)
+  Species E000 E(s~0,s~0,s~0)
+  Species E001 E(s~0,s~0,s~1)
+  Species E011 E(s~0,s~1,s~1)
+  Species E111 E(s~1,s~1,s~1)
+  Species Afree A(a,b)
+  Species Aring A(a!1,b!1)
+end observables
+begin reaction rules
+  Rc01:  C(s~0,s~1) -> C(s~1,s~1)  kc01
+  Rc11:  C(s~1,s~1) -> C(s~0,s~1)  kc11
+  Re01:  E(s~0) -> E(s~1)  ke01
+  Re10:  E(s~1) -> E(s~0)  ke10
+  Rring: A(a,b) -> A(a!1,b!1)  kring
+  Ropen: A(a!1,b!1) -> A(a,b)  kopen
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions
