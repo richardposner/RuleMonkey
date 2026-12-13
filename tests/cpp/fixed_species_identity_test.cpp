@@ -35,9 +35,12 @@
 //                                        standard errors
 //
 // BioNetGen 2.9.5's ODE on the network it generates from the first fixture
-// gives the same means to the digits the test prints.  On main before the
-// fix, C(s~0,s~1), E(s~0,s~0,s~1) and A(a,b) were off their count at 235 to
-// 250 of the 250 samples after t = 0, and 15 of the 25 mean checks failed.
+// gives the same means to the digits the test prints.  On main before
+// issue #191's fix (ac24735), C(s~0,s~1), E(s~0,s~0,s~1), A(a,b) and
+// D(s~0,s~1,t~0,t~2,u~1) were off their count at 240, 250, 250 and 246 of
+// the 250 samples after t = 0, and 14 of the first fixture's 25 mean checks
+// failed; in the second fixture C(s~0,s~1) was off at all 300 samples, from
+// t = 0, and all 5 of its mean checks failed.
 
 #include "rulemonkey/simulator.hpp"
 

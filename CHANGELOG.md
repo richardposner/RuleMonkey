@@ -28,8 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seed gives no state is held in its first state, the state seeding
   gives it, where the clamp took any state (BNG2.pl writes no such
   seed). New test `fixed_species_identity_test` holds five `$` species
-  exactly at every sample, and checks the species they feed against
-  closed forms and a linear ODE.
+  exactly at every sample, and checks the species three of them feed
+  against closed forms and a linear ODE.
 
 - **Equivalent components of a molecule type BNG2.pl infers share one
   state list.** From a model with no `molecule types` block, BNG2.pl
@@ -42,7 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with or without the `$`. The loader now gives each component of such
   a set the union of the set's states. BNG2.pl refuses a declared type
   whose equivalent components list different states, so a declared type
-  is unaffected.
+  is unaffected. A state file an older build saved from a model whose
+  lists changed is refused on its schema fingerprint, not misread.
 
 - **`harness/perf_baseline.py --nfsim` no longer passes `-utl` to NFsim.**
   It took each model's `nfsim_flags` from `sim_params.tsv`, which lists
