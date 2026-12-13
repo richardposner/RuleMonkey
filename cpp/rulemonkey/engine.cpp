@@ -12148,28 +12148,36 @@ struct Engine::Impl {
   // Components that share a name are interchangeable, so each set of them
   // must hold the seed's states in some order, not in the order the seed
   // writes them (issue #191): `C(s~1,s~0)` is the species `C(s~0,s~1)`.
-  // `held` is scratch space, passed in so the scan does not allocate per
-  // molecule.
+  // A set held in written order, as every copy the clamp makes is,
+  // passes without a sort.  `held` is scratch space, passed in so the
+  // scan does not allocate per molecule.
   bool is_fixed_species_copy(const MoleculeInstance& mol, const FixedSpecies& fs,
                              std::vector<int>& held) const {
+    auto const state = [&](int ci) { return pool.component(mol.comp_ids[ci]).state_index; };
     for (int const cid : mol.comp_ids) {
       if (pool.component(cid).bond_partner >= 0)
         return false;
     }
     for (const auto& set : fs.match_sets) {
       if (set.comps.size() == 1) {
-        if (pool.component(mol.comp_ids[set.comps[0]]).state_index != set.required[0])
+        if (state(set.comps[0]) != set.states[0])
           return false;
         continue;
       }
+      bool in_order = true;
+      for (int const ci : set.comps) {
+        if (state(ci) != fs.required_comp_state[ci]) {
+          in_order = false;
+          break;
+        }
+      }
+      if (in_order)
+        continue;
       held.clear();
       for (int const ci : set.comps)
-        held.push_back(pool.component(mol.comp_ids[ci]).state_index);
+        held.push_back(state(ci));
       std::sort(held.begin(), held.end());
-      // Multiset inclusion: each required state is held by a distinct
-      // component of the set; any components left over stand in for
-      // the seed's wildcards.
-      if (!std::includes(held.begin(), held.end(), set.required.begin(), set.required.end()))
+      if (held != set.states)
         return false;
     }
     return true;

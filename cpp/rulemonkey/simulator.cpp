@@ -2313,6 +2313,79 @@ TfunCounterSource resolve_tfun_counter(const std::string& ctr_name,
                            "' does not resolve to time, parameter, observable, or function");
 }
 
+// The order RM keeps a component's states in: numeric states by value and
+// before any other, the others by string, so that index-based
+// increment/decrement follows the natural ordering.
+bool state_order_less(const std::string& a, const std::string& b) {
+  // Try numeric comparison first.  clang-analyzer's path-sensitive checker
+  // occasionally flags `a.c_str()` / `b.c_str()` here as use-after-move via
+  // std::sort's swap path, but the comparator only reads the operands.
+  // `strtol`'s endptr parameter is `char**`, so these cannot be
+  // `const char*` however read-only they are here — misc-const-correctness
+  // does not model the out-param's type requirement.
+  char* ea = nullptr; // NOLINT(misc-const-correctness)
+  char* eb = nullptr; // NOLINT(misc-const-correctness)
+  // NOLINTBEGIN(clang-analyzer-cplusplus.Move)
+  long const va = std::strtol(a.c_str(), &ea, 10);
+  long const vb = std::strtol(b.c_str(), &eb, 10);
+  // NOLINTEND(clang-analyzer-cplusplus.Move)
+  bool const a_num = (ea != a.c_str() && *ea == '\0');
+  bool const b_num = (eb != b.c_str() && *eb == '\0');
+  if (a_num && b_num)
+    return va < vb;
+  if (a_num)
+    return true; // numbers before non-numbers
+  if (b_num)
+    return false;
+  return a < b;
+}
+
+// Gives every component of a set of equivalent (same-named) components the
+// union of the set's states, in state_order_less order.
+//
+// RM reads a state index against two lists: a rule or observable pattern
+// resolves its state against the first component of the name
+// (MoleculeType::comp_index_by_name), and a seed species, and the Fixed
+// species clamp, against the component's own.  They agree only when every
+// component of a set lists the same states.  A declared molecule type does:
+// BNG2.pl refuses `C(s~0~1,s~a~b)`, and writes `C(s~0~1,s~1~0)` with one
+// list.  A type BNG2.pl infers, from a model with no `molecule types` block,
+// need not: with the seed `C(s~1,s~0)` and rules that move either `s`, it
+// lists the states each position is written with, `0 1` and `1`, and the
+// seed's `s~1` was read as `s~0` by every pattern.  BioNetGen's equivalent
+// components are interchangeable, so any state of the set can sit on any of
+// them, and the union is the type's state list.
+void unify_equivalent_state_lists(MoleculeType& mt) {
+  auto& comps = mt.components;
+  for (std::size_t i = 0; i < comps.size(); ++i) {
+    bool first_of_name = true;
+    for (std::size_t j = 0; j < i; ++j) {
+      if (comps[j].name == comps[i].name) {
+        first_of_name = false;
+        break;
+      }
+    }
+    if (!first_of_name)
+      continue;
+    std::vector<std::string> states = comps[i].allowed_states;
+    bool differ = false;
+    for (std::size_t j = i + 1; j < comps.size(); ++j) {
+      if (comps[j].name != comps[i].name || comps[j].allowed_states == comps[i].allowed_states)
+        continue;
+      differ = true;
+      for (const auto& st : comps[j].allowed_states)
+        if (std::find(states.begin(), states.end(), st) == states.end())
+          states.push_back(st);
+    }
+    if (!differ)
+      continue;
+    std::sort(states.begin(), states.end(), state_order_less);
+    for (std::size_t j = i; j < comps.size(); ++j)
+      if (comps[j].name == comps[i].name)
+        comps[j].allowed_states = states;
+  }
+}
+
 // Main model loading function
 Model load_model(const std::string& xml_path,
                  std::vector<UnsupportedFeature>* unsupported_out = nullptr) {
@@ -2474,38 +2547,13 @@ Model load_model(const std::string& xml_path,
               comp.allowed_states.push_back(sid);
             }
             // Sort states so that index-based increment/decrement follows the
-            // natural ordering.  Numeric states sort by value; others by string.
-            std::sort(comp.allowed_states.begin(), comp.allowed_states.end(),
-                      [](const std::string& a, const std::string& b) {
-                        // Try numeric comparison first.  clang-analyzer's
-                        // path-sensitive checker occasionally flags
-                        // `a.c_str()` / `b.c_str()` here as
-                        // use-after-move via std::sort's swap path,
-                        // but the comparator only reads the operands.
-                        // `strtol`'s endptr parameter is `char**`, so these
-                        // cannot be `const char*` however read-only they are
-                        // here — misc-const-correctness does not model the
-                        // out-param's type requirement.
-                        char* ea = nullptr; // NOLINT(misc-const-correctness)
-                        char* eb = nullptr; // NOLINT(misc-const-correctness)
-                        // NOLINTBEGIN(clang-analyzer-cplusplus.Move)
-                        long const va = std::strtol(a.c_str(), &ea, 10);
-                        long const vb = std::strtol(b.c_str(), &eb, 10);
-                        // NOLINTEND(clang-analyzer-cplusplus.Move)
-                        bool const a_num = (ea != a.c_str() && *ea == '\0');
-                        bool const b_num = (eb != b.c_str() && *eb == '\0');
-                        if (a_num && b_num)
-                          return va < vb;
-                        if (a_num)
-                          return true; // numbers before non-numbers
-                        if (b_num)
-                          return false;
-                        return a < b;
-                      });
+            // natural ordering.
+            std::sort(comp.allowed_states.begin(), comp.allowed_states.end(), state_order_less);
           }
           mt.components.push_back(std::move(comp));
         }
       }
+      unify_equivalent_state_lists(mt);
 
       model.molecule_type_index[mt.name] = static_cast<int>(model.molecule_types.size());
       model.molecule_types.push_back(std::move(mt));
@@ -2616,29 +2664,21 @@ Model load_model(const std::string& xml_path,
           fs.mol_type_idx = mt_idx;
           fs.target_count = seed_copies(si.concentration, si.name);
           const auto& mtype = model.molecule_types[mt_idx];
-          fs.required_comp_state.assign(mtype.components.size(), -1);
-          // Resolve component states declared in the seed pattern into
-          // the MoleculeType's canonical component order.
-          auto cmap_fs = [&]() {
-            std::vector<int> mapping(si.molecules[0].comp_states.size(), -1);
-            std::vector<bool> used(mtype.components.size(), false);
-            for (size_t i = 0; i < si.molecules[0].comp_states.size(); ++i) {
-              const auto& cname = si.molecules[0].comp_states[i].first;
-              for (int j = 0; j < static_cast<int>(mtype.components.size()); ++j) {
-                if (used[j])
-                  continue;
-                if (mtype.components[j].name == cname) {
-                  mapping[i] = j;
-                  used[j] = true;
-                  break;
-                }
-              }
-            }
-            return mapping;
-          }();
+          // The states a copy holds, mapped as seeding maps them
+          // (seed_component_mapping).  A stated component the seed gives no
+          // state, or one the type does not declare, is seeded in its first
+          // state, as AgentPool::add_molecule leaves it (BNG2.pl writes no
+          // such seed), so that is the state the clamp holds it in.  Only a
+          // component with no states is left at -1.
+          int const n_comps = static_cast<int>(mtype.components.size());
+          fs.required_comp_state.assign(n_comps, -1);
+          for (int ci = 0; ci < n_comps; ++ci)
+            if (!mtype.components[ci].allowed_states.empty())
+              fs.required_comp_state[ci] = 0;
+          auto const cmap = seed_component_mapping(si.molecules[0], mtype);
           for (size_t i = 0; i < si.molecules[0].comp_states.size(); ++i) {
-            const auto& [cname, cstate] = si.molecules[0].comp_states[i];
-            int const actual_ci = cmap_fs[i];
+            const auto& cstate = si.molecules[0].comp_states[i].second;
+            int const actual_ci = cmap[i];
             if (actual_ci < 0 || cstate.empty())
               continue;
             int const sidx = mtype.state_index(actual_ci, cstate);
@@ -2646,10 +2686,14 @@ Model load_model(const std::string& xml_path,
               fs.required_comp_state[actual_ci] = sidx;
           }
           // Group the components into sets of equivalent (same-named)
-          // components, in order of each name's first appearance, and
-          // sort each set's required states (issue #191): the clamp
-          // matches a set's states as a multiset, not in written order.
-          for (int ci = 0; ci < static_cast<int>(mtype.components.size()); ++ci) {
+          // components and sort each set's states (issue #191): the clamp
+          // compares a set's states as a multiset, not in written order.
+          // unify_equivalent_state_lists gave a set's components one state
+          // list, so a set is all stated (kept) or all stateless (nothing
+          // to compare, dropped).  Sets of one component go first: they
+          // are the cheap test, and reject most molecules that are not
+          // copies before a larger set is sorted.
+          for (int ci = 0; ci < n_comps; ++ci) {
             const auto& cname = mtype.components[ci].name;
             bool seen = false;
             for (int cj = 0; cj < ci; ++cj) {
@@ -2658,21 +2702,20 @@ Model load_model(const std::string& xml_path,
                 break;
               }
             }
-            if (seen)
+            if (seen || mtype.components[ci].allowed_states.empty())
               continue;
             FixedSpecies::EquivalentComponents set;
-            for (int cj = ci; cj < static_cast<int>(mtype.components.size()); ++cj) {
+            for (int cj = ci; cj < n_comps; ++cj) {
               if (mtype.components[cj].name != cname)
                 continue;
               set.comps.push_back(cj);
-              if (fs.required_comp_state[cj] >= 0)
-                set.required.push_back(fs.required_comp_state[cj]);
+              set.states.push_back(fs.required_comp_state[cj]);
             }
-            if (set.required.empty())
-              continue;
-            std::sort(set.required.begin(), set.required.end());
+            std::sort(set.states.begin(), set.states.end());
             fs.match_sets.push_back(std::move(set));
           }
+          std::stable_partition(fs.match_sets.begin(), fs.match_sets.end(),
+                                [](const auto& set) { return set.comps.size() == 1; });
           model.fixed_species.push_back(std::move(fs));
         }
       }
