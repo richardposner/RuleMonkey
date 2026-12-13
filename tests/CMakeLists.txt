@@ -788,6 +788,22 @@ add_test(
     COMMAND deleted_fixed_species_test ${_rulemonkey_test_dir}/cpp/deleted_fixed_species_model.xml
 )
 
+# The Fixed-species clamp decided which molecules were copies of a `$`
+# species by comparing states in the order the seed writes them, and by
+# the molecule being alone in its complex (issue #191).  It missed copies
+# holding equivalent components' states in another order, so $C(s~0,s~1)
+# rose past its count, and counted a molecule with a bond between two of
+# its own components, so $A(a,b) fell below it.  Checks each clamp exactly
+# at every sample and the species they feed against closed forms within
+# four standard errors.
+add_executable(fixed_species_identity_test cpp/fixed_species_identity_test.cpp)
+target_link_libraries(fixed_species_identity_test PRIVATE rulemonkey)
+
+add_test(
+    NAME fixed_species_identity_test
+    COMMAND fixed_species_identity_test ${_rulemonkey_test_dir}/cpp/fixed_species_identity_model.xml
+)
+
 # N-ary reactant rules (issues #24, #26): a rule such as `A + A + A -> P` used
 # to collapse its 2nd and 3rd patterns into the engine's single slot-B tail,
 # score zero embeddings, and never fire — with mass still conserved and

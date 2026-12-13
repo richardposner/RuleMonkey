@@ -664,19 +664,38 @@ inline int seed_copies(double amount, const std::string& species_name) {
 // BNG2 ODE semantics, such a species has d/dt = 0: its population is
 // held at the initial value regardless of which reactions fire on it.
 // Currently-implemented scope is restricted to single-molecule fixed
-// species (no bonds within the pattern); multi-molecule complex-fixed
-// is Tier-0 refused.  Multiple Fixed species of the same MoleculeType
+// species (no bonds within the pattern, so a copy carries no bond at
+// all, not even one between two of its own components); multi-molecule
+// complex-fixed is Tier-0 refused.  Multiple Fixed species of the same MoleculeType
 // are also refused to avoid overlap/precedence ambiguity during
 // replenishment.
 struct FixedSpecies {
   int source_init_idx = -1; // index into Model::initial_species
   int mol_type_idx = -1;    // the single molecule's type
   int target_count = 0;     // clamped population (truncated from concentration)
-  // Per-component required state.  Vector length = MoleculeType::components
-  // size.  Each entry is the state index a matching molecule must hold
-  // on that component, or -1 if any state is acceptable (typeless
-  // component, or unspecified in the seed pattern).
+  // Per-component required state, in the order the seed species writes
+  // it.  Vector length = MoleculeType::components size.  Each entry is
+  // the state index the seed puts on that component, or -1 if it puts
+  // none (typeless component, or unspecified in the seed pattern).  The
+  // clamp synthesizes new copies with exactly these states.
   std::vector<int> required_comp_state;
+
+  // One set of equivalent components: the type's components that share a
+  // name (`s` and `s` in `C(s~0~1,s~0~1)`).  BioNetGen treats them as
+  // interchangeable, so `C(s~1,s~0)` is the species `C(s~0,s~1)`, and a
+  // molecule is a copy of the Fixed species when each set holds the
+  // seed's states in any order: the sorted `required` states (wildcard
+  // -1 entries dropped) are a sub-multiset of the states the set's
+  // components hold.  BioNetGen refuses a molecule type whose equivalent
+  // components list different states, and the loader sorts every
+  // component's states the same way, so a state index means the same
+  // state on every component of a set.  Only sets that require at least
+  // one state are kept.
+  struct EquivalentComponents {
+    std::vector<int> comps;    // component indices into MoleculeType::components
+    std::vector<int> required; // required state indices, sorted ascending
+  };
+  std::vector<EquivalentComponents> match_sets;
 };
 
 // ---- MatchOnce on a transformed reactant (issue #153) ----------------------

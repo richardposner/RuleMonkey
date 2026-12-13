@@ -2645,6 +2645,34 @@ Model load_model(const std::string& xml_path,
             if (sidx >= 0)
               fs.required_comp_state[actual_ci] = sidx;
           }
+          // Group the components into sets of equivalent (same-named)
+          // components, in order of each name's first appearance, and
+          // sort each set's required states (issue #191): the clamp
+          // matches a set's states as a multiset, not in written order.
+          for (int ci = 0; ci < static_cast<int>(mtype.components.size()); ++ci) {
+            const auto& cname = mtype.components[ci].name;
+            bool seen = false;
+            for (int cj = 0; cj < ci; ++cj) {
+              if (mtype.components[cj].name == cname) {
+                seen = true;
+                break;
+              }
+            }
+            if (seen)
+              continue;
+            FixedSpecies::EquivalentComponents set;
+            for (int cj = ci; cj < static_cast<int>(mtype.components.size()); ++cj) {
+              if (mtype.components[cj].name != cname)
+                continue;
+              set.comps.push_back(cj);
+              if (fs.required_comp_state[cj] >= 0)
+                set.required.push_back(fs.required_comp_state[cj]);
+            }
+            if (set.required.empty())
+              continue;
+            std::sort(set.required.begin(), set.required.end());
+            fs.match_sets.push_back(std::move(set));
+          }
           model.fixed_species.push_back(std::move(fs));
         }
       }
