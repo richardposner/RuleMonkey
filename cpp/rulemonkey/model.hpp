@@ -83,8 +83,9 @@ struct PatternComponent {
   std::string name;
   // Index in MoleculeType::components, resolved from `name` at load by
   // MoleculeType::pattern_component_index; -1 if the type has no such
-  // component.  The engine's matchers read this, not `name`
-  // (pattern_component_fits).
+  // component.  The rule and observable matcher reads this, not `name`
+  // (pattern_component_fits); the exact Arrhenius path keys sites by
+  // `name`.
   int comp_type_index = -1;
   std::string required_state;    // "" = don't care
   int required_state_index = -1; // resolved index, -1 = don't care
@@ -94,7 +95,8 @@ struct PatternComponent {
 
 // Whether pattern component `pc`, of a pattern molecule of type `mt`, can map
 // to the type's component `ci`: the component it names, or one of the same
-// name (`P(s,s)` has two `s`).  The name test of every matcher.
+// name (`P(s,s)` has two `s`).  The name test of count_embeddings_single,
+// the two-molecule fast match and the per-rule relevant masks.
 inline bool pattern_component_fits(const MoleculeType& mt, const PatternComponent& pc, int ci) {
   int const t = pc.comp_type_index;
   if (t < 0 || t >= static_cast<int>(mt.components.size()))

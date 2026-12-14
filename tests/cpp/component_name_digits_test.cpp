@@ -4,8 +4,9 @@
 // The loader resolves a pattern component's name to a component of its
 // molecule type, and strips trailing digits from the name only when the
 // type has no component of the exact name: older XML numbered repeated
-// components `r1`, `r2` for `r`.  RuleMonkey's matchers then ran a name test
-// of their own that stripped the digits unconditionally, so with the type
+// components `r1`, `r2` for `r`.  count_embeddings_single, the two-molecule
+// fast match and the per-rule masks then ran a name test of their own that
+// stripped the digits unconditionally, so with the type
 // C(s~0~1,s1~0~1) a pattern naming `s1` also matched `s`.  On issue #193's
 // model, Molecules C(s1~1) read 150 at t = 0 where BioNetGen reads 50, and
 // the rules on `s1` turned `s` over too, so C(s~1,s1~0) read 35.4 at t = 10
