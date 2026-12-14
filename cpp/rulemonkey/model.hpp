@@ -83,7 +83,8 @@ struct PatternComponent {
   std::string name;
   // Index in MoleculeType::components, resolved from `name` at load by
   // MoleculeType::pattern_component_index; -1 if the type has no such
-  // component.  Matching reads this, never `name` (pattern_component_fits).
+  // component.  The engine's matchers read this, not `name`
+  // (pattern_component_fits).
   int comp_type_index = -1;
   std::string required_state;    // "" = don't care
   int required_state_index = -1; // resolved index, -1 = don't care

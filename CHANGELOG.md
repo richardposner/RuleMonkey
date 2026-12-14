@@ -55,15 +55,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   #193's model, `Molecules C(s1~1)` read 150 at t = 0 where BioNetGen
   reads 50, and the rules on `s1` turned `s` over too: `C(s~1,s1~0)` read
   35.4 at t = 10 (mean of seeds 1 to 200) against 68.3 in BNG2.pl 2.9.5's
-  ODE. Every matcher now reads only the component the loader resolved,
-  and the components that share its name. The eBNGL expansion's patterns,
-  which the loader resolved by the exact name only, now resolve the same
-  way as every other pattern, and so does the TotalRate refusal's count of
-  the slots a pattern component can land on. No XML in the test tree
-  declares a type with both `x` and `x<digits>`; RuleMonkey's output on
-  each is byte-identical at seed 1. New test `component_name_digits_test`
-  checks issue #193's model and a binding subsystem on `L(r,r,r1)`
-  against closed forms and a birth-death chain's master equation.
+  ODE. The engine's matchers now read only the component the loader
+  resolved, and the components that share its name. The eBNGL expansion's
+  patterns, which the loader resolved by the exact name only, now resolve
+  the same way as every other pattern, and so does the TotalRate
+  refusal's count of the slots a pattern component can land on. Before
+  the new test's fixture, no XML in the test tree declared a type with
+  both `x` and `x<digits>`, and RuleMonkey's output on each is
+  byte-identical at seed 1. New test `component_name_digits_test` checks
+  issue #193's model and a binding subsystem on `L(r,r,r1)` against
+  closed forms and a birth-death chain's master equation.
 
 - **`harness/perf_baseline.py --nfsim` no longer passes `-utl` to NFsim.**
   It took each model's `nfsim_flags` from `sim_params.tsv`, which lists

@@ -13,11 +13,13 @@
 //
 // The fixture (component_name_digits_model.bngl) is issue #193's model, with
 // one observable added, beside a binding subsystem L(r,r,r1) + R(l) whose
-// rules name `r1` only.  It reaches the three matchers that held the test:
-// the embedding count of one pattern molecule (C's rules and observables,
-// and the binding rule's L(r1)), the two-molecule fast match, with L as a
-// symmetric side (the unbinding rule and OnR1), and the per-rule masks of
-// the components a rule reads.  Checks:
+// rules name `r1` only.  It reaches the two matchers whose test decided a
+// count: the embedding count of one pattern molecule (C's rules and
+// observables, and the binding rule's L(r1)), and the two-molecule fast
+// match, with L as a symmetric side (the unbinding rule and OnR1).  The
+// third place the test was, the per-rule masks of the components a rule
+// reads, only came out wider than it needed to, which costs time and
+// changes no count, so no check here can see it.  Checks:
 //
 //   Sone = 100, Held + C11 = 100, C01 + C00 = 50, S1one = C01 + C11,
 //   OnR = 100, Rfree + OnR1 = 100           exactly, at every sample
