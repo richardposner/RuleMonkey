@@ -808,6 +808,22 @@ add_test(
             ${_rulemonkey_test_dir}/cpp/fixed_species_inferred_types_model.xml
 )
 
+# A pattern component's name resolves to a component of its molecule type
+# at load, stripping trailing digits only when the type has no component of
+# the exact name; the rule and observable matcher then stripped them again
+# unconditionally, so a pattern's `s1` also matched the type's `s` (issue
+# #193).  Checks issue #193's model and a binding subsystem on L(r,r,r1):
+# exact invariants at every sample, and means against binomial closed
+# forms and a birth-death chain's master equation within four standard
+# errors.
+add_executable(component_name_digits_test cpp/component_name_digits_test.cpp)
+target_link_libraries(component_name_digits_test PRIVATE rulemonkey)
+
+add_test(
+    NAME component_name_digits_test
+    COMMAND component_name_digits_test ${_rulemonkey_test_dir}/cpp/component_name_digits_model.xml
+)
+
 # N-ary reactant rules (issues #24, #26): a rule such as `A + A + A -> P` used
 # to collapse its 2nd and 3rd patterns into the engine's single slot-B tail,
 # score zero embeddings, and never fire — with mass still conserved and

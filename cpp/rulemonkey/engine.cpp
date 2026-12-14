@@ -1099,27 +1099,8 @@ int count_embeddings_single(const Pool& pool, int mol_id, const PatternMolecule&
   for (int pi = 0; pi < n_pat; ++pi) {
     auto& pc = pm.components[pi];
     for (int ci = 0; ci < static_cast<int>(mol.comp_ids.size()); ++ci) {
-      // Check component type match
-      // The actual component at position ci corresponds to mtype.components[ci]
-      // The pattern component has comp_type_index (or we match by name)
-      std::string const actual_name = mtype.components[ci].name;
-      bool name_match = false;
-      if (pc.comp_type_index >= 0) {
-        name_match = (ci == pc.comp_type_index) ||
-                     (actual_name == mtype.components[pc.comp_type_index].name);
-      }
-      if (!name_match) {
-        // Try matching by name directly (handles symmetric components)
-        name_match = (actual_name == pc.name);
-        if (!name_match) {
-          // Strip trailing digits from pattern name
-          std::string base = pc.name;
-          while (!base.empty() && std::isdigit(static_cast<unsigned char>(base.back())))
-            base.pop_back();
-          name_match = (actual_name == base);
-        }
-      }
-      if (!name_match)
+      // The molecule's component ci is the type's component ci.
+      if (!pattern_component_fits(mtype, pc, ci))
         continue;
 
       int const comp_id = mol.comp_ids[ci];
@@ -1752,16 +1733,6 @@ bool build_fastmatch_slot(const Pattern& pat, int pat_start, int pat_end, int se
     return 0;
   };
 
-  auto name_matches_local = [](const std::string& pat_name,
-                               const std::string& actual_name) -> bool {
-    if (actual_name == pat_name)
-      return true;
-    std::string base = pat_name;
-    while (!base.empty() && std::isdigit(static_cast<unsigned char>(base.back())))
-      base.pop_back();
-    return actual_name == base;
-  };
-
   auto build_side = [&](const PatternMolecule& pm, const MoleculeType& mt, int bond_pi, bool sym,
                         const char* side_tag, std::vector<int>& out_bond_candidates,
                         int& out_bond_state_req, int& out_bond_bond_req,
@@ -1801,10 +1772,10 @@ bool build_fastmatch_slot(const Pattern& pat, int pat_start, int pat_end, int se
       if (pc.comp_type_index >= 0 && pc.comp_type_index < n_type_comps && !sym) {
         out_bond_candidates.push_back(pc.comp_type_index);
       } else {
-        // Enumerate every mol-type-local whose name matches the pattern
-        // component's name.  Matches count_embeddings_single's name logic.
+        // Enumerate every mol-type-local the pattern component can map to,
+        // by count_embeddings_single's name test.
         for (int ci = 0; ci < n_type_comps; ++ci) {
-          if (name_matches_local(pc.name, mt.components[ci].name))
+          if (pattern_component_fits(mt, pc, ci))
             out_bond_candidates.push_back(ci);
         }
       }
@@ -1837,17 +1808,10 @@ bool build_fastmatch_slot(const Pattern& pat, int pat_start, int pat_end, int se
           return false;
         }
 
-        int local = -1;
-        if (pc.comp_type_index >= 0 && pc.comp_type_index < n_type_comps) {
-          local = pc.comp_type_index;
-        } else {
-          for (int ci = 0; ci < n_type_comps; ++ci) {
-            if (name_matches_local(pc.name, mt.components[ci].name)) {
-              local = ci;
-              break;
-            }
-          }
-        }
+        // A component the type lacks fits nothing (pattern_component_fits).
+        int const local = (pc.comp_type_index >= 0 && pc.comp_type_index < n_type_comps)
+                              ? pc.comp_type_index
+                              : -1;
         if (local < 0) {
           set_reason(sym_label("nonbond_name_unresolved"));
           return false;
@@ -5710,21 +5674,8 @@ struct Engine::Impl {
               auto& mtype = model.molecule_types[type_idx];
               for (auto& pc : pm.components) {
                 bool any_match = false;
-                std::string base = pc.name;
-                while (!base.empty() && std::isdigit(static_cast<unsigned char>(base.back())))
-                  base.pop_back();
                 for (int ci = 0; ci < n_type_comps; ++ci) {
-                  const std::string& actual_name = mtype.components[ci].name;
-                  bool name_match = false;
-                  if (pc.comp_type_index >= 0 && pc.comp_type_index < n_type_comps) {
-                    name_match = (ci == pc.comp_type_index) ||
-                                 (actual_name == mtype.components[pc.comp_type_index].name);
-                  }
-                  if (!name_match)
-                    name_match = (actual_name == pc.name);
-                  if (!name_match)
-                    name_match = (actual_name == base);
-                  if (name_match) {
+                  if (pattern_component_fits(mtype, pc, ci)) {
                     rs.a_relevant_mask |= (uint64_t{1} << ci);
                     any_match = true;
                   }
@@ -5859,21 +5810,8 @@ struct Engine::Impl {
               auto& mtype = model.molecule_types[type_idx];
               for (auto& pc : pm.components) {
                 bool any_match = false;
-                std::string base = pc.name;
-                while (!base.empty() && std::isdigit(static_cast<unsigned char>(base.back())))
-                  base.pop_back();
                 for (int ci = 0; ci < n_type_comps; ++ci) {
-                  const std::string& actual_name = mtype.components[ci].name;
-                  bool name_match = false;
-                  if (pc.comp_type_index >= 0 && pc.comp_type_index < n_type_comps) {
-                    name_match = (ci == pc.comp_type_index) ||
-                                 (actual_name == mtype.components[pc.comp_type_index].name);
-                  }
-                  if (!name_match)
-                    name_match = (actual_name == pc.name);
-                  if (!name_match)
-                    name_match = (actual_name == base);
-                  if (name_match) {
+                  if (pattern_component_fits(mtype, pc, ci)) {
                     rs.b_relevant_mask |= (uint64_t{1} << ci);
                     any_match = true;
                   }

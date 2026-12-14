@@ -579,15 +579,7 @@ Pattern parse_pattern(const XmlNode& pat_node, const Model& model,
             continue;
           PatternComponent pc;
           pc.name = need_attr(cn, "name");
-          // Find comp type index — handle symmetric components (e.g., r1, r2)
-          pc.comp_type_index = mtype.comp_index_by_name(pc.name);
-          if (pc.comp_type_index < 0) {
-            // Try stripping trailing digits for symmetric components
-            std::string base = pc.name;
-            while (!base.empty() && std::isdigit(static_cast<unsigned char>(base.back())))
-              base.pop_back();
-            pc.comp_type_index = mtype.comp_index_by_name(base);
-          }
+          pc.comp_type_index = mtype.pattern_component_index(pc.name);
 
           // State
           auto state = opt_attr(cn, "state");
@@ -1393,7 +1385,7 @@ PatternComponent make_energy_component(const Model& model, int type_index, const
   PatternComponent pc;
   pc.name = cname;
   pc.comp_type_index =
-      (type_index >= 0) ? model.molecule_types[type_index].comp_index_by_name(cname) : -1;
+      (type_index >= 0) ? model.molecule_types[type_index].pattern_component_index(cname) : -1;
   pc.bond_constraint = bc;
   pc.bond_label = bond_label;
   return pc;
@@ -4307,9 +4299,10 @@ Model load_model(const std::string& xml_path,
           continue;
         const auto& mt = model.molecule_types[pm.type_index];
         for (const auto& pc : pm.components) {
+          // Count the slots the matcher can send pc to (pattern_component_fits).
           int declared = 0;
-          for (const auto& mtc : mt.components)
-            if (mtc.name == pc.name)
+          for (int ci = 0; ci < static_cast<int>(mt.components.size()); ++ci)
+            if (pattern_component_fits(mt, pc, ci))
               ++declared;
           if (declared >= 2) {
             ambiguous = pm.type_name + "(" + pc.name + ")";
