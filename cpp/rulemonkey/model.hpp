@@ -39,6 +39,21 @@ struct MoleculeType {
     return -1;
   }
 
+  // The component a pattern names `cname`, or -1: the first component of
+  // that exact name, or, only when the type has none, the first named
+  // `cname` without its trailing digits.  Older XML numbered repeated
+  // components (`r1`, `r2` for `r`).  The exact name must win: a type
+  // `C(s,s1)` has both, and a pattern's `s1` is not its `s` (issue #193).
+  int pattern_component_index(const std::string& cname) const {
+    int const exact = comp_index_by_name(cname);
+    if (exact >= 0)
+      return exact;
+    std::string base = cname;
+    while (!base.empty() && std::isdigit(static_cast<unsigned char>(base.back())))
+      base.pop_back();
+    return comp_index_by_name(base);
+  }
+
   int state_index(int comp_idx, const std::string& state) const {
     auto& allowed = components[comp_idx].allowed_states;
     for (int i = 0; i < static_cast<int>(allowed.size()); ++i)
@@ -66,12 +81,25 @@ enum class BondConstraint { Free, Bound, BoundTo, Wildcard };
 
 struct PatternComponent {
   std::string name;
-  int comp_type_index = -1;      // index in MoleculeType::components
+  // Index in MoleculeType::components, resolved from `name` at load by
+  // MoleculeType::pattern_component_index; -1 if the type has no such
+  // component.  Matching reads this, never `name` (pattern_component_fits).
+  int comp_type_index = -1;
   std::string required_state;    // "" = don't care
   int required_state_index = -1; // resolved index, -1 = don't care
   BondConstraint bond_constraint = BondConstraint::Wildcard;
   int bond_label = -1; // for BondTo: label to match with partner
 };
+
+// Whether pattern component `pc`, of a pattern molecule of type `mt`, can map
+// to the type's component `ci`: the component it names, or one of the same
+// name (`P(s,s)` has two `s`).  The name test of every matcher.
+inline bool pattern_component_fits(const MoleculeType& mt, const PatternComponent& pc, int ci) {
+  int const t = pc.comp_type_index;
+  if (t < 0 || t >= static_cast<int>(mt.components.size()))
+    return false;
+  return ci == t || mt.components[ci].name == mt.components[t].name;
+}
 
 struct PatternMolecule {
   std::string type_name;
@@ -761,16 +789,11 @@ struct BondGraph {
   std::string unresolved;
 };
 
-// The molecule type's own name for a component a pattern names `name`.
-// Older XML numbers repeated components (`r1`, `r2` for `r`); parse_pattern
-// strips the digits the same way.
+// The molecule type's own name for a component a pattern names `name`
+// (MoleculeType::pattern_component_index), or `name` if it has none.
 inline std::string type_component_name(const MoleculeType& mt, const std::string& name) {
-  if (mt.comp_index_by_name(name) >= 0)
-    return name;
-  std::string base = name;
-  while (!base.empty() && std::isdigit(static_cast<unsigned char>(base.back())))
-    base.pop_back();
-  return mt.comp_index_by_name(base) >= 0 ? base : name;
+  int const ci = mt.pattern_component_index(name);
+  return ci >= 0 ? mt.components[ci].name : name;
 }
 
 inline int declared_components(const MoleculeType& mt, const std::string& name) {

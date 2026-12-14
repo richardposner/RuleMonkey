@@ -1,0 +1,59 @@
+# Fixture for component_name_digits_test: a pattern's `s1` names the
+# molecule type's `s1`, never its `s` (issue #193).
+#
+# C: the reproducer from issue #193, with one observable added, Sone.  The
+#    type has both `s` and `s1`; the rules and observables name `s1`.  No
+#    rule touches `s`, so each C keeps its `s` state, and its `s1` flips
+#    0 -> 1 at k1 and 1 -> 0 at k2.
+# L: a type with a repeated component, `r`, beside `r1`, so the
+#    two-molecule pattern L(r1!1).R(l!1) is matched with L as a symmetric
+#    side.  R binds and leaves `r1` only.  The 100 R seeded on an `r` never
+#    move.
+#
+# Exact at every sample:
+#   Sone = 100, Held + C11 = 100, C01 + C00 = 50, S1one = C01 + C11
+#   OnR = 100, Rfree + OnR1 = 100
+# Means:
+#   Held   100 * (k2 + k1*exp(-(k1+k2)*t)) / (k1+k2), binomial
+#   C01     50 * (k1 + k2*exp(-(k1+k2)*t)) / (k1+k2), binomial
+#   OnR1   the mean of the birth-death chain n -> n+1 at kon*(150-n)*(100-n),
+#          n -> n-1 at koff*n, from n = 50
+begin model
+begin parameters
+  k1   0.1
+  k2   0.2
+  kon  0.002
+  koff 0.1
+end parameters
+begin molecule types
+  C(s~0~1,s1~0~1)
+  L(r,r,r1)
+  R(l)
+end molecule types
+begin seed species
+  C(s~1,s1~0) 100
+  C(s~0,s1~1) 50
+  L(r!1,r,r1).R(l!1) 100
+  L(r,r,r1!1).R(l!1) 50
+  R(l) 50
+end seed species
+begin observables
+  Species Held C(s~1,s1~0)
+  Species C01 C(s~0,s1~1)
+  Species C11 C(s~1,s1~1)
+  Species C00 C(s~0,s1~0)
+  Molecules S1one C(s1~1)
+  Molecules Sone C(s~1)
+  Molecules OnR L(r!1).R(l!1)
+  Molecules OnR1 L(r1!1).R(l!1)
+  Molecules Rfree R(l)
+end observables
+begin reaction rules
+  C(s1~0) -> C(s1~1) k1
+  C(s1~1) -> C(s1~0) k2
+  L(r1) + R(l) <-> L(r1!1).R(l!1) kon, koff
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions
