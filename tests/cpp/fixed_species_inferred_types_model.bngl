@@ -1,0 +1,31 @@
+# Fixture for fixed_species_identity_test: issue #191's model with no
+# molecule types block, and its seed written C(s~1,s~0).
+#
+# BNG2.pl infers the molecule type from how each component is written, and
+# lists the states of the two equivalent `s` components apart: `0 1` for
+# the first and `1` for the second.  RuleMonkey must give both the same
+# list, or the seed's state on the second `s` is read as another state by
+# every pattern.  With the clamp holding,
+#
+#   C(s~0,s~1)   exactly 100 at every sample
+#   C(s~1,s~1)   Poisson, mean kc01*100/(2*kc11) * (1 - exp(-2*kc11*t))
+begin model
+begin parameters
+  kc01  0.05
+  kc11  0.2
+end parameters
+begin seed species
+  $C(s~1,s~0)  100
+end seed species
+begin observables
+  Species C01  C(s~0,s~1)
+  Species C11  C(s~1,s~1)
+end observables
+begin reaction rules
+  Rc01:  C(s~0,s~1) -> C(s~1,s~1)  kc01
+  Rc11:  C(s~1,s~1) -> C(s~0,s~1)  kc11
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

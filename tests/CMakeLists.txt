@@ -793,15 +793,19 @@ add_test(
 # the molecule being alone in its complex (issue #191).  It missed copies
 # holding equivalent components' states in another order, so $C(s~0,s~1)
 # rose past its count, and counted a molecule with a bond between two of
-# its own components, so $A(a,b) fell below it.  Checks each clamp exactly
-# at every sample and the species they feed against closed forms within
-# four standard errors.
+# its own components, so $A(a,b) fell below it.  And a molecule type BNG2.pl
+# infers can list equivalent components' states apart, which RuleMonkey
+# read two ways.  Checks each clamp exactly at every sample, and the species
+# they feed against closed forms and a linear ODE within four standard
+# errors.
 add_executable(fixed_species_identity_test cpp/fixed_species_identity_test.cpp)
 target_link_libraries(fixed_species_identity_test PRIVATE rulemonkey)
 
 add_test(
     NAME fixed_species_identity_test
-    COMMAND fixed_species_identity_test ${_rulemonkey_test_dir}/cpp/fixed_species_identity_model.xml
+    COMMAND fixed_species_identity_test
+            ${_rulemonkey_test_dir}/cpp/fixed_species_identity_model.xml
+            ${_rulemonkey_test_dir}/cpp/fixed_species_inferred_types_model.xml
 )
 
 # N-ary reactant rules (issues #24, #26): a rule such as `A + A + A -> P` used

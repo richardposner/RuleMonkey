@@ -20,13 +20,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `C(s~1,s~0)` half the time, rose to 116.8 by t = 10 (mean of seeds 1
   to 100), where BioNetGen's network holds it at 100. And it counted a
   molecule whose bond joins two of its own components: `$A(a,b) 100`
-  beside `A(a,b) -> A(a!1,b!1)` fell to 68.5 by t = 10. The clamp now
-  compares each set of equivalent components' states as a multiset, as
-  BioNetGen does when it canonicalizes a species, and takes a copy to
-  carry no bond. The 17 corpus models with a `$` species give
-  byte-identical output (seeds 1 to 5). New test
-  `fixed_species_identity_test` holds three `$` species exactly at every
-  sample and checks the species they feed against closed forms.
+  beside `A(a,b) -> A(a!1,b!1)` at rate 0.1 and `A(a!1,b!1) -> A(a,b)`
+  at 0.2 fell to 68.5 by t = 10 (seeds 1 to 100), where BNG2.pl's ODE
+  holds it at 100. The clamp now takes a copy to carry no bond and to
+  hold each set of equivalent components' states in some order, as
+  BioNetGen identifies a species. A stated component a hand-written
+  seed gives no state is held in its first state, the state seeding
+  gives it, where the clamp took any state (BNG2.pl writes no such
+  seed). New test `fixed_species_identity_test` holds five `$` species
+  exactly at every sample, and checks the species three of them feed
+  against closed forms and a linear ODE.
+
+- **Equivalent components of a molecule type BNG2.pl infers share one
+  state list.** From a model with no `molecule types` block, BNG2.pl
+  lists the states each component is written with, so two components
+  named `s` can get different lists: issue #191's model with its seed
+  written `C(s~1,s~0)` gets `0 1` and `1`. RuleMonkey read a rule or
+  observable pattern's state against the first component's list and a
+  seed's against each component's own, so the seed's `s~1` was read as
+  `s~0`, and `C(s~0,s~1)` read 0 from t = 0 where BioNetGen has 100,
+  with or without the `$`. The loader now gives each component of such
+  a set the union of the set's states. BNG2.pl refuses a declared type
+  whose equivalent components list different states, so a declared type
+  is unaffected. A state file an older build saved from a model whose
+  lists changed is refused on its schema fingerprint, not misread.
 
 - **`harness/perf_baseline.py --nfsim` no longer passes `-utl` to NFsim.**
   It took each model's `nfsim_flags` from `sim_params.tsv`, which lists

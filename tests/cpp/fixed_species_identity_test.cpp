@@ -7,28 +7,40 @@
 //   - it compared each component's state in the order the seed writes
 //     them, so with equivalent components it missed copies holding the
 //     same states in another order.  $C(s~0,s~1), held at 100, rose to
-//     about 117 by t = 10 as the clamp topped up past the C(s~1,s~0)
-//     copies it did not count;
+//     116.8 by t = 10 (mean of seeds 1 to 100) as the clamp topped up past
+//     the C(s~1,s~0) copies it did not count;
 //   - it took a molecule alone in its complex to carry no bond, so it
 //     counted A(a!1,b!1), whose bond joins two of its own components, as a
-//     copy of $A(a,b), and let A(a,b) fall to about 65 by t = 10.
+//     copy of $A(a,b), and let A(a,b) fall to 68.5 by t = 10 (seeds 1 to
+//     100; 68.3 in closed form).
 //
-// The fixture (fixed_species_identity_model.bngl) holds C(s~0,s~1),
-// E(s~0,s~0,s~1) (three equivalent components, a repeated state) and
-// A(a,b) at 100.  Every rule is first order and every unheld species
-// starts at zero, so each unheld species is Poisson with the mean of the
-// linear ODE the clamps feed at a constant rate:
+// And a molecule type BNG2.pl infers, from a model with no molecule types
+// block, can list the states of equivalent components apart.  RuleMonkey
+// read a state index against two different lists, so on issue #191's model
+// written that way C(s~0,s~1) read 0 from t = 0, $ or no $.
 //
-//   C(s~0,s~1), E(s~0,s~0,s~1), A(a,b)   exactly 100 at every sample
+// The first fixture (fixed_species_identity_model.bngl) holds C(s~0,s~1),
+// E(s~0,s~0,s~1) (three equivalent components, a repeated state), A(a,b)
+// and D(s~0,s~1,t~0,t~2,u~1) (two sets of equivalent components, declared
+// interleaved) at 100.  The second (fixed_species_inferred_types_model.bngl)
+// is issue #191's model with no molecule types block.  Every rule is first
+// order and every unheld species starts at zero, so each unheld species is
+// Poisson with the mean of the linear ODE the clamps feed at a constant
+// rate:
+//
+//   every held species                   exactly 100 at every sample
 //   C(s~1,s~1), A(a!1,b!1)               closed forms, within four standard errors
 //   E(s~0,s~0,s~0), E(s~0,s~1,s~1), E(s~1,s~1,s~1)
 //                                        the ODE solved by RK4, within four
 //                                        standard errors
 //
-// BioNetGen 2.9.5's ODE on the network it generates from the fixture gives
-// the same means to the digits the test prints.  On main before the fix,
-// all three held species were off their count at 235 to 250 of the 250
-// samples after t = 0, and 15 of the 25 mean checks failed.
+// BioNetGen 2.9.5's ODE on the network it generates from the first fixture
+// gives the same means to the digits the test prints.  On main before
+// issue #191's fix (ac24735), C(s~0,s~1), E(s~0,s~0,s~1), A(a,b) and
+// D(s~0,s~1,t~0,t~2,u~1) were off their count at 240, 250, 250 and 246 of
+// the 250 samples after t = 0, and 14 of the first fixture's 25 mean checks
+// failed; in the second fixture C(s~0,s~1) was off at all 300 samples, from
+// t = 0, and all 5 of its mean checks failed.
 
 #include "rulemonkey/simulator.hpp"
 
@@ -36,6 +48,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -86,6 +99,12 @@ void check_poisson_mean(const std::string& what, const std::vector<double>& valu
         what + ": mean " + std::to_string(mean) + ", expected " + std::to_string(expect));
 }
 
+double c11_mean(double t) {
+  return kC01 * kHeld / (2.0 * kC11) * (1.0 - std::exp(-2.0 * kC11 * t));
+}
+
+double aring_mean(double t) { return kRing * kHeld / kOpen * (1.0 - std::exp(-kOpen * t)); }
+
 // Mean E(s~0,s~0,s~0), E(s~0,s~1,s~1), E(s~1,s~1,s~1) at time t, with
 // E(s~0,s~0,s~1) held at kHeld: the linear ODE in the fixture's header,
 // from zero, by classical RK4.
@@ -114,59 +133,69 @@ std::array<double, 3> e_means(double t) {
   return x;
 }
 
+// Runs `xml` kReps times.  Each observable in `held` must be kHeld at every
+// sample; each in `unheld` must average, at each sample after t = 0, the
+// Poisson mean `expect(t)` gives for it, in the same order.
+void check_model(const std::string& xml, const std::vector<std::string>& held,
+                 const std::vector<std::string>& unheld,
+                 const std::function<std::vector<double>(double)>& expect) {
+  std::fprintf(stderr, "%s\n", xml.c_str());
+  // samples[f][k] = the value of unheld[f] at sample k, one per run
+  std::vector<std::vector<std::vector<double>>> samples(
+      unheld.size(), std::vector<std::vector<double>>(kPoints + 1));
+  std::vector<int> off_clamp(held.size(), 0);
+  for (int rep = 0; rep < kReps; ++rep) {
+    rulemonkey::RuleMonkeySimulator sim(xml);
+    auto const r =
+        sim.run({0.0, kTEnd, kPoints}, std::uint64_t{1} + static_cast<std::uint64_t>(rep));
+    for (std::size_t h = 0; h < held.size(); ++h) {
+      auto const& v = r.observable_data[index_of(r.observable_names, held[h])];
+      for (int k = 0; k <= kPoints; ++k) {
+        if (v[k] != kHeld) {
+          if (off_clamp[h] == 0)
+            std::fprintf(stderr, "  first off-clamp sample of %s: seed %d, t=%g, value %g\n",
+                         held[h].c_str(), rep + 1, kTEnd * k / kPoints, v[k]);
+          ++off_clamp[h];
+        }
+      }
+    }
+    for (std::size_t f = 0; f < unheld.size(); ++f) {
+      auto const& v = r.observable_data[index_of(r.observable_names, unheld[f])];
+      for (int k = 0; k <= kPoints; ++k)
+        samples[f][k].push_back(v[k]);
+    }
+  }
+  for (std::size_t h = 0; h < held.size(); ++h)
+    check(off_clamp[h] == 0, held[h] + " is the clamped 100 at every sample (" +
+                                 std::to_string(off_clamp[h]) + " samples off it)");
+
+  for (int k = 1; k <= kPoints; ++k) {
+    double const t = kTEnd * k / kPoints;
+    std::string const at = "(" + std::to_string(k) + ")";
+    auto const means = expect(t);
+    for (std::size_t f = 0; f < unheld.size(); ++f)
+      check_poisson_mean(unheld[f] + at, samples[f][k], means[f]);
+  }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 2) {
-    std::fprintf(stderr, "usage: %s <fixed_species_identity_model.xml>\n", argv[0]);
+  if (argc != 3) {
+    std::fprintf(stderr,
+                 "usage: %s <fixed_species_identity_model.xml> "
+                 "<fixed_species_inferred_types_model.xml>\n",
+                 argv[0]);
     return 2;
   }
   try {
-    const std::vector<std::string> held = {"C01", "E001", "Afree"};
-    const std::vector<std::string> unheld = {"C11", "Aring", "E000", "E011", "E111"};
-    // samples[name][k] = the value of `name` at sample k, one per run
-    std::vector<std::vector<std::vector<double>>> samples(
-        unheld.size(), std::vector<std::vector<double>>(kPoints + 1));
-    std::vector<int> off_clamp(held.size(), 0);
-    for (int rep = 0; rep < kReps; ++rep) {
-      rulemonkey::RuleMonkeySimulator sim(argv[1]);
-      auto const r =
-          sim.run({0.0, kTEnd, kPoints}, std::uint64_t{1} + static_cast<std::uint64_t>(rep));
-      for (std::size_t h = 0; h < held.size(); ++h) {
-        auto const& v = r.observable_data[index_of(r.observable_names, held[h])];
-        for (int k = 0; k <= kPoints; ++k) {
-          if (v[k] != kHeld) {
-            if (off_clamp[h] == 0)
-              std::fprintf(stderr, "  first off-clamp sample of %s: seed %d, t=%g, value %g\n",
-                           held[h].c_str(), rep + 1, kTEnd * k / kPoints, v[k]);
-            ++off_clamp[h];
-          }
-        }
-      }
-      for (std::size_t f = 0; f < unheld.size(); ++f) {
-        auto const& v = r.observable_data[index_of(r.observable_names, unheld[f])];
-        for (int k = 0; k <= kPoints; ++k)
-          samples[f][k].push_back(v[k]);
-      }
-    }
-    for (std::size_t h = 0; h < held.size(); ++h)
-      check(off_clamp[h] == 0, held[h] + " is the clamped 100 at every sample (" +
-                                   std::to_string(off_clamp[h]) + " samples off it)");
-
-    for (int k = 1; k <= kPoints; ++k) {
-      double const t = kTEnd * k / kPoints;
-      std::string const at = "(" + std::to_string(k) + ")";
-      auto const e = e_means(t);
-      double const expect[] = {
-          kC01 * kHeld / (2.0 * kC11) * (1.0 - std::exp(-2.0 * kC11 * t)),
-          kRing * kHeld / kOpen * (1.0 - std::exp(-kOpen * t)),
-          e[0],
-          e[1],
-          e[2],
-      };
-      for (std::size_t f = 0; f < unheld.size(); ++f)
-        check_poisson_mean(unheld[f] + at, samples[f][k], expect[f]);
-    }
+    check_model(argv[1], {"C01", "E001", "Afree", "Dheld"},
+                {"C11", "Aring", "E000", "E011", "E111"}, [](double t) {
+                  auto const e = e_means(t);
+                  return std::vector<double>{c11_mean(t), aring_mean(t), e[0], e[1], e[2]};
+                });
+    check_model(argv[2], {"C01"}, {"C11"},
+                [](double t) { return std::vector<double>{c11_mean(t)}; });
   } catch (const std::exception& e) {
     std::fprintf(stderr, "FAIL: exception: %s\n", e.what());
     return 1;

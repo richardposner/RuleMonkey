@@ -673,27 +673,26 @@ struct FixedSpecies {
   int source_init_idx = -1; // index into Model::initial_species
   int mol_type_idx = -1;    // the single molecule's type
   int target_count = 0;     // clamped population (truncated from concentration)
-  // Per-component required state, in the order the seed species writes
-  // it.  Vector length = MoleculeType::components size.  Each entry is
-  // the state index the seed puts on that component, or -1 if it puts
-  // none (typeless component, or unspecified in the seed pattern).  The
-  // clamp synthesizes new copies with exactly these states.
+  // The state a copy holds on each component, in the order the seed
+  // writes them.  Vector length = MoleculeType::components size.  Each
+  // entry is the state index the seed puts on that component (its first
+  // state if the seed names none, as seeding leaves it), or -1 for a
+  // component with no states.  The clamp synthesizes new copies with
+  // exactly these states.
   std::vector<int> required_comp_state;
 
   // One set of equivalent components: the type's components that share a
   // name (`s` and `s` in `C(s~0~1,s~0~1)`).  BioNetGen treats them as
   // interchangeable, so `C(s~1,s~0)` is the species `C(s~0,s~1)`, and a
   // molecule is a copy of the Fixed species when each set holds the
-  // seed's states in any order: the sorted `required` states (wildcard
-  // -1 entries dropped) are a sub-multiset of the states the set's
-  // components hold.  BioNetGen refuses a molecule type whose equivalent
-  // components list different states, and the loader sorts every
-  // component's states the same way, so a state index means the same
-  // state on every component of a set.  Only sets that require at least
-  // one state are kept.
+  // seed's states in some order: sorted, the states the set's components
+  // hold equal `states`.  The loader gives every component of a set one
+  // state list (unify_equivalent_state_lists), so a state index means the
+  // same state on each of them.  Sets of components with no states are
+  // not kept, and sets of one component come first.
   struct EquivalentComponents {
-    std::vector<int> comps;    // component indices into MoleculeType::components
-    std::vector<int> required; // required state indices, sorted ascending
+    std::vector<int> comps;  // component indices into MoleculeType::components
+    std::vector<int> states; // required_comp_state over `comps`, sorted ascending
   };
   std::vector<EquivalentComponents> match_sets;
 };

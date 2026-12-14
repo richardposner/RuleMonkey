@@ -8,12 +8,17 @@
 #    (0, 0, 1), turned over one component at a time.
 # A: a bond between two of the molecule's own components.  A(a!1,b!1) is
 #    alone in its complex but is not the species A(a,b).
+# D: two sets of equivalent components declared interleaved (s, t, s, t),
+#    beside a stated component, u, of its own, and every component turned
+#    over.  BNG2.pl writes the seed with each set together (s, s, t, t, u),
+#    and the observable names the components in a third order.
 #
 # Every rule is first order and every species but the held ones starts at
 # zero, so with the clamps holding, each unheld species is Poisson with the
 # mean of the linear ODE, the held species feeding it at a constant rate:
 #
-#   C(s~0,s~1), E(s~0,s~0,s~1), A(a,b)   exactly 100 at every sample
+#   C(s~0,s~1), E(s~0,s~0,s~1), A(a,b), D(s~0,s~1,t~0,t~2,u~1)
+#                exactly 100 at every sample
 #   C(s~1,s~1)   mean kc01*100/(2*kc11) * (1 - exp(-2*kc11*t))
 #   A(a!1,b!1)   mean kring*100/kopen * (1 - exp(-kopen*t))
 #   E(s~0,s~0,s~0), E(s~0,s~1,s~1), E(s~1,s~1,s~1)
@@ -29,16 +34,25 @@ begin parameters
   ke10  0.2
   kring 0.1
   kopen 0.2
+  ks01  0.1
+  ks10  0.15
+  kt01  0.1
+  kt12  0.2
+  kt20  0.05
+  ku10  0.1
+  ku01  0.3
 end parameters
 begin molecule types
   C(s~0~1,s~0~1)
   E(s~0~1,s~0~1,s~0~1)
   A(a,b)
+  D(s~0~1,t~0~1~2,s~0~1,t~0~1~2,u~0~1)
 end molecule types
 begin seed species
   $C(s~0,s~1)      100
   $E(s~0,s~0,s~1)  100
   $A(a,b)          100
+  $D(s~0,t~2,s~1,t~0,u~1)  100
 end seed species
 begin observables
   Species C01  C(s~0,s~1)
@@ -49,6 +63,7 @@ begin observables
   Species E111 E(s~1,s~1,s~1)
   Species Afree A(a,b)
   Species Aring A(a!1,b!1)
+  Species Dheld D(t~0,s~1,u~1,s~0,t~2)
 end observables
 begin reaction rules
   Rc01:  C(s~0,s~1) -> C(s~1,s~1)  kc01
@@ -57,6 +72,13 @@ begin reaction rules
   Re10:  E(s~1) -> E(s~0)  ke10
   Rring: A(a,b) -> A(a!1,b!1)  kring
   Ropen: A(a!1,b!1) -> A(a,b)  kopen
+  Rs01:  D(s~0) -> D(s~1)  ks01
+  Rs10:  D(s~1) -> D(s~0)  ks10
+  Rt01:  D(t~0) -> D(t~1)  kt01
+  Rt12:  D(t~1) -> D(t~2)  kt12
+  Rt20:  D(t~2) -> D(t~0)  kt20
+  Ru10:  D(u~1) -> D(u~0)  ku10
+  Ru01:  D(u~0) -> D(u~1)  ku01
 end reaction rules
 end model
 begin actions
