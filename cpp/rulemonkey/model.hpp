@@ -96,7 +96,8 @@ struct PatternComponent {
 // Whether pattern component `pc`, of a pattern molecule of type `mt`, can map
 // to the type's component `ci`: the component it names, or one of the same
 // name (`P(s,s)` has two `s`).  The name test of count_embeddings_single,
-// the two-molecule fast match and the per-rule relevant masks.
+// the two-molecule fast match, the per-rule relevant masks and the
+// TotalRate refusal's slot count.
 inline bool pattern_component_fits(const MoleculeType& mt, const PatternComponent& pc, int ci) {
   int const t = pc.comp_type_index;
   if (t < 0 || t >= static_cast<int>(mt.components.size()))

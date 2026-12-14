@@ -812,10 +812,10 @@ add_test(
 # at load, stripping trailing digits only when the type has no component of
 # the exact name; the rule and observable matcher then stripped them again
 # unconditionally, so a pattern's `s1` also matched the type's `s` (issue
-# #193).  Checks issue
-# #193's model and a binding subsystem on L(r,r,r1): exact invariants at
-# every sample, and means against binomial closed forms and a birth-death
-# chain's master equation within four standard errors.
+# #193).  Checks issue #193's model and a binding subsystem on L(r,r,r1):
+# exact invariants at every sample, and means against binomial closed
+# forms and a birth-death chain's master equation within four standard
+# errors.
 add_executable(component_name_digits_test cpp/component_name_digits_test.cpp)
 target_link_libraries(component_name_digits_test PRIVATE rulemonkey)
 

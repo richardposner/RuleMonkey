@@ -59,13 +59,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the loader resolved, and the components that share its name. The eBNGL
   expansion's patterns, which the loader resolved by the exact name only,
   now resolve as XML patterns do, and the TotalRate refusal now counts the
-  slots the matcher allows a pattern component. No XML in the test tree
-  but the new test's fixture declares a type with both `x` and
-  `x<digits>`, or names a component only through its stripped form, and
-  RuleMonkey's output on all of them is byte-identical at seed 1. New test
-  `component_name_digits_test` checks issue #193's model and a binding
-  subsystem on `L(r,r,r1)` against closed forms and a birth-death chain's
-  master equation.
+  slots the matcher allows a pattern component. Apart from the new test's
+  fixture, no XML in the repository declares a type with both `x` and
+  `x<digits>` or names a component only through its stripped form; on
+  the other 304, RuleMonkey's output at seed 1 is byte-identical to
+  before. New test `component_name_digits_test` checks issue #193's model
+  and a binding subsystem on `L(r,r,r1)` against closed forms and a
+  birth-death chain's master equation.
 
 - **`harness/perf_baseline.py --nfsim` no longer passes `-utl` to NFsim.**
   It took each model's `nfsim_flags` from `sim_params.tsv`, which lists
