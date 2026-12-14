@@ -84,8 +84,8 @@ struct PatternComponent {
   // Index in MoleculeType::components, resolved from `name` at load by
   // MoleculeType::pattern_component_index; -1 if the type has no such
   // component.  The rule and observable matcher reads this, not `name`
-  // (pattern_component_fits); the exact Arrhenius path keys sites by
-  // `name`.
+  // (pattern_component_fits); the eBNGL expansion's analysis and the exact
+  // Arrhenius path key sites by `name`.
   int comp_type_index = -1;
   std::string required_state;    // "" = don't care
   int required_state_index = -1; // resolved index, -1 = don't care
