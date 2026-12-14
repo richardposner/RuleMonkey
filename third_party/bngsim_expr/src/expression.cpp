@@ -567,13 +567,23 @@ std::string expr_compat::exact_literals(const std::string &expr) {
     const auto digit = [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; };
     std::string out;
     out.reserve(expr.size());
+    // What the last token copied was, spaces between tokens aside: a number
+    // (`true` and `false` among them, which ExprTk reads as numbers), or a
+    // name ExprTk multiplies against a number after it, which is any but its
+    // reserved words.
+    enum class Last { other, number, name };
+    Last last = Last::other;
     std::size_t i = 0;
     while (i < expr.size()) {
         const char c = expr[i];
         if (letter(c) || c == '_') {
             // A symbol, copied whole so its digits are never read as a number.
             const std::size_t j = symbol_token_end(expr, i);
-            out.append(expr, i, j - i);
+            const std::string name = expr.substr(i, j - i);
+            out += name;
+            last = name == "true" || name == "false"         ? Last::number
+                   : exprtk::details::is_reserved_word(name) ? Last::other
+                                                             : Last::name;
             i = j;
             continue;
         }
@@ -589,24 +599,36 @@ std::string expr_compat::exact_literals(const std::string &expr) {
             double read = 0.0;
             // Below the normal range ExprTk reads nothing at all (it refuses
             // the exponent), where strtod and the C compiler give the subnormal.
+            // ExprTk's lexer multiplies a number against a bracket after it,
+            // but refuses two numbers in a row: `2 0.45723577511449437`,
+            // respelled `2 (8236827465704387/4503599627370496/4)`, would read as
+            // the product, where the text as written is refused. Such a literal
+            // is left as written, for ExprTk to refuse.
             if (end == token.c_str() + token.size() && std::isfinite(v) &&
-                !(exprtk_reads(token, read) && read == v)) {
+                !(exprtk_reads(token, read) && read == v) && last != Last::number) {
                 const std::string spelled = exact_spelling(v);
                 // ExprTk's lexer multiplies a closing bracket against the number
                 // after it, but not against a bracket: after a call that opens a
                 // second statement (issue #1415). `abs(B)0.49999999999999997`
                 // came back the literal alone, so the product is written out.
-                const std::size_t last = out.find_last_not_of(" \t\n\v\f\r");
-                if (spelled[0] == '(' && last != std::string::npos &&
-                    (out[last] == ')' || out[last] == ']' || out[last] == '}')) {
+                // So it is after a name: a bracket after a function's name
+                // would call it, where `exp 0.49999999999999997` is refused as
+                // `exp*0.49999999999999997`, as `exp 0.5` is.
+                const std::size_t at = out.find_last_not_of(" \t\n\v\f\r");
+                if (spelled[0] == '(' && at != std::string::npos &&
+                    (out[at] == ')' || out[at] == ']' || out[at] == '}' || last == Last::name)) {
                     out += '*';
                 }
                 out += spelled;
             } else {
                 out += token;
             }
+            last = Last::number;
             i = j;
             continue;
+        }
+        if (std::isspace(static_cast<unsigned char>(c)) == 0) {
+            last = Last::other;
         }
         out += c;
         ++i;
@@ -1692,6 +1714,9 @@ struct ExprTkEvaluator::Impl {
         p.settings().set_max_stack_depth(4096);
         // `round` resolves to RoundFunction in the symbol table (issue #684).
         p.settings().disable_base_function(Parser::settings_t::e_bf_round);
+        // No loops, switch or return: not BNG, and a loop is where ExprTk
+        // 1e4a80b frees a node twice (issue #1489).
+        expr_compat::disable_non_bngl_control_structures(p);
     }
 
     void set_time_ptr(double *ptr) { time_func.time_ptr = ptr; }
@@ -2540,32 +2565,33 @@ std::unique_ptr<ExprTkEvaluator> ExprTkEvaluator::clone_empty() const {
 // its double twin above returns, and the derivative is that value's. A step
 // function (rint, round, sign) meets a tie where its argument sits on a jump
 // and moves (bngsim/dual.hpp).
+//
+// Each is a template over the dual it is evaluated on, D: a Dual, or a
+// LeadDual, which holds a leading term as well (issue #2279).
 
-struct DualMratioFunction : public exprtk::ifunction<Dual> {
-    DualMratioFunction() : exprtk::ifunction<Dual>(3) {
-        exprtk::ifunction<Dual>::allow_zero_parameters() = false;
-    }
+template <class D> struct DualMratioFunction : public exprtk::ifunction<D> {
+    DualMratioFunction() : exprtk::ifunction<D>(3) { this->allow_zero_parameters() = false; }
     // d/dz is mratio_dz, the compiled code's. Neither a nor b has a derivative
     // of that kind (issue #457), so a direction that moves either has none:
     // NaN, which the caller reads as no exact derivative.
-    Dual operator()(const Dual &a, const Dual &b, const Dual &z) override {
+    D operator()(const D &a, const D &b, const D &z) override {
         const double value = expr_compat::mratio(a.v, b.v, z.v);
         if (a.d != 0.0 || b.d != 0.0) {
-            return Dual(value, std::numeric_limits<double>::quiet_NaN());
+            return D(value, std::numeric_limits<double>::quiet_NaN());
         }
-        return Dual(value, z.d == 0.0 ? 0.0 : expr_compat::mratio_dz(a.v, b.v, z.v) * z.d);
+        return D(value, z.d == 0.0 ? 0.0 : expr_compat::mratio_dz(a.v, b.v, z.v) * z.d);
     }
 };
 
-struct DualLnFunction : public exprtk::ifunction<Dual> {
-    DualLnFunction() : exprtk::ifunction<Dual>(1) {}
-    Dual operator()(const Dual &x) override { return bngsim::dualmath::log(x); }
+template <class D> struct DualLnFunction : public exprtk::ifunction<D> {
+    DualLnFunction() : exprtk::ifunction<D>(1) {}
+    D operator()(const D &x) override { return bngsim::dualmath::log(x); }
 };
 
 // BNG's floor(x + 0.5): constant between halves, jumping up at each.
-struct DualRintFunction : public exprtk::ifunction<Dual> {
-    DualRintFunction() : exprtk::ifunction<Dual>(1) {}
-    Dual operator()(const Dual &x) override {
+template <class D> struct DualRintFunction : public exprtk::ifunction<D> {
+    DualRintFunction() : exprtk::ifunction<D>(1) {}
+    D operator()(const D &x) override {
         return dualmath::dual_step(
             x, [](double u) { return expr_compat::rint(u); },
             [](double u) { return std::floor(u + 0.5) == u + 0.5; },
@@ -2577,9 +2603,9 @@ struct DualRintFunction : public exprtk::ifunction<Dual> {
 
 // C's round, a half away from zero: jumping at each half, up above zero and
 // down below it.
-struct DualRoundFunction : public exprtk::ifunction<Dual> {
-    DualRoundFunction() : exprtk::ifunction<Dual>(1) {}
-    Dual operator()(const Dual &x) override {
+template <class D> struct DualRoundFunction : public exprtk::ifunction<D> {
+    DualRoundFunction() : exprtk::ifunction<D>(1) {}
+    D operator()(const D &x) override {
         return dualmath::dual_step(
             x, [](double u) { return std::round(u); },
             [](double u) { return std::fabs(u) - std::floor(std::fabs(u)) == 0.5; },
@@ -2593,37 +2619,34 @@ struct DualRoundFunction : public exprtk::ifunction<Dual> {
     }
 };
 
-struct DualSignFunction : public exprtk::ifunction<Dual> {
-    DualSignFunction() : exprtk::ifunction<Dual>(1) {}
-    Dual operator()(const Dual &x) override { return bngsim::dualmath::sgn(x); }
+template <class D> struct DualSignFunction : public exprtk::ifunction<D> {
+    DualSignFunction() : exprtk::ifunction<D>(1) {}
+    D operator()(const D &x) override { return bngsim::dualmath::sgn(x); }
 };
 
-struct DualTgammaFunction : public exprtk::ifunction<Dual> {
-    DualTgammaFunction() : exprtk::ifunction<Dual>(1) {}
-    Dual operator()(const Dual &x) override { return bngsim::dualmath::tgamma(x); }
+template <class D> struct DualTgammaFunction : public exprtk::ifunction<D> {
+    DualTgammaFunction() : exprtk::ifunction<D>(1) {}
+    D operator()(const D &x) override { return bngsim::dualmath::tgamma(x); }
 };
 
-struct DualTimeFunction : public exprtk::ifunction<Dual> {
-    Dual *time_ptr = nullptr;
-    DualTimeFunction() : exprtk::ifunction<Dual>(0) {
-        exprtk::ifunction<Dual>::allow_zero_parameters() = true;
+template <class D> struct DualTimeFunction : public exprtk::ifunction<D> {
+    D *time_ptr = nullptr;
+    DualTimeFunction() : exprtk::ifunction<D>(0) { this->allow_zero_parameters() = true; }
+    D operator()() override { return time_ptr ? *time_ptr : D(0.0); }
+};
+
+template <class D> struct DualFunc0Adapter : public exprtk::ifunction<D> {
+    std::function<D()> fn;
+    explicit DualFunc0Adapter(std::function<D()> f) : exprtk::ifunction<D>(0), fn(std::move(f)) {
+        this->allow_zero_parameters() = true;
     }
-    Dual operator()() override { return time_ptr ? *time_ptr : Dual(0.0); }
+    D operator()() override { return fn(); }
 };
 
-struct DualFunc0Adapter : public exprtk::ifunction<Dual> {
-    std::function<Dual()> fn;
-    explicit DualFunc0Adapter(std::function<Dual()> f)
-        : exprtk::ifunction<Dual>(0), fn(std::move(f)) {
-        exprtk::ifunction<Dual>::allow_zero_parameters() = true;
-    }
-    Dual operator()() override { return fn(); }
-};
-
-struct ExprTkDualEvaluator::Impl {
-    using SymbolTable = exprtk::symbol_table<Dual>;
-    using Expression = exprtk::expression<Dual>;
-    using Parser = exprtk::parser<Dual>;
+template <class D> struct DualEvaluatorImpl {
+    using SymbolTable = exprtk::symbol_table<D>;
+    using Expression = exprtk::expression<D>;
+    using Parser = exprtk::parser<D>;
 
     SymbolTable symbol_table;
     // Its own, built on the first compile, for the reasons ExprTkEvaluator's
@@ -2631,19 +2654,19 @@ struct ExprTkDualEvaluator::Impl {
     std::unique_ptr<Parser> parser;
     std::vector<Expression> expressions;
 
-    DualMratioFunction mratio_func;
-    DualLnFunction ln_func;
-    DualRintFunction rint_func;
-    DualRoundFunction round_func;
-    DualSignFunction sign_func;
-    DualTgammaFunction tgamma_func;
-    DualTimeFunction time_func;
-    std::vector<std::unique_ptr<exprtk::ifunction<Dual>>> user_functions;
+    DualMratioFunction<D> mratio_func;
+    DualLnFunction<D> ln_func;
+    DualRintFunction<D> rint_func;
+    DualRoundFunction<D> round_func;
+    DualSignFunction<D> sign_func;
+    DualTgammaFunction<D> tgamma_func;
+    DualTimeFunction<D> time_func;
+    std::vector<std::unique_ptr<exprtk::ifunction<D>>> user_functions;
 
     // ExprTkEvaluator::Impl::init_builtins, key for key.
-    Impl() {
+    DualEvaluatorImpl() {
         const auto constant = [&](const std::string &name, double value) {
-            symbol_table.add_constant(expr_compat::compute_registration_name(name), Dual(value));
+            symbol_table.add_constant(expr_compat::compute_registration_name(name), D(value));
         };
         constant("_pi", 3.14159265358979323846);
         constant("_e", 2.71828182845904523536);
@@ -2667,48 +2690,70 @@ struct ExprTkDualEvaluator::Impl {
             parser = std::make_unique<Parser>();
             parser->settings().set_max_stack_depth(4096);
             parser->settings().disable_base_function(Parser::settings_t::e_bf_round);
+            expr_compat::disable_non_bngl_control_structures(*parser);
         }
         return *parser;
     }
+
+    bool define_function(const std::string &name, std::function<D()> fn) {
+        auto adapter = std::make_unique<DualFunc0Adapter<D>>(std::move(fn));
+        if (!symbol_table.add_function(name, *adapter)) {
+            return false;
+        }
+        user_functions.push_back(std::move(adapter));
+        return true;
+    }
+
+    int compile_preprocessed(const std::string &preprocessed_expr) {
+        Expression expression;
+        expression.register_symbol_table(symbol_table);
+        Parser &p = acquire_parser();
+        if (!p.compile(preprocessed_expr, expression)) {
+            throw std::runtime_error("ExprTk (dual) compilation failed for expression: '" +
+                                     preprocessed_expr + "' — " + p.error());
+        }
+        const int id = static_cast<int>(expressions.size());
+        expressions.push_back(std::move(expression));
+        return id;
+    }
 };
 
-ExprTkDualEvaluator::ExprTkDualEvaluator() : impl_(std::make_unique<Impl>()) {}
-ExprTkDualEvaluator::~ExprTkDualEvaluator() = default;
-
-bool ExprTkDualEvaluator::try_define_variable(const std::string &name, Dual *addr) {
-    return impl_->symbol_table.add_variable(expr_compat::compute_registration_name(name), *addr);
-}
-
-bool ExprTkDualEvaluator::define_function(const std::string &name, std::function<Dual()> fn) {
-    auto adapter = std::make_unique<DualFunc0Adapter>(std::move(fn));
-    if (!impl_->symbol_table.add_function(name, *adapter)) {
-        return false;
+// The evaluator's members, for each of the two duals (bngsim/expression.hpp):
+// specializations, which are ordinary functions that a call reaches directly.
+// A member of the template instantiated is a weak symbol, reached through a
+// stub (macOS), and evaluate() is called for every expression of every
+// direction: main's fills cost a few percent less than that (issue #2279).
+#define BNGSIM_DUAL_EVALUATOR(D)                                                                   \
+    template <> struct BasicExprTkDualEvaluator<D>::Impl : DualEvaluatorImpl<D> {};                \
+    template <>                                                                                    \
+    BasicExprTkDualEvaluator<D>::BasicExprTkDualEvaluator() : impl_(std::make_unique<Impl>()) {}   \
+    template <> BasicExprTkDualEvaluator<D>::~BasicExprTkDualEvaluator() {}                        \
+    template <>                                                                                    \
+    bool BasicExprTkDualEvaluator<D>::try_define_variable(const std::string &name, D *addr) {      \
+        return impl_->symbol_table.add_variable(expr_compat::compute_registration_name(name),      \
+                                                *addr);                                            \
+    }                                                                                              \
+    template <>                                                                                    \
+    bool BasicExprTkDualEvaluator<D>::define_function(const std::string &name,                     \
+                                                      std::function<D()> fn) {                     \
+        return impl_->define_function(name, std::move(fn));                                        \
+    }                                                                                              \
+    template <>                                                                                    \
+    int BasicExprTkDualEvaluator<D>::compile_preprocessed(const std::string &preprocessed_expr) {  \
+        return impl_->compile_preprocessed(preprocessed_expr);                                     \
+    }                                                                                              \
+    template <> D BasicExprTkDualEvaluator<D>::evaluate(int expr_id) {                             \
+        if (expr_id < 0 || expr_id >= static_cast<int>(impl_->expressions.size())) {               \
+            throw std::runtime_error("Invalid dual expression ID: " + std::to_string(expr_id));    \
+        }                                                                                          \
+        return impl_->expressions[static_cast<std::size_t>(expr_id)].value();                      \
+    }                                                                                              \
+    template <> void BasicExprTkDualEvaluator<D>::set_time_ptr(D *time_addr) {                     \
+        impl_->time_func.time_ptr = time_addr;                                                     \
     }
-    impl_->user_functions.push_back(std::move(adapter));
-    return true;
-}
-
-int ExprTkDualEvaluator::compile_preprocessed(const std::string &preprocessed_expr) {
-    Impl::Expression expression;
-    expression.register_symbol_table(impl_->symbol_table);
-    Impl::Parser &parser = impl_->acquire_parser();
-    if (!parser.compile(preprocessed_expr, expression)) {
-        throw std::runtime_error("ExprTk (dual) compilation failed for expression: '" +
-                                 preprocessed_expr + "' — " + parser.error());
-    }
-    const int id = static_cast<int>(impl_->expressions.size());
-    impl_->expressions.push_back(std::move(expression));
-    return id;
-}
-
-Dual ExprTkDualEvaluator::evaluate(int expr_id) {
-    if (expr_id < 0 || expr_id >= static_cast<int>(impl_->expressions.size())) {
-        throw std::runtime_error("Invalid dual expression ID: " + std::to_string(expr_id));
-    }
-    return impl_->expressions[static_cast<std::size_t>(expr_id)].value();
-}
-
-void ExprTkDualEvaluator::set_time_ptr(Dual *time_addr) { impl_->time_func.time_ptr = time_addr; }
+BNGSIM_DUAL_EVALUATOR(Dual)
+BNGSIM_DUAL_EVALUATOR(LeadDual)
+#undef BNGSIM_DUAL_EVALUATOR
 
 // ─── Reserved names ──────────────────────────────────────────────────────────
 
