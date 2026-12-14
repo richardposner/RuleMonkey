@@ -5,66 +5,66 @@
     "name": "BNGsim",
     "repo_remote": "git@github.com:lanl/bngsim.git",
     "repo_subdir": ".",
-    "branch_or_ref": "c420b55c9971feb1f464ba503cb47418c38f29fb",
-    "current_branch": "vendor/rulemonkey-3.14.1",
-    "commit": "c420b55c9971feb1f464ba503cb47418c38f29fb"
+    "branch_or_ref": "a4f20e2f46380911e982825321d7a1305bbb27e4",
+    "current_branch": "main",
+    "commit": "a4f20e2f46380911e982825321d7a1305bbb27e4"
   },
-  "imported_at_utc": "2026-12-10T16:35:02+00:00",
+  "imported_at_utc": "2026-12-14T04:51:56+00:00",
   "files": {
     "exprtk_header": {
       "path": "third_party/exprtk/exprtk.hpp",
       "source_path": "third_party/exprtk/exprtk.hpp",
-      "sha256": "a9e3f431a2d0855bb1c264caf5c1fe124213fcfcb179c58f680f65bac654ab56",
-      "bytes": 1657173,
+      "sha256": "a056126bb009b5676a0aade83f86035d384ea8fd4392037380e4774353871218",
+      "bytes": 1661427,
       "description": "stock ExprTk header pinned by BNGsim"
     },
     "expression_header": {
       "path": "third_party/bngsim_expr/include/bngsim/expression.hpp",
       "source_path": "include/bngsim/expression.hpp",
-      "sha256": "cdf9a37d28b48a55267463fbd068080c17225c6825b658267a0c76dbb503775b",
-      "bytes": 17150,
+      "sha256": "2963809e26b17dd4406fde3c658cc3809258de57c1becf6fce0e6bbf5d4e5de3",
+      "bytes": 18952,
       "description": "BNGsim ExprTkEvaluator public wrapper header"
     },
     "expr_compat_header": {
       "path": "third_party/bngsim_expr/include/bngsim/expr_compat.hpp",
       "source_path": "include/bngsim/expr_compat.hpp",
-      "sha256": "344325ef7a00f3fe63d3bb29d627d09160cd04e21d0d9e6a86124bab6514d638",
-      "bytes": 6161,
+      "sha256": "3d876e3048a1f1ef20f7aae4db30de4b9d4430711a73e932e7cc3737a24ff912",
+      "bytes": 7804,
       "description": "BNGsim BNG<->ExprTk compatibility primitives (GH #49)"
     },
     "dual_header": {
       "path": "third_party/bngsim_expr/include/bngsim/dual.hpp",
       "source_path": "include/bngsim/dual.hpp",
-      "sha256": "90bbe0542ef7f0bb529095dd8b474ffd168600dab28fd0fdae86d2dfe43d3eeb",
-      "bytes": 20952,
+      "sha256": "bbb0a5851d81ff66e7c2e0adcbbe47781724f8d7c04d44ef5a633e5c58d509b2",
+      "bytes": 45108,
       "description": "BNGsim forward-mode dual number type (lanl/bngsim#1330)"
     },
     "c_locale_numbers_header": {
       "path": "third_party/bngsim_expr/include/bngsim/c_locale_numbers.hpp",
       "source_path": "include/bngsim/c_locale_numbers.hpp",
-      "sha256": "3eaeb4f30456e3a5a9a5394565e9bc10051d5ee47d650206e78a98cd86af3a4d",
-      "bytes": 5624,
+      "sha256": "54a75e4da4054c161b057fe35296277f9dba8ec261d45b4d11f6d22f5473a235",
+      "bytes": 6662,
       "description": "BNGsim C-locale number reading and writing (lanl/bngsim#1235)"
     },
     "exprtk_dual_pre_header": {
       "path": "third_party/bngsim_expr/src/exprtk_dual_pre.hpp",
       "source_path": "src/exprtk_dual_pre.hpp",
-      "sha256": "a802dfd9428b27f011c2c59289cec359c7568e3e8e8d6a8f92e37b37f8d0c756",
-      "bytes": 925,
+      "sha256": "22be7d1c311d7c87fd537bd02d35a217d828c913f0873dc9b5ffb12016bdea47",
+      "bytes": 1001,
       "description": "ExprTk-on-Dual declarations ahead of exprtk.hpp (lanl/bngsim#1330)"
     },
     "exprtk_dual_header": {
       "path": "third_party/bngsim_expr/src/exprtk_dual.hpp",
       "source_path": "src/exprtk_dual.hpp",
-      "sha256": "26a84729ba07702388af6b4b2d907d4d737c72c57a91e9fc533c25ff33a846fd",
-      "bytes": 10984,
+      "sha256": "dc322e8faee1889ae2873bdf76890dffc61cbad66615f64b7ae07244ad090aee",
+      "bytes": 14314,
       "description": "ExprTk-on-Dual numeric overloads (lanl/bngsim#1330)"
     },
     "expression_source": {
       "path": "third_party/bngsim_expr/src/expression.cpp",
       "source_path": "src/expression.cpp",
-      "sha256": "f03f9b45664491db89eaa6904f7184c0c3cd7e33ce340224b1e6df6dd8896612",
-      "bytes": 124686,
+      "sha256": "2795c6eff2831bfbe84d81c03fb42bf44e6745d52e95deaac38654275630e597",
+      "bytes": 128875,
       "description": "BNGsim ExprTkEvaluator implementation"
     }
   },
@@ -82,15 +82,15 @@
       "local_upstream_remote": null,
       "fork_remote": null,
       "branch_or_ref": "origin/master",
-      "commit": "66883f0ddb034371ef38f2799f772c05bc904571",
+      "commit": "1e4a80b5ec9b4832ed59c6faa65f625a01b18ef0",
       "tags": []
     },
-    "imported_at_utc": "2026-05-18T19:02:27+00:00",
+    "imported_at_utc": "2026-12-14T02:06:42+00:00",
     "files": {
       "header": {
         "path": "bngsim/third_party/exprtk/exprtk.hpp",
-        "sha256": "a9e3f431a2d0855bb1c264caf5c1fe124213fcfcb179c58f680f65bac654ab56",
-        "bytes": 1657173
+        "sha256": "a056126bb009b5676a0aade83f86035d384ea8fd4392037380e4774353871218",
+        "bytes": 1661427
       }
     },
     "guardrails": {
@@ -242,7 +242,7 @@
     "local_carries": [],
     "notes": [
       "The Partow site is ExprTk's official project homepage and download location.",
-      "BNGsim pins the author-maintained GitHub mirror because it provides immutable commits for restartable vendoring.",
+      "BNGsim pins a commit of the author-maintained GitHub mirror. Upstream amends its newest commit on master in place, so the pinned commit can drop off master; fetch it by hash to check it.",
       "BNGsim-specific compatibility behavior lives in include/bngsim/expression.hpp and src/expression.cpp, not in exprtk.hpp.",
       "Refresh third_party/exprtk only through bngsim/scripts/vendor_exprtk.py."
     ]

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A standalone build refuses an XML function that uses `for`, `while`,
+  `repeat`, `switch` or `return` (issue #196).** The vendored BNGsim
+  expression layer moves from lanl/bngsim `c420b55` to `a4f20e2`, which
+  takes ExprTk from `66883f0` to `1e4a80b`, upstream's current master.
+  `1e4a80b` fixes leaks on failed compiles and some vector bounds bugs, and
+  adds a double free (lanl/bngsim#1489): compiling a loop whose body uses
+  `break` or `continue` as an operand, such as `while (1 < 0) { -break }`,
+  aborts the process. BNGsim now turns off ExprTk's loops, `switch` and
+  `return` in every parser it builds (lanl/bngsim#2339), so no `break` or
+  `continue` node is ever built. A standalone build compiled these forms
+  before, and a rate function written with `for`, `while`, `repeat` or
+  `switch` ran (one with `return` evaluated to NaN, which the rate check
+  refuses). It now stops with ExprTk's error, for example `Invalid use of
+  reserved symbol 'while'`, and `rm_driver` exits 1. BNGL has none of these
+  keywords and BNG2.pl never writes them. Inside a BNGsim build RuleMonkey
+  links BNGsim's own expression layer, so the change reaches it from there.
+
 ### Fixed
 
 - **A `$` species is held at its count when its copies hold equivalent
@@ -66,6 +85,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before. New test `component_name_digits_test` checks issue #193's model
   and a binding subsystem on `L(r,r,r1)` against closed forms and a
   birth-death chain's master equation.
+
+- **A standalone build no longer misreads a number written directly after
+  another number or after a function's name.** ExprTk refuses both, so
+  `2 0.5` and `exp 0.5` stop with its error. But the expression layer first
+  respells a literal ExprTk would read off by an ulp, and the respelling is
+  bracketed, so `2 0.45723577511449437` ran as the product 0.914 and
+  `exp 0.49999999999999997` as `exp(0.5)`, 1.649. Both are now refused, as
+  the short forms are. The fix comes in with the re-pin above (lanl/bngsim
+  `a4f20e2`, from its NFsim refresh, lanl/bngsim#519). No XML in the
+  repository reaches it: on all 300, `rm_driver --print-functions` output
+  is byte-identical to before.
 
 - **`harness/perf_baseline.py --nfsim` no longer passes `-utl` to NFsim.**
   It took each model's `nfsim_flags` from `sim_params.tsv`, which lists
