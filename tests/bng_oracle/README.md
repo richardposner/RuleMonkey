@@ -71,7 +71,7 @@ and free C, that deplete together.
 | `include_or` | ode | **The patterns of one constraint list are alternatives.** `include_reactants(1,Bi,Ei)` fires on a species holding either; RuleMonkey 3.13.0 required both, and so never fired. The same list as an exclude, which was right either way, as a control. |
 | `product_constraints` | ode | **`include_products` and `exclude_products` test the product species, after the event.** A state the rule writes, a split that takes the excluded molecule away or leaves it, a molecule and a bond the rule adds, a bond it makes inside a complex (a two-molecule constraint pattern), and a molecule it deletes. RuleMonkey 3.13.0 tested one reactant molecule before the event, and got all five wrong. |
 | `observable_match_once` | ode | **`{MatchOnce}` on an observable, and a Species observable in a local function, count once where they match** (issue #165). Molecules observables of one- and two-molecule MatchOnce patterns, on species holding two matching molecules, as bonds break; a Molecules observable mixing a MatchOnce pattern with a plain one; rate laws reading both; and local functions reading a MatchOnce and a Species observable through a molecule tag and a complex tag. NFsim 2.0.1 counts every match of a MatchOnce pattern, and so did RuleMonkey 3.13.0, which also counted every match of a Species pattern in a local function. |
-| `local_two_tags` | ode | **A local rate law that reads two tags reads each where it sits** (issue #183). Products of one factor per reactant, in the shapes BNG2 writes them: `fA(x)*fB(y)`, one function of both tags called with its arguments swapped, `FunctionProduct`s with a factor reading both reactants (written both ways round) or with both factors on one reactant, a quotient, a pattern tag beside a molecule tag, a unimolecular `FunctionProduct`, and a unimolecular rule whose two-tag function reads one of them (one column for each tag, since BNG2 lists a Function's Arguments in hash order). Then BNG2's binding of a called function's arguments where a name is bound already (`fx(x)*fx(y)` reads `fx` at `x` twice, directly and through a function of both tags), signs on operands that cancel, and a bare observable beside its tagged use, read system-wide. RuleMonkey 3.14.0 read every tag at one place, and never fired the unimolecular `FunctionProduct`. `tests/cpp/local_two_tags_test.cpp` pins the shapes it refuses. |
+| `local_two_tags` | ode | **A local rate law that reads two tags reads each where it sits** (issue #183). Products of one factor per reactant, in the shapes BNG2 writes them: `fA(x)*fB(y)`, one function of both tags called with its arguments swapped, `FunctionProduct`s with a factor reading both reactants (written both ways round) or with both factors on one reactant, a quotient, a pattern tag beside a molecule tag, a unimolecular `FunctionProduct`, and a unimolecular rule whose two-tag function reads one of them (one column for each tag, since BNG2 lists a Function's Arguments in hash order). Then BNG2's binding of a called function's arguments by position where a name is bound already (`fx(x)*fx(y)` reads `fx` at `x`, then at `y`, directly and through a function of both tags; BioNetGen 2.9.5 read it at `x` twice, issue #186), a call that passes fewer arguments than the function declares, a name passed that no enclosing scope binds, which BNG2 looks up where it is read (two shapes), a unimolecular rate law that calls a function at one tag under the name of the other, signs on operands that cancel, and a bare observable beside its tagged use, read system-wide. RuleMonkey 3.14.0 read every tag at one place, and never fired the unimolecular `FunctionProduct`. `tests/cpp/local_two_tags_test.cpp` pins the shapes it refuses. |
 | `local_two_tags_bare` | ode | **The same, with a bare observable beside the tags that moves as the rule fires** (issue #183): `fG9(x,y)` reads `SA9` at the A, `SB9` at the B, and the free B left system-wide. A model of its own because RM rescans such a rule in full whenever the observable moves, and a rescan walks the whole pool. |
 
 ## Running
@@ -100,11 +100,13 @@ trajectories differ.
 
 ## Regenerating
 
-Needs two BioNetGen installs (not vendored). BioNetGen 2.9.5 writes the XML
-and the `ode` references, and 2.9.3 runs the `ssa` ensembles:
+Needs BioNetGen installs (not vendored). The committed XML and `ode`
+references are 2.9.5's, except `local_two_tags`, which is 2.9.6's, and the
+`ssa` ensembles are 2.9.3's. The command below regenerates the XML and
+`ode` references with 2.9.6 and the `ssa` ensembles with 2.9.3:
 
 ```bash
-BNG2=~/Simulations/BioNetGen-2.9.5/BNG2.pl \
+BNG2=~/Simulations/BioNetGen-2.9.6/BNG2.pl \
 BNG2_SSA=~/Simulations/BioNetGen-2.9.3/BNG2.pl \
     python3 tests/bng_oracle/generate_references.py
 ```
@@ -113,10 +115,11 @@ This rewrites both `xml/` and `reference/`. The SSA models run their reps in
 parallel and take a few minutes. `--model NAME` regenerates one model;
 `BNG2_SSA` is needed only for an `ssa` one.
 
-The SSA references stay on 2.9.3 because the mean of a 2.9.5 SSA ensemble over
-seeds is wrong (see "Which BioNetGen" in `docs/test_corpora.md`, and
-[RuleWorld/bionetgen#367](https://github.com/RuleWorld/bionetgen/issues/367)),
-so the script refuses to run an `ssa` model with 2.9.4 or 2.9.5. It runs each
+The SSA references are 2.9.3's because the mean of a 2.9.4 or 2.9.5 SSA
+ensemble over seeds is wrong (see "Which BioNetGen" in `docs/test_corpora.md`,
+and [RuleWorld/bionetgen#367](https://github.com/RuleWorld/bionetgen/issues/367)),
+so the script refuses to run an `ssa` model with either. 2.9.6 fixes that
+defect, and the script accepts it. It runs each
 BNG2.pl with `BNGPATH` set to that BNG2.pl's own directory: BNG2.pl loads its
 Perl modules and `run_network` from `$BNGPATH` when that is set, so a
 `BNGPATH` pointing at the other install would run the other version.

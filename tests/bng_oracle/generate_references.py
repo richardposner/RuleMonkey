@@ -27,9 +27,10 @@ BNG2 writes the XML and the ODE references.  BNG2_SSA, if set, runs the SSA
 ensembles instead; it defaults to BNG2.  The SSA references are made with
 BioNetGen 2.9.3, because the network SSA in 2.9.4 and 2.9.5 is biased (see
 BIASED_SSA_VERSIONS below), and this script refuses to make one with either.
+2.9.6 draws from a portable generator and is not biased.
 
 Usage:
-    BNG2=~/Simulations/BioNetGen-2.9.5/BNG2.pl \
+    BNG2=~/Simulations/BioNetGen-2.9.6/BNG2.pl \
     BNG2_SSA=~/Simulations/BioNetGen-2.9.3/BNG2.pl \
         python3 tests/bng_oracle/generate_references.py
     ... --model context_sampler      # just one
@@ -65,6 +66,9 @@ BNG2_SSA = os.environ.get("BNG2_SSA", "") or BNG2
 # correlated (https://github.com/RuleWorld/bionetgen/issues/367; Linux
 # untested): `0 -> A` at k = 50, sampled once at t = 2.5, averages 116.05
 # over seeds 1-100 against an exact 125 (2.9.3: 123.27).
+# 2.9.6 draws from a portable generator (RuleWorld/bionetgen#371) and is
+# not biased: seeds 1-100 at rate 0.5, sampled at t = 2.5, give 25 zeros
+# and a mean of 1.23 against an exact 28.7% and 1.25.
 BIASED_SSA_VERSIONS = {"2.9.4", "2.9.5"}
 
 

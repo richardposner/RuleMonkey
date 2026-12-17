@@ -206,7 +206,7 @@ jobs:
     needs: build  # don't bother running benchmark if the build is broken
 
     env:
-      BNG_VERSION: "2.9.5"
+      BNG_VERSION: "2.9.6"
 
     steps:
       - uses: actions/checkout@v7

@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      BNG_VERSION: "2.9.5"
+      BNG_VERSION: "2.9.6"
 
     # Ninja comes from the runner image (1.13.2, preinstalled), not from an
     # install step — see the note in ci.yml's build job (issue #30).

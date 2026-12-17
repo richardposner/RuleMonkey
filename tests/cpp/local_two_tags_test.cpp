@@ -93,6 +93,10 @@ const std::map<std::string, std::string> kRefused = {
     {"bi_one_rp", "RateLaw@type=FunctionProduct"},
     {"uni_two_mol", "RateLaw@type=FunctionProduct"},
     {"pat_and_mol", "RateLaw@type=Function"},
+    {"uni_one_fn", "RateLaw@type=Function"},
+    {"num_arg", "RateLaw@type=Function"},
+    {"param_arg", "RateLaw@type=Function"},
+    {"unbound_arg", "RateLaw@type=Function"},
 };
 
 // What each message says the rate law reads, after "reads ".
@@ -108,6 +112,11 @@ const std::map<std::string, std::string> kReads = {
     {"uni_two_mol", "the tag x on D in reactant pattern 1 and the tag z on C in reactant "
                     "pattern 1."},
     {"pat_and_mol", "the tag p on reactant pattern 1 and the tag z on C in reactant pattern 1."},
+    {"uni_one_fn", "the tag x on D in reactant pattern 1 and the tag z on C in reactant "
+                   "pattern 1."},
+    {"num_arg", "SA(x) in function 'nA', whose argument names no tag."},
+    {"param_arg", "SA(x) in function 'nA', whose argument names no tag."},
+    {"unbound_arg", "SA(x) in function 'uA', whose argument names no tag."},
 };
 
 void test_refused(const std::string& xml) {

@@ -923,6 +923,27 @@ void take_rate_law_apart(Rule& rule, const std::vector<TaggedCall>& calls,
   // engine (nary_shape_supported).
   if (calls.empty() || n_rp > 2)
     return;
+  // A function the model wrote, not one BNG2 wrote for the rate law.
+  auto const model_wrote = [](const std::string& fn) {
+    return !fn.empty() && fn.rfind("_rateLaw", 0) != 0 && fn.rfind("_localFunc", 0) != 0;
+  };
+  for (const auto& c : calls) {
+    auto const untagged = untagged_read(model, c);
+    if (!untagged)
+      continue;
+    std::string msg =
+        "Rule '" + rule.id + "' (" + rule.name + ") has a rate law that reads " + untagged->read;
+    if (model_wrote(untagged->function))
+      msg += " in function '" + untagged->function + "'";
+    msg += ", whose argument names no tag. BNG2 reads an observable applied to an argument "
+           "passed a number, a parameter or an expression in the species of its network "
+           "that the value indexes, and stops at an argument that nothing binds. RM reads an "
+           "observable applied to an argument only at a tag. Pass --ignore-unsupported to run "
+           "anyway, with the observable read where the rest of the rate law reads, at a rate "
+           "BNG2 does not give the rule.";
+    rewrites.refused.push_back({Severity::Error, "RateLaw@type=" + rl_type, msg});
+    return;
+  }
   bool const product = calls.size() == 2;
   bool split = false;
   std::vector<std::set<TagTarget>> read;
@@ -951,10 +972,8 @@ void take_rate_law_apart(Rule& rule, const std::vector<TaggedCall>& calls,
                       describe_tag(rule, model, parts.second, parts.second_tag);
     if (!parts.unseparable_part.empty()) {
       msg += ", both in " + parts.unseparable_part;
-      // A function the model wrote, not one BNG2 wrote for the rate law.
-      const std::string& fn = parts.unseparable_function;
-      if (!fn.empty() && fn.rfind("_rateLaw", 0) != 0 && fn.rfind("_localFunc", 0) != 0)
-        msg += " in function '" + fn + "'";
+      if (model_wrote(parts.unseparable_function))
+        msg += " in function '" + parts.unseparable_function + "'";
     }
     msg += ". BNG2 reads each tag at the molecule or complex it sits on. RM prices a local "
            "rate law as one factor for each reactant pattern, read at one molecule or over one "

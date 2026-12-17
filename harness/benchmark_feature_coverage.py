@@ -75,7 +75,7 @@ RM_DRIVER = os.environ.get(
 NFSIM = os.environ.get("NFSIM_BIN", "")
 BNG2 = os.environ.get(
     "BNG2",
-    os.path.expanduser("~/Simulations/BioNetGen-2.9.5/BNG2.pl"),
+    os.path.expanduser("~/Simulations/BioNetGen-2.9.6/BNG2.pl"),
 )
 # The BNG2 that makes the SSA references: 2.9.3, never a release in
 # BIASED_SSA_VERSIONS.
@@ -96,6 +96,9 @@ BNG2_SSA = os.environ.get(
 # 2.9.5's run_network also refuses an MM reaction with other than two
 # products (ft_mm_ratelaw_sym).  The same set is in
 # tests/bng_oracle/generate_references.py.
+# 2.9.6 draws from a portable generator (RuleWorld/bionetgen#371) and is
+# not biased: seeds 1-100 at rate 0.5, sampled at t = 2.5, give 25 zeros
+# and a mean of 1.23 against an exact 28.7% and 1.25.
 BIASED_SSA_VERSIONS = {"2.9.4", "2.9.5"}
 
 
