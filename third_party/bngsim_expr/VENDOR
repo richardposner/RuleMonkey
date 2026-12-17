@@ -9,7 +9,7 @@ target instead.
 
 Source repo  : git@github.com:lanl/bngsim.git
 Source subdir: .
-Pinned commit: a4f20e2f46380911e982825321d7a1305bbb27e4
+Pinned commit: 9c7c0d0ead2d02df77e2d6a93c6f90986d14aa2a
 Metadata     : third_party/bngsim_expr/VENDOR.json
 
 Vendored files (copied verbatim, no edits):
