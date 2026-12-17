@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **CI and the harness scripts run BioNetGen 2.9.6 (issue #186).** The
+  `feature_coverage` and `perf_diff` jobs download 2.9.6, and
+  `benchmark_feature_coverage.py`, `benchmark_time_horizon.py` and
+  `generate_basicmodels_refs.py` default to `~/Simulations/BioNetGen-2.9.6`.
+  The committed `feature_coverage` XML stays 2.9.5's. 2.9.6 writes it
+  differently for 58 of the 90 models: 57 gain `direction="-1"` on the
+  reverse half of a reversible rule, and `edg_deep_param_chain` writes `a3`
+  and `a4` as constant Parameters where 2.9.5 wrote Functions
+  (RuleWorld/bionetgen#344). RuleMonkey's trajectories are byte-identical on
+  the two (seed 1, all 90). The job's NFsim, which writes the two
+  `feature_coverage` references that are not committed, moves from 2.0.1 to
+  2.0.2 with the download. 2.9.6's network SSA draws from a portable
+  generator (RuleWorld/bionetgen#367, #371), so the SSA reference scripts
+  accept it; the existing SSA references stay 2.9.3's.
+
+### Fixed
+
+- **A called local function's arguments bind by position, as BioNetGen 2.9.6
+  binds them (issue #186).** In a rate law of the tags `x` and `y`,
+  `fx(x)*fx(y)` now reads `fx` at `x`, then at `y`. RuleMonkey 3.14.1 and
+  3.14.2, like BioNetGen 2.9.5 and earlier, kept a binding a call on the way
+  had made, so `fx(y)` read `x` and the rule ran at `fx(x)^2`
+  (RuleWorld/bionetgen#376, fixed in BioNetGen 2.9.6). An argument a call
+  does not pass (`fa()` for `fa(x)`) still reads what an enclosing scope
+  binds, as in both BioNetGen releases. `local_two_tags`'s XML and
+  references are regenerated with 2.9.6: P15 (`fx15(x)*fx15(y)/k`) runs at
+  2k per pair where it ran at 4k, and P16 (the same through a function of
+  both tags) at k where it ran at 2k. New columns pin a call that passes
+  fewer arguments than the function declares (P19) and a unimolecular rate
+  law that calls a function at one tag under the name of the other (U20),
+  which 3.14.2 refused for reading two molecules of one reactant pattern.
+  The change can refuse a rate law that 3.14.2 ran: `k1*g(x)*g(z)` with both
+  tags on one reactant pattern, which 3.14.2 ran as `k1*g(x)^2`, is now
+  refused as any rate law reading two molecules of one pattern is
+  (`tests/cpp/local_two_tags_test.cpp` pins it). A rate law in which no
+  called function is passed a different value for an argument name bound
+  further out (a tag of the rate law, or an argument of the function that
+  calls it) loads, runs or is refused as before, unless it reads an
+  observable at an argument that names no tag (below).
+- **A name passed that no enclosing scope binds is looked up where it is
+  read, as BioNetGen does, and an observable read at an argument that names
+  no tag is refused (issue #186).** BioNetGen sets such an argument to the
+  name itself, as when a function passes on an argument its own caller did
+  not pass, and looks the name up again where the argument is read:
+  `F1()` with `F1(p,x) = F2(x,p)` reads F2's `x` as F2's own `p`.
+  RuleMonkey 3.14.2 read some of these at the wrong molecule:
+  `local_two_tags` P22, 6k per pair under BioNetGen 2.9.6, ran at 4k. P21
+  pins the other shape. An observable applied to an argument passed a
+  number, a parameter or an expression (`fx(1)`, `fx(k)`), which BioNetGen
+  reads in the species of its network that the value indexes, or to one
+  that nothing binds, for which BioNetGen stops generating the network, was
+  read where the rest of the rate law reads, at a rate BioNetGen does not
+  give the rule. The rule is now refused at load, with a message naming
+  the observable and the function; `tests/cpp/local_two_tags_test.cpp`
+  pins all three.
+
 ## [3.14.2] — 2026-12-14
 
 ### Changed

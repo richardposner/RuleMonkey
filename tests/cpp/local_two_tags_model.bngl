@@ -21,6 +21,18 @@
 #               one reactant pattern.
 #   pat_and_mol a pattern tag and a molecule tag on one reactant pattern,
 #               read by hDC(m,n).
+#   uni_one_fn  fDC(x,z) = k1*gDC(x)*gDC(z), gDC(x) = 1+SD(x)+2*SC(x): one
+#               function called at both tags of one reactant pattern.  BNG2
+#               2.9.6 reads gDC at the D, then at the C.  RM 3.14.1 and
+#               3.14.2 read it at the D both times, as BNG2 2.9.5 does, and
+#               ran the rule.
+#   num_arg     nG(x,y) = k*nA(1)*fB(y), nA(x) = 1+SA(x): an observable
+#               applied to an argument passed a number, which BNG2 reads
+#               as an index into its species list.
+#   param_arg   pG(x,y) = k*nA(k)*fB(y): the same, passed a parameter.
+#   unbound_arg uG(p,q) = k*uA()*fB(q), uA(x) = 1+SA(x) declared after uG:
+#               an argument no call passes and nothing binds, for which
+#               BNG2 stops generating the network.
 #
 # and that the rules below, which read their tags where they sit, load with
 # no error:
@@ -83,6 +95,13 @@ begin functions
   gD(x) = k1*(1+SD(x))
   gC(z) = 1+SC(z)
   hDC(m,n) = k1*(1+SD(m))*(1+SC(n))
+  gDC(x) = 1+SD(x)+2*SC(x)
+  fDC(x,z) = k1*gDC(x)*gDC(z)
+  nA(x) = 1+SA(x)
+  nG(x,y) = k*nA(1)*fB(y)
+  pG(x,y) = k*nA(k)*fB(y)
+  uG(p,q) = k*uA()*fB(q)
+  uA(x) = 1+SA(x)
   mAB(x,y) = k*(1+SA(x))*(SA/100)*(1+SB(y))
   mA(x) = k*(SA(x)+SA/100)
 end functions
@@ -101,6 +120,10 @@ begin reaction rules
   split_bare:   A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  k*(1+SA(x))*(SA/100)*fB(y)
   split_user:   A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  mAB(x,y)
   mixed_shared: A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  mA(x)*fB(y)
+  uni_one_fn:   D%x(c!1,s~0).C%z(a!1) -> D%x(c!1,s~1).C%z(a!1)  fDC(x,z)
+  num_arg:      A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  nG(x,y)
+  param_arg:    A%x(b) + B%y(a) -> A%x(b!1).B%y(a!1)  pG(x,y)
+  unbound_arg:  A%p(b) + B%q(a) -> A%p(b!1).B%q(a!1)  uG(p,q)
 end reaction rules
 end model
 

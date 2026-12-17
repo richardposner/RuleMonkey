@@ -43,21 +43,32 @@
 #       3.14.0 read each factor at the first Argument BNG2 listed for it, in
 #       hash order, so whichever order BNG2 wrote, it read P13 or P14 at the
 #       wrong molecule unless both orders fell its way.
-#   P15 fx15(x)*fx15(y)/k: one function called at both tags.  BNG2 binds a
-#       called function's arguments by position, except one whose name a
-#       call on the way bound already, which keeps that binding
-#       (Function::evaluate_local sets each with ParamList::set's
-#       no_overwrite, which looks the name up through every enclosing
-#       list).  The rate law binds x, so fx15(y) reads fx15's x at the A15,
-#       as fx15(x) does: k*2 * k*2 / k = 4k per pair, where reading it at
-#       the B15 would give 2k.
+#   P15 fx15(x)*fx15(y)/k: one function called at both tags.  BNG2 2.9.6
+#       binds a called function's arguments by position, each hiding a name
+#       a call on the way bound already (issue #186), so fx15(y) reads
+#       fx15's x at the B15: k*2 * k*1 / k = 2k per pair.  BioNetGen 2.9.5
+#       kept the rate law's binding of x and read fx15(y) at the A15, as
+#       fx15(x) does, for 4k (RuleWorld/bionetgen#376), and so did RM
+#       3.14.1 and 3.14.2.
 #   P16 G16(x,y), G16(p,q) = k*g16(q), g16(p) = 1+SA16(p): the same through
-#       a function of the tags.  g16's p is G16's, the A16, so G16 reads one
-#       place: 2k per pair, k read at the B16.
+#       a function of the tags.  g16's p is G16's q, the B16: k per pair.
+#       2.9.5 read it at the A16, G16's own p, for 2k.
 #   P17 -fA17(x)*(-fB17(y)): signs on the operands that cancel.  4k.
 #   P18 k*(1+SA18(x))*(SA18/1000)*fB18(y): SA18 at the tag and bare, the
 #       bare one read system-wide, 1000 throughout.  4k, where reading the
 #       bare one at the A18 gives 4k/1000.
+#   P19 G19(x,y) = k*fa19()*(1+SB19(y)), fa19(x) = 1+SA19(x) declared after
+#       G19: a call that passes fewer arguments than the function declares.
+#       BNG2 sets only the arguments passed, so fa19's x reads G19's, the
+#       A19: 4k per pair, 2k if the unpassed x read no molecule.  (BNG2
+#       refuses fa19() when fa19 is declared first.)
+#   P21 G21(x,y) = k*F21a()*(1+SB21(y)), F21a(p,x) = F21b(x,p), F21b(p,x) =
+#       1+SA21(x)+2*SB21(x): F21a passes on its p, which no call binds.  BNG2
+#       sets F21b's x to the name p and looks it up where F21b reads x, so
+#       it reads F21b's own p, which is F21a's x, the A21: 4k per pair.
+#   P22 G22(x,y) = k*F22a(y)*(1+SA22(x)), F22a(x,p) = F22b(x,p), F22b as
+#       F21b: F22b's x is again the name p, F22b's p, which is F22a's x, the
+#       B22: k*3 * 2 = 6k per pair.
 #   U10 A10%x(s~0) -> A10%x(s~1), FunctionProduct("gU10(x)","hU10(x)"): a
 #       unimolecular FunctionProduct, 2*k1 * 2 = 4*k1 per A10.  Never fired
 #       in 3.14.0.
@@ -67,6 +78,12 @@
 #       BNG2 lists a Function's Arguments in hash order, which differs from
 #       one rate law to the next, and 3.14.0 kept the last; whichever order
 #       BNG2 wrote, it read U11 or U12 at the wrong molecule.
+#   U20 A20%x(c!1,s~0).C20%y(a!1), f20(x,y) = k1*(1+SA20(x))*h20(x),
+#       h20(y) = 1+SC20(y): a function called at the tag x that names its
+#       argument y, the rule's other tag.  BNG2 2.9.6 reads h20 at the A20,
+#       which is no C20: 2*k1 per A20.  RM 3.14.1 and 3.14.2 read h20 at the
+#       C20, as 2.9.5 does, and refused the rule for reading two molecules
+#       of one reactant pattern.
 #
 # P9, a bare observable beside the tags that moves as the rule fires, is
 # local_two_tags_bare: RM rescans such a rule in full whenever the
@@ -106,6 +123,8 @@ begin molecule types
   C11(a)
   A12(c,s~0~1)
   C12(a)
+  A20(c,s~0~1)
+  C20(a)
   A13(b)
   B13(a)
   A14(b)
@@ -118,6 +137,12 @@ begin molecule types
   B17(a)
   A18(b)
   B18(a)
+  A19(b)
+  B19(a)
+  A21(b)
+  B21(a)
+  A22(b)
+  B22(a)
 end molecule types
 
 begin seed species
@@ -140,6 +165,7 @@ begin seed species
   A10(s~0) 1000
   A11(c!1,s~0).C11(a!1) 1000
   A12(c!1,s~0).C12(a!1) 1000
+  A20(c!1,s~0).C20(a!1) 1000
   A13(b) 1000
   B13(a) 1000
   A14(b) 1000
@@ -152,6 +178,12 @@ begin seed species
   B17(a) 1000
   A18(b) 1000
   B18(a) 1000
+  A19(b) 1000
+  B19(a) 1000
+  A21(b) 1000
+  B21(a) 1000
+  A22(b) 1000
+  B22(a) 1000
 end seed species
 
 begin observables
@@ -169,9 +201,13 @@ begin observables
   Molecules P16 A16(b!+)
   Molecules P17 A17(b!+)
   Molecules P18 A18(b!+)
+  Molecules P19 A19(b!+)
+  Molecules P21 A21(b!+)
+  Molecules P22 A22(b!+)
   Molecules U10 A10(s~1)
   Molecules U11 A11(s~1)
   Molecules U12 A12(s~1)
+  Molecules U20 A20(s~1)
   Molecules SA1 A1()
   Molecules SB1 B1()
   Molecules SA2 A2()
@@ -190,6 +226,8 @@ begin observables
   Molecules SA10 A10()
   Molecules SA11 A11()
   Molecules SC12 C12()
+  Molecules SA20 A20()
+  Molecules SC20 C20()
   Molecules SA13 A13()
   Molecules SB13 B13()
   Molecules SA14 A14()
@@ -200,6 +238,12 @@ begin observables
   Molecules SB17 B17()
   Molecules SA18 A18()
   Molecules SB18 B18()
+  Molecules SA19 A19()
+  Molecules SB19 B19()
+  Molecules SA21 A21()
+  Molecules SB21 B21()
+  Molecules SA22 A22()
+  Molecules SB22 B22()
 end observables
 
 begin functions
@@ -222,6 +266,8 @@ begin functions
   hU10(x) = 1+SA10(x)
   f11(x,y) = k1*(1+SA11(x))
   f12(x,y) = k1*(1+SC12(y))
+  h20(y) = 1+SC20(y)
+  f20(x,y) = k1*(1+SA20(x))*h20(x)
   fA13(x) = k*(1+SA13(x))
   g13(x,y) = 1+SB13(y)
   g14(x,y) = k*(1+SA14(x))
@@ -232,6 +278,14 @@ begin functions
   fA17(x) = k*(1+SA17(x))
   fB17(y) = 1+SB17(y)
   fB18(y) = 1+SB18(y)
+  G19(x,y) = k*fa19()*(1+SB19(y))
+  fa19(x) = 1+SA19(x)
+  G21(x,y) = k*F21a()*(1+SB21(y))
+  F21a(p,x) = F21b(x,p)
+  F21b(p,x) = 1+SA21(x)+2*SB21(x)
+  G22(x,y) = k*F22a(y)*(1+SA22(x))
+  F22a(x,p) = F22b(x,p)
+  F22b(p,x) = 1+SA22(x)+2*SB22(x)
 end functions
 
 begin reaction rules
@@ -249,9 +303,13 @@ begin reaction rules
   R16: A16%x(b) + B16%y(a) -> A16%x(b!1).B16%y(a!1)  G16(x,y)
   R17: A17%x(b) + B17%y(a) -> A17%x(b!1).B17%y(a!1)  -fA17(x)*(-fB17(y))
   R18: A18%x(b) + B18%y(a) -> A18%x(b!1).B18%y(a!1)  k*(1+SA18(x))*(SA18/1000)*fB18(y)
+  R19: A19%x(b) + B19%y(a) -> A19%x(b!1).B19%y(a!1)  G19(x,y)
+  R21: A21%x(b) + B21%y(a) -> A21%x(b!1).B21%y(a!1)  G21(x,y)
+  R22: A22%x(b) + B22%y(a) -> A22%x(b!1).B22%y(a!1)  G22(x,y)
   R10: A10%x(s~0) -> A10%x(s~1)  FunctionProduct("gU10(x)","hU10(x)")
   R11: A11%x(c!1,s~0).C11%y(a!1) -> A11%x(c!1,s~1).C11%y(a!1)  f11(x,y)
   R12: A12%x(c!1,s~0).C12%y(a!1) -> A12%x(c!1,s~1).C12%y(a!1)  f12(x,y)
+  R20: A20%x(c!1,s~0).C20%y(a!1) -> A20%x(c!1,s~1).C20%y(a!1)  f20(x,y)
 end reaction rules
 end model
 
