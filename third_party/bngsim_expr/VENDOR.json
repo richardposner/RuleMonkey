@@ -5,11 +5,11 @@
     "name": "BNGsim",
     "repo_remote": "git@github.com:lanl/bngsim.git",
     "repo_subdir": ".",
-    "branch_or_ref": "a4f20e2f46380911e982825321d7a1305bbb27e4",
-    "current_branch": "main",
-    "commit": "a4f20e2f46380911e982825321d7a1305bbb27e4"
+    "branch_or_ref": "9c7c0d0ead2d02df77e2d6a93c6f90986d14aa2a",
+    "current_branch": "vendor/rulemonkey-3.15.0",
+    "commit": "9c7c0d0ead2d02df77e2d6a93c6f90986d14aa2a"
   },
-  "imported_at_utc": "2026-12-14T04:51:56+00:00",
+  "imported_at_utc": "2026-12-17T21:46:40+00:00",
   "files": {
     "exprtk_header": {
       "path": "third_party/exprtk/exprtk.hpp",
@@ -63,8 +63,8 @@
     "expression_source": {
       "path": "third_party/bngsim_expr/src/expression.cpp",
       "source_path": "src/expression.cpp",
-      "sha256": "2795c6eff2831bfbe84d81c03fb42bf44e6745d52e95deaac38654275630e597",
-      "bytes": 128875,
+      "sha256": "6b57a5e254bb6401aa9654e13495be91e124445b9e86a3fe2d75af3932b5e049",
+      "bytes": 129730,
       "description": "BNGsim ExprTkEvaluator implementation"
     }
   },
