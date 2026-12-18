@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.14.3] — 2026-12-18
+
 ### Changed
 
 - **CI and the harness scripts run BioNetGen 2.9.6 (issue #186).** The
@@ -4588,7 +4590,8 @@ The legacy implementation, RuleMonkey 2.0.25, was introduced in:
 > RG. *RuleMonkey: software for stochastic simulation of rule-based
 > models.* BMC Bioinformatics 11:404 (2010). PMID: 20673321.
 
-[Unreleased]: https://github.com/richardposner/RuleMonkey/compare/v3.14.2...HEAD
+[Unreleased]: https://github.com/richardposner/RuleMonkey/compare/v3.14.3...HEAD
+[3.14.3]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.14.3
 [3.14.2]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.14.2
 [3.14.1]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.14.1
 [3.14.0]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.14.0
