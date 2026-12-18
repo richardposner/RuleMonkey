@@ -543,13 +543,24 @@ The runtime severity model is two-level:
   overridable even though BNG2 emitted its `value` as a literal. That
   was not true before 3.7.0 — see the issue #23 entry in the changelog.
 
-- Cascade order is the parameter declaration order in the XML, iterated
-  to fixed point (capped at `parameter_count + 4` passes) both at load
-  time and at `set_param` time.  An arbitrarily-deep chain of forward
-  references resolves correctly even if the emitter does not deliver
-  them in dependency order — `C = 2*B; B = 2*A; A = 1` declared in that
-  order settles after a `set_param("A", x)`. Cycles are the only thing
-  that won't resolve; they warn on stderr and leave stale values.
+- **A `value` that cannot be resolved is refused at load**: an undefined
+  symbol, a `distrib_*` random draw or a syntax error (`parameter 'kt'
+  (1e-6*foo) cannot be evaluated: … Undefined symbol: 'foo'`), and a
+  dependency cycle among the values (`parameter 'a' (b) depends on itself:
+  a -> b -> a`). Before, the first loaded as 0 with a warning, and a cycle
+  loaded at stale values, with a warning only when it did not settle.
+  BNG2.pl 2.9.5 refuses both in BNGL, and NFsim 2.0.1 refuses any `value`
+  that is not a number. BNG2's `NaN` and `Inf` literals are numbers, not
+  unresolved names: `Inf` loads as infinity, and `NaN` is refused as a NaN
+  parameter.
+- At load, each parameter is resolved after the parameters its `value`
+  reads, so forward references and chains resolve whatever order the
+  XML declares them in. At `set_param` time the cascade runs in
+  declaration order, iterated to fixed point (capped at
+  `parameter_count + 4` passes), so `C = 2*B; B = 2*A; A = 1` declared in
+  that order settles after a `set_param("A", x)`. A cycle among the `expr`
+  attributes, which only hand-edited XML can have, does not settle there;
+  it warns on stderr and leaves stale values.
 - `get_parameter(name)` reflects the current overrides + cascade
   immediately, without requiring a `run()` or `initialize()` call.
 - `clear_param_overrides()` restores the parsed values, including in the

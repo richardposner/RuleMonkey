@@ -64,6 +64,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   give the rule. The rule is now refused at load, with a message naming
   the observable and the function; `tests/cpp/local_two_tags_test.cpp`
   pins all three.
+- **A parameter whose value cannot be resolved ran at 0, and a dependency
+  cycle among parameters ran at stale values.** A `<Parameter value=>` that
+  does not compile (an undefined symbol, a `distrib_*` random draw, a syntax
+  error) was warned about ("could not be resolved … Using fallback value
+  0") and the run went on with the parameter at 0. A cycle among the values
+  was warned about ("did not converge … a dependency cycle is likely") only
+  when the resolution passes did not settle (`a = b+1; b = a+1`); one that
+  settled (`a = b; b = a`, or `a = 2*a`) loaded every parameter on it as 0
+  with no warning. Both are now refused at load, naming the parameter, its
+  value and the reason: `parameter 'kt' (1e-6*foo) cannot be evaluated:
+  … Undefined symbol: 'foo'`, `parameter 'a' (b) depends on itself: a -> b
+  -> a`. The loader now orders the parameters by what each value reads, so
+  forward references and chains declared in any order load as before.
+  BioNetGen 2.9.5 refuses all of these: BNG2.pl stops with "Parameter 'foo'
+  is referenced but not defined", "Function dependency cycle: b -> a -> b"
+  or "Parameter a is defined recursively", and NFsim 2.0.1 stops on any
+  parameter value in the XML that is not a number ("I couldn't understand
+  your parameter"). No XML under `tests/` hit either warning, and every
+  model there runs byte-identically. The cascade `set_param` runs over the
+  `expr` attributes still warns on a cycle there, which only hand-edited
+  XML can have, since BNG2.pl refuses one.
 
 ## [3.14.2] — 2026-12-14
 
