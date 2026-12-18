@@ -760,6 +760,22 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/nan_refusal_stderr.txt
 )
 
+# A <Parameter value=> that cannot be resolved is refused at load: a
+# distrib_* draw, an undefined symbol, a syntax error, and a dependency
+# cycle among the values.  Each used to be warned about (a cycle only when
+# it did not settle) and loaded as 0.  Pins the messages, and that forward
+# references and BNG2's Inf literal still load.
+add_executable(param_resolution_test cpp/param_resolution_test.cpp)
+target_link_libraries(param_resolution_test PRIVATE rulemonkey)
+
+add_test(
+    NAME param_resolution_test
+    COMMAND param_resolution_test
+        ${_rulemonkey_test_dir}/cpp/unresolved_param_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/param_resolution_scratch.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/param_resolution_stderr.txt
+)
+
 # A local-rate rule over molecules another rule deletes.  The per-molecule
 # pass that takes a deleted molecule's counts out of a rule's totals walks,
 # for a local-rate rule, the event's molecules widened to whole complexes,
@@ -1119,6 +1135,24 @@ if(TARGET rm_driver)
     set_tests_properties(rm_driver_bscb_silent PROPERTIES
         PASS_REGULAR_EXPRESSION "# time\tClosed"
         FAIL_REGULAR_EXPRESSION "deprecated")
+
+    # A parameter whose value cannot be resolved stops rm_driver with a
+    # non-zero exit and the loader's message (it used to warn and run with
+    # the parameter at 0).  A PASS regex ignores the exit code, so the exit
+    # code has a test of its own.
+    add_test(
+        NAME rm_driver_refuses_unresolved_parameter
+        COMMAND rm_driver ${_rulemonkey_test_dir}/cpp/unresolved_param_model.xml 10 5 1
+    )
+    set_tests_properties(rm_driver_refuses_unresolved_parameter PROPERTIES
+        PASS_REGULAR_EXPRESSION
+            "ERROR: parameter 'kt' \\(1e-6\\*distrib_uniform\\(0\\.5,1\\.5\\)\\) cannot be evaluated")
+
+    add_test(
+        NAME rm_driver_unresolved_parameter_exit
+        COMMAND rm_driver ${_rulemonkey_test_dir}/cpp/unresolved_param_model.xml 10 5 1
+    )
+    set_tests_properties(rm_driver_unresolved_parameter_exit PROPERTIES WILL_FAIL TRUE)
 
     # A TotalRate rule whose reactant pattern can match one molecule more than
     # once is refused: NFsim expands it into one reaction class per symmetry

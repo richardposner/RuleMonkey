@@ -6,8 +6,8 @@
        B = 2*A    (declared second, depends on A)
        A = 1      (declared last)
 
-     load_model already iterates parameter resolution to fixed point at
-     parse time, so the parsed map gets {A=1, B=2, C=4}.  After
+     load_model resolves each parameter after the ones its value reads,
+     so the parsed map gets {A=1, B=2, C=4}.  After
      set_param("A", 10), sync_parameters must also iterate to fixed
      point so {A=10, B=20, C=40} — a single declaration-order pass
      would only refresh C from a stale B and leave the chain broken.
