@@ -1,5 +1,5 @@
 <p align="left">
-  <img src="docs/rulemonkey-howler-logo/rulemonkey-readme-card.svg" alt="RuleMonkey — A network-free simulator for rule-based models" width="65%">
+  <img src="docs/rulemonkey-howler-logo/rulemonkey-readme-card.svg" alt="RuleMonkey — A network-free simulator for rule-based models" width="100%">
 </p>
 
 # RuleMonkey
