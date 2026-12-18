@@ -18,8 +18,8 @@ docs_dir: docs
 
 theme:
   name: material
-  logo: rulemonkey-macaque-logo/rulemonkey-logo.svg
-  favicon: rulemonkey-macaque-logo/rulemonkey-favicon.svg
+  logo: rulemonkey-howler-logo/rulemonkey-logo.svg
+  favicon: rulemonkey-howler-logo/rulemonkey-favicon.svg
   features:
     - navigation.sections
     - navigation.top
