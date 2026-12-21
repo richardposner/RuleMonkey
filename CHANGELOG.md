@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A seed species with a molecule of a type the model does not declare is
+  refused at load (issue #205).** The loader kept the failed type lookup, -1,
+  and the run then read molecule type -1 when it made the seed species: a
+  segmentation fault, `std::bad_alloc` or `vector` error that varied from
+  seed to seed (a heap-buffer-overflow under ASan). A program that embeds
+  RuleMonkey crashed in its own process. BNG2.pl refuses such a species, so
+  only hand-edited XML reaches this. The loader now refuses it as malformed
+  XML, as it already refused an undeclared type in a pattern, with a message
+  naming the species, the molecule and the type: `XML: species 'S1' (A(b)):
+  molecule 'S1_M1' is of type 'Zed', which the model does not declare`. New
+  test `undeclared_seed_type_test` renames a seed molecule of a model BNG2
+  wrote; it fails on `main`.
+
 ## [3.14.3] — 2026-12-18
 
 ### Changed

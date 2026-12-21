@@ -2618,6 +2618,13 @@ Model load_model(const std::string& xml_path,
           sim.type_index = model.mol_type_index(sim.type_name);
 
           auto mol_xml_id = need_attr(mn, "id");
+          // A type the model does not declare would leave type_index at -1,
+          // which seeding reads as an index (issue #205).  BNG2 never writes
+          // such a species: it refuses one at parse.
+          if (sim.type_index < 0)
+            throw std::runtime_error("XML: " + xml_owner("species", si.id, si.name) +
+                                     ": molecule '" + mol_xml_id + "' is of type '" +
+                                     sim.type_name + "', which the model does not declare");
           int const mol_idx = static_cast<int>(si.molecules.size());
           id_map[mol_xml_id] = {mol_idx, -1};
 
