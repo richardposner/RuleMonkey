@@ -572,7 +572,8 @@ Pattern parse_pattern(const XmlNode& pat_node, const Model& model,
       pm.type_name = need_attr(mn, "name");
       pm.type_index = model.mol_type_index(pm.type_name);
       if (pm.type_index < 0)
-        throw std::runtime_error("Unknown molecule type '" + pm.type_name + "'");
+        throw std::runtime_error("XML: " + owner + ": molecule '" + pm.xml_id + "' is of type '" +
+                                 pm.type_name + "', which the model does not declare");
 
       auto& mtype = model.molecule_types[pm.type_index];
       auto* comp_list = find_child(mn, "ListOfComponents");

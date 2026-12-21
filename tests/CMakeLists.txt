@@ -559,17 +559,19 @@ add_test(
     COMMAND malformed_bonds_test ${_rulemonkey_test_dir}/cpp/malformed_bonds_model.xml
 )
 
-# A seed species with a molecule of a type the model does not declare is
-# refused at load (issue #205).  The loader used to keep the failed type
-# lookup, -1, and seeding read molecule type -1: a segmentation fault,
-# std::bad_alloc or vector error that varied from seed to seed.  Reuses
-# malformed_bonds_model.xml, with one seed molecule renamed per case.
-add_executable(undeclared_seed_type_test cpp/undeclared_seed_type_test.cpp)
-target_link_libraries(undeclared_seed_type_test PRIVATE rulemonkey)
+# A molecule of a type the model does not declare is refused at load, with a
+# message naming the seed species or pattern that holds it.  For a seed
+# species (issue #205), the loader used to keep the failed type lookup, -1,
+# and seeding read molecule type -1: a segmentation fault, std::bad_alloc or
+# vector error that varied from seed to seed.  A pattern was already
+# refused, but without saying where.  Reuses malformed_bonds_model.xml, with
+# one molecule renamed per case.
+add_executable(undeclared_molecule_type_test cpp/undeclared_molecule_type_test.cpp)
+target_link_libraries(undeclared_molecule_type_test PRIVATE rulemonkey)
 
 add_test(
-    NAME undeclared_seed_type_test
-    COMMAND undeclared_seed_type_test ${_rulemonkey_test_dir}/cpp/malformed_bonds_model.xml
+    NAME undeclared_molecule_type_test
+    COMMAND undeclared_molecule_type_test ${_rulemonkey_test_dir}/cpp/malformed_bonds_model.xml
 )
 
 # A component with more than one bond, A(b!1!2), which BNG2 writes as two

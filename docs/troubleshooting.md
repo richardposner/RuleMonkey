@@ -192,6 +192,26 @@ Two forms do come from BNG2.pl 2.9.5, and their messages say so:
   on such XML too. List the component on the reactant as well:
   `A%1(x,y) + B(a) -> A%1(x,y!1).B(a!1)`.
 
+### `XML: …: molecule '…' is of type '…', which the model does not declare`
+
+A molecule of a seed species or of a pattern (of an observable, a rule's
+reactant, product or constraint pattern, or an energy pattern) is of a
+molecule type that the XML's `<ListOfMoleculeTypes>` does not declare:
+
+```
+XML: species 'S1' (A(b)): molecule 'S1_M1' is of type 'Zed', which the model does not declare
+XML: observable 'O1' (AB): molecule 'O1_P1_M1' is of type 'Zed', which the model does not declare
+```
+
+BNG2.pl refuses a model that uses a molecule type it does not declare, and
+where a model has no `molecule types` block, BNG2.pl declares every type it
+uses, so the XML it writes always declares every type. The message names
+the species, observable, rule or energy pattern, and the molecule's id, so
+you can find it in the XML. It comes from XML written or edited by
+something other than BNG2; regenerate the XML with `writeXML()`. For a seed
+species, RM used to load such a model and then crash when the run started
+(issue #205).
+
 ### `XML: …: <Bond id="…" site2="…"> names no component of its pattern` (or `of its species`, or `bonds a component to itself`)
 
 A `<Bond>` of a pattern (of an observable, a rule's reactant, product or
