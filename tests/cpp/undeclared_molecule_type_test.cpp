@@ -100,8 +100,11 @@ int main(int argc, char** argv) {
       check(false, c.label + ": loaded and ran");
     } catch (const std::runtime_error& e) {
       std::string const what = e.what();
-      check(what.find(message) != std::string::npos,
-            c.label + ": message \"" + what + "\" lacks \"" + message + "\"");
+      std::string why = c.label + ": message \"" + what;
+      why += "\" lacks \"";
+      why += message;
+      why += '"';
+      check(what.find(message) != std::string::npos, why);
     }
   }
   std::filesystem::remove(path);
