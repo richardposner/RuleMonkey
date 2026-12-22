@@ -14,12 +14,21 @@ Usage:
   python3 harness/benchmark_validate.py                  # all models, 1 rep
   python3 harness/benchmark_validate.py --reps 10        # 10 reps
   python3 harness/benchmark_validate.py --reps 10 tcr    # 10 reps, subset
+
+A model FAILs when its max z reaches the threshold; when an RM rep crashed,
+exited nonzero, or printed anything but the n_steps + 1 rows up to t_end it
+was asked for, in finite numbers; or when RM's output gave the comparison
+nothing to score (no column for a reference observable).  A rep that runs
+out of time is reported as TIMEOUT and counted under SKIP, like a model with
+no XML or no NFsim ensemble.  The run exits 1 when any model FAILed, 0
+otherwise; at the default of 1 rep a large z is more often noise.
 """
 
 import concurrent.futures
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
 
 import _rep_failure
 from _rep_failure import RepFailure
@@ -77,12 +86,22 @@ def parse_gdat(text):
     return headers, rows
 
 
+@dataclass(frozen=True)
+class Unscored:
+    """RM ran, but its output gave the comparison nothing to score."""
+
+    reason: str
+
+    def __str__(self) -> str:
+        return self.reason
+
+
 def load_sim_params():
     params = {}
     with open(PARAMS) as f:
         for line in f:
             parts = line.strip().split("\t")
-            if parts[0] == "model":
+            if parts[0].lstrip("#") == "model":  # the header row
                 continue
             params[parts[0]] = (parts[2], parts[3])  # t_end, n_steps
     return params
@@ -105,11 +124,18 @@ def run_one_rep(xml, t_end, n_steps, seed, timeout=DEFAULT_TIMEOUT):
         )
     except subprocess.TimeoutExpired as e:
         return _rep_failure.from_timeout(seed, timeout, e.stderr)
+    except OSError as e:
+        return RepFailure(seed, f"could not run {RM_DRIVER}: {e}")
     failure = _rep_failure.from_exit(seed, result.returncode, result.stdout, result.stderr)
     if failure:
         return failure
-    headers, rows = parse_gdat(result.stdout)
-    failure = _rep_failure.check_trajectory(seed, rows, t_end, n_steps, result.stderr)
+    try:
+        headers, rows = parse_gdat(result.stdout)
+    except ValueError as e:
+        return RepFailure(seed, f"unparseable output: {e}", _rep_failure.tail(result.stderr))
+    failure = _rep_failure.check_trajectory(
+        seed, rows, t_end, n_steps, result.stderr, headers=headers
+    )
     if failure:
         return failure
     return headers, rows
@@ -188,6 +214,12 @@ def validate_model(model, t_end, n_steps, n_reps=1, timeout=DEFAULT_TIMEOUT):
 
     nf_headers, nf_mean = read_tsv(mean_path)
     _, nf_std = read_tsv(std_path)
+
+    # Nothing scored is not a pass (issue #221): output whose observables
+    # match none of the reference's used to PASS with n_obs 0.
+    missing = _rep_failure.check_columns(rm_headers, nf_headers)
+    if missing:
+        return None, Unscored(missing)
 
     # RM header -> NF column index
     col_map = {}
@@ -285,9 +317,12 @@ def main():
         model_timeout = model_timeouts.get(model, DEFAULT_TIMEOUT)
         obs_results, status = validate_model(model, t_end, n_steps, n_reps, model_timeout)
 
-        if isinstance(status, RepFailure) and not status.timed_out:
-            # A rep that crashed, exited nonzero or printed nothing fails
-            # the model (issue #221).
+        if isinstance(status, Unscored) or (
+            isinstance(status, RepFailure) and not status.timed_out
+        ):
+            # A rep that crashed, exited nonzero or printed less than its
+            # trajectory, or output with nothing to score, fails the model
+            # (issue #221).
             print(f"{model:<50s} {'':>8s} {'':.<25s} {'FAIL':<8s} {status}")
             n_fail += 1
             crashes.append((model, status))

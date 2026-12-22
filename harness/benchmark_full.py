@@ -38,9 +38,12 @@ Usage:
 Tier membership is defined inline in the SMOKE_MODELS / GUARD_MODELS
 lists below — those are the canonical source.
 
-A model whose RM rep crashed, exited nonzero or printed less than the
-trajectory it was asked for is a FAIL, with the seed and the reason on its row; one whose rep ran out of time
-is a TIMEOUT.  The run exits 1 when any model FAILed, 0 otherwise.
+A model whose RM rep crashed, exited nonzero, or printed anything but the
+n_steps + 1 rows up to t_end it was asked for, in finite numbers, is a FAIL,
+with the seed and the reason on its row; one whose rep ran out of time is a
+TIMEOUT.  A model whose output has no column for an observable of the
+NFsim reference is a FAIL too: nothing scored is not a pass.
+The run exits 1 when any model FAILed, 0 otherwise (a TIMEOUT included).
 """
 
 import bisect
@@ -435,8 +438,8 @@ def run_one_rep(xml, t_end, n_steps, seed, timeout=None, rm_flags=None):
     Returns (headers, rows, stderr_text, wall_s), or a RepFailure saying why
     the rep produced no trajectory.  main() counts a model with a timed-out
     rep as TIMEOUT and one with any other failed rep (a signal, a nonzero
-    exit, no output or a short trajectory) as FAIL; it used to count both as
-    TIMEOUT (issue #221).
+    exit, or output that is not the whole trajectory in finite numbers) as
+    FAIL; it used to count both as TIMEOUT (issue #221).
     Anything outside the narrow list below is left to propagate so genuine
     bugs are visible.
     """
@@ -470,7 +473,9 @@ def run_one_rep(xml, t_end, n_steps, seed, timeout=None, rm_flags=None):
         headers, rows = parse_gdat(result.stdout)
     except ValueError as e:
         return RepFailure(seed, f"unparseable output: {e}", _rep_failure.tail(result.stderr))
-    failure = _rep_failure.check_trajectory(seed, rows, t_end, n_steps, result.stderr)
+    failure = _rep_failure.check_trajectory(
+        seed, rows, t_end, n_steps, result.stderr, headers=headers
+    )
     if failure:
         return failure
     return (headers, rows, result.stderr, wall_s)
@@ -507,6 +512,12 @@ def analyze_correctness(model, all_reps, n_reps, nf_row=None):
     _, nf_std = read_tsv(std_path)
 
     rm_headers = all_reps[0][0]
+
+    # Nothing scored is not a pass (issue #221): output whose observables
+    # match none of the reference's used to be NO_MATCH, counted as SKIP.
+    missing = _rep_failure.check_columns(rm_headers, nf_headers)
+    if missing:
+        return {"verdict": "FAIL", "error": missing}
 
     # Column mapping: RM header -> NF column index
     col_map = {}
@@ -1118,7 +1129,7 @@ def main():
             tz_max=fmt_tz(tz_val),
             T=fmt(T_val, ".2f") if T_val is not None else "—",
             std_ratio=fmt(std_ratio, ".2f") if std_ratio is not None else "—",
-            worst_obs=worst_tz[:20] if worst_tz else "—",
+            worst_obs=corr.get("error") or (worst_tz[:20] if worst_tz else "—"),
             verdict=verdict_display,
         )
         with open(output_path, "a") as f:
@@ -1131,6 +1142,8 @@ def main():
             f"{evs:>8,d} {fmt(screen_z, '.2f'):>7s} "
             f"{fmt_tz(tz_val):>6s} {fmt(T_val, '.2f'):>5s} {verdict_display:<8s} {reps_str}"
         )
+        if corr.get("error"):
+            print(f"    {model}: {corr['error']}", file=sys.stderr)
         sys.stdout.flush()
 
     # Write summary footer

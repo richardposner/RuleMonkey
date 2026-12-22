@@ -63,28 +63,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The feature_coverage CI gate fails when `rm_driver` crashes (issue
   #221).** The runner dropped an RM rep that died on a signal, exited
-  nonzero or timed out, and scored the model on the reps left; a model
-  with none left was `ERROR`, counted as "other", and neither the exit
-  status nor the CI step looked at that. A driver that segfaulted on every
-  seed of a model gave `TOTAL: 0 PASS / 0 FAIL / 1 other`, exit 0; one that
-  segfaulted on the odd seeds gave PASS from the 5 even ones. Any failed rep
-  now fails its model, with the seed, the signal or exit status and the
-  tail of stderr in the console and the report. A model the run could not
-  test (no XML, `NO_REF`) makes it exit 1 too; a missing `rm_driver` or a
-  run that selects no model exits 2. The CI step had piped the runner into
-  `tee` under a shell without `pipefail`, so it never saw the exit status;
-  it now fails on it as well as on the FAIL count. `benchmark_full.py` (and
+  nonzero or timed out, and scored the model on the reps left; a model with
+  none left was `ERROR`, counted as "other", and neither the exit status nor
+  the CI step looked at that. A driver that segfaulted on every seed of a
+  model gave `TOTAL: 0 PASS / 0 FAIL / 1 other`, exit 0; one that segfaulted
+  on the odd seeds gave PASS from the 5 even ones. Any failed rep now fails
+  its model, with the seed, the signal or exit status and the tail of stderr
+  in the console and the report. A model the run could not test (no XML,
+  `NO_REF`) makes it exit 1 too; a missing `rm_driver`, an empty tier or
+  `--reps` below 1 exits 2. The CI step had piped the runner into `tee`
+  under a shell without `pipefail`, so it never saw the exit status; it now
+  fails on it as well as on the FAIL count. `benchmark_full.py` (and
   `basicmodels.py` through it) and `benchmark_validate.py` had filed a
   crashed rep as a TIMEOUT and exited 0; a crash is now a FAIL and those
-  runs exit 1 on any FAIL. A rep that exits 0 with fewer than `n_steps + 1`
-  rows, or with rows that stop short of `t_end`, is a failed rep in all
-  three and in `tests/bng_oracle/check.py`: they scored only the rows a run
-  printed, so a driver that printed the header alone passed, and one asked
-  for `t_end` 0 passed all 90 feature_coverage models. Stderr that is not
-  UTF-8 is decoded with replacement; it used to raise `UnicodeDecodeError`
-  and end the run. `tests/harness/test_rep_failures.py` (ctest
-  `rep_failures_test`) runs each harness with stand-in drivers that
-  segfault, exit 1 or 134, hang, or print no rows or a cut-short trajectory.
+  runs exit 1 on any FAIL. All three, and `tests/bng_oracle/check.py`,
+  scored only what a run printed: the rows it had, the columns whose names
+  matched the reference's, and values that compare against a threshold. A
+  driver that printed the header alone passed; one asked for `t_end` 0
+  passed all 90 feature_coverage models; output with every observable
+  renamed passed feature_coverage at tz 0 (unless the model declares an
+  invariant) and was a SKIP in `benchmark_full.py`; a NaN passed
+  `benchmark_validate.py` and `check.py`. A rep that exits 0 with anything
+  but the `n_steps + 1` rows up to `t_end`, with a row short of a value, or
+  with a value that is not finite, is now a failed rep, and output with no
+  column for an observable of the reference fails its model. Stderr that is
+  not UTF-8 is decoded with replacement; it used to make a rep fail with no
+  reason given, or end a `benchmark_validate.py` run with
+  `UnicodeDecodeError`. `tests/harness/test_rep_failures.py` (ctest
+  `rep_failures_test`) runs each harness with stand-in drivers that die on a
+  signal, exit 1 or 134, hang, print no rows or a cut-short trajectory, or
+  replay a reference with its observables renamed, a NaN, a short row or a
+  word in it.
 - **A seed species with a component or a state its molecule type does not
   declare is refused at load (issue #209).** Seeding dropped a component it
   could not find on the molecule type, and a state the component does not

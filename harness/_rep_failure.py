@@ -2,15 +2,22 @@
 
 The parity runners (benchmark_feature_coverage.py, benchmark_full.py and
 basicmodels.py through it, benchmark_validate.py) run rm_driver once per
-replicate.  A replicate that dies on a signal, exits nonzero, runs out its
-time or prints no trajectory is a failure of the model.  Leaving it out of
-the ensemble is not an option: that turned a segfault on half the seeds into
-a five-replicate ensemble that still passed, and a segfault on every seed
-into an "other" the CI gate did not count (issue #221).
+replicate.  A replicate that dies on a signal, exits nonzero, or prints
+anything but the whole trajectory it was asked for, in finite numbers, is a
+failure of the model.  Leaving it out of the ensemble is not an option: that
+turned a segfault on half the seeds into a five-replicate ensemble that still
+passed, and a segfault on every seed into an "other" the CI gate did not
+count (issue #221).  A replicate that runs out its time is a failure in
+benchmark_feature_coverage.py and its own TIMEOUT category in the others.
+
+check_columns() is the same rule for the comparison: the runners match RM's
+columns to the reference's by name and score the ones both have, so output
+whose names match nothing scored nothing and passed.
 """
 
 from __future__ import annotations
 
+import math
 import signal
 from dataclasses import dataclass
 
@@ -64,25 +71,68 @@ def from_exit(seed: int, returncode: int, stdout: str, stderr: str) -> RepFailur
 
 
 def check_trajectory(
-    seed: int, rows: list[list[float]], t_end, n_steps, stderr: str = ""
+    seed: int,
+    rows: list[list[float]],
+    t_end,
+    n_steps,
+    stderr: str = "",
+    headers: list[str] | None = None,
 ) -> RepFailure | None:
     """None if `rows` is the whole trajectory rm_driver was asked for.
 
     rm_driver prints n_steps + 1 rows from t = 0 to t_end (the harnesses pass
-    no --t-start).  The comparisons match RM's rows to the reference by time
-    and score only the times both have, so a run cut short, or one asked for
-    a shorter t_end, used to be scored on its first rows and pass.
+    no --t-start), a value under every column, every value finite.  The
+    comparisons match RM's rows to the reference by time and score only the
+    times both have, so a run cut short, or one asked for a shorter t_end,
+    used to be scored on its first rows and pass; a NaN compares false against
+    every threshold, so it passed too; and a short row ended the run with an
+    IndexError.  `headers` (time first) are the columns RM's header named.
     """
     want = int(n_steps) + 1
     t_end = float(t_end)
     if len(rows) != want:
         return RepFailure(seed, f"exit 0 with {len(rows)} trajectory rows of {want}", tail(stderr))
+    if headers:
+        for row in rows:
+            if len(row) != len(headers):
+                return RepFailure(
+                    seed,
+                    f"exit 0 with {len(row)} values on the row at t={row[0]:g},"
+                    f" under {len(headers)} columns",
+                    tail(stderr),
+                )
+    for row in rows:
+        if not all(map(math.isfinite, row)):
+            ci = next(i for i, v in enumerate(row) if not math.isfinite(v))
+            name = headers[ci] if headers else f"column {ci + 1}"
+            return RepFailure(
+                seed, f"exit 0 with {row[ci]} in {name} at t={row[0]:g}", tail(stderr)
+            )
     last = rows[-1][0]
     if abs(last - t_end) > 1e-6 * max(1.0, abs(t_end)):
         return RepFailure(
             seed, f"exit 0 with a trajectory that ends at t={last:g}, not {t_end:g}", tail(stderr)
         )
     return None
+
+
+def check_columns(rm_headers: list[str], ref_headers: list[str]) -> str | None:
+    """None if RM's output has a column for every observable of the reference.
+
+    Otherwise the reason the comparison cannot score the model, naming the
+    missing observables.  Both header lists start with time.
+    """
+    have = {h.strip() for h in rm_headers}
+    want = [h.strip() for h in ref_headers[1:]]
+    if not want:
+        return "the reference has no observable columns"
+    missing = [h for h in want if h not in have]
+    if not missing:
+        return None
+    shown = ", ".join(missing[:5]) + (f", {len(missing) - 5} more" if len(missing) > 5 else "")
+    return (
+        f"RM output has no column for {len(missing)} of {len(want)} reference observables: {shown}"
+    )
 
 
 def from_timeout(seed: int, timeout: float, stderr: str | bytes | None) -> RepFailure:

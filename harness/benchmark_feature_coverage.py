@@ -47,11 +47,14 @@ Usage:
 
 Exit status:
   0  every model PASSed (or was skipped on request)
-  1  a model FAILed -- the comparison or an invariant failed, or an RM rep
-     crashed, exited nonzero, timed out or printed less than the trajectory
-     it was asked for -- or went untested: ERROR (no XML) or NO_REF (no verdict reference)
-  2  no rm_driver, no models selected, or the reference tree does not match
-     its MANIFEST.tsv
+  1  a model FAILed -- the comparison or an invariant failed, RM's output
+     has no column for a reference observable, or an RM rep crashed, exited
+     nonzero, timed out, or printed anything but the n_steps + 1 rows up to
+     t_end it was asked for, in finite numbers -- or went untested: ERROR
+     (no XML) or NO_REF (no verdict reference).  Also 1 when none of the
+     models named on the command line exists.
+  2  no rm_driver, --reps below 1, a tier or suite with no models, or the
+     reference tree does not match its MANIFEST.tsv
 """
 
 import argparse
@@ -912,8 +915,8 @@ def run_rm_rep(xml_path, t_end, n_steps, seed, rm_flags=None, timeout=30):
 
     Returns (headers, rows, stderr, wall_s), or a RepFailure saying why the
     rep produced no trajectory: a signal, a nonzero exit, the timeout, or
-    output that is not the n_steps + 1 rows up to t_end it was asked for.
-    The caller fails the model on any of these (issue #221).
+    output that is not the n_steps + 1 rows up to t_end it was asked for, in
+    finite numbers.  The caller fails the model on any of these (issue #221).
     """
     cmd = [RM_DRIVER, xml_path, str(t_end), str(n_steps), str(seed)]
     if rm_flags:
@@ -943,7 +946,9 @@ def run_rm_rep(xml_path, t_end, n_steps, seed, rm_flags=None, timeout=30):
     if failure:
         return failure
     headers, rows = parse_gdat(result.stdout)
-    failure = _rep_failure.check_trajectory(seed, rows, t_end, n_steps, result.stderr)
+    failure = _rep_failure.check_trajectory(
+        seed, rows, t_end, n_steps, result.stderr, headers=headers
+    )
     if failure:
         return failure
     return (headers, rows, result.stderr, wall_s)
@@ -967,7 +972,9 @@ def compare_rm_vs_reference(
     gets only the coarse relative-error check: the largest |RM mean - ref| over
     the largest reference value must be under 25%.
 
-    Returns dict with max_z, worst_obs, tz_max, rel_err, verdict.
+    Returns dict with max_z, worst_obs, tz_max, rel_err, verdict; and, when
+    the comparison could not score RM at all, a FAIL with `mismatch` saying
+    why (issue #221).
     """
     if not os.path.exists(ref_mean_path):
         return {"verdict": "NO_REF", "label": ref_label}
@@ -989,6 +996,28 @@ def compare_rm_vs_reference(
 
     rm_headers = rm_reps[0][0]
     n_reps = len(rm_reps)
+
+    def mismatch(reason):
+        # Nothing scored is not a pass: output whose observables match none
+        # of the reference's used to come out tz 0, PASS.
+        inf = float("inf")
+        return {
+            "label": ref_label,
+            "scored_on_z": scored_on_z,
+            "max_z": inf,
+            "worst_obs": "",
+            "tz_max": inf,
+            "worst_tz_obs": "",
+            "max_abs_diff": inf,
+            "rel_err": inf,
+            "n_compared": 0,
+            "verdict": "FAIL",
+            "mismatch": reason,
+        }
+
+    missing = _rep_failure.check_columns(rm_headers, ref_headers)
+    if missing:
+        return mismatch(missing)
 
     # Column mapping: RM header -> ref column index
     col_map = {}
@@ -1229,6 +1258,8 @@ def write_report(results, report_path):
                 label = comp["label"]
                 if comp["verdict"] == "NO_REF":
                     f.write(f"- vs {label}: no reference data\n")
+                elif comp.get("mismatch"):
+                    f.write(f"- vs {label}: {comp['mismatch']} — **{comp['verdict']}**\n")
                 elif not comp.get("scored_on_z", True):
                     f.write(
                         f"- vs {label}: rel_err={comp['rel_err']:.3f} (limit 0.25)"
@@ -1439,6 +1470,10 @@ def run_benchmark(
                 "FAIL" if any(v == "FAIL" for v in verdicts) else ("PASS" if verdicts else "NO_REF")
             )
 
+        mismatches = [f"{c['label']}: {c['mismatch']}" for c in comparisons if c.get("mismatch")]
+        for m in mismatches:
+            print(f", {m}", end="", flush=True)
+
         # 5. Invariant checks (non-negativity always; conservation/balance per model)
         invariants = parse_invariants(bngl_path)
         inv_violations = check_invariants(rm_reps, invariants)
@@ -1463,6 +1498,7 @@ def run_benchmark(
                 "ssa_verdict": ssa_v,
                 "verdict_from": verdict_from,
                 "invariant_violations": inv_violations,
+                "mismatches": mismatches,
             }
         )
 
@@ -1515,6 +1551,8 @@ def main():
         "drift is intentional and the new state will be regenerated this run.",
     )
     args = parser.parse_args()
+    if args.reps < 1:
+        parser.error("--reps must be at least 1")
 
     # Verify reference tree integrity before any RM/NFsim work.  In
     # generate-refs mode the tree is about to be (re)written, so the
@@ -1615,7 +1653,11 @@ def main():
     n_pass, n_fail, n_other, bad = tally(results)
     print(f"\n{'=' * 60}")
     for r in bad:
-        why = r.get("error") or ("no verdict reference" if r["verdict"] == "NO_REF" else "")
+        why = (
+            r.get("error")
+            or "; ".join(r.get("mismatches", []))
+            or ("no verdict reference" if r["verdict"] == "NO_REF" else "")
+        )
         print(f"  {r['verdict']}: {r['model']}" + (f" ({why})" if why else ""))
     print(f"  TOTAL: {n_pass} PASS / {n_fail} FAIL / {n_other} other")
     print(f"{'=' * 60}")
