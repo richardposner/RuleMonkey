@@ -391,6 +391,37 @@ double resolve_cached(const std::string& s, bngsim::ExprTkEvaluator& ev,
   return ev.evaluate(compile_cached(s, ev, id_cache));
 }
 
+// Whether `value`, a value the loader resolves, reads the clock (issue #204).
+// The loader resolves a parameter's value, a seed amount, an energy pattern's
+// energy and an Ele, MM or Arrhenius rate constant once, in an evaluator with
+// no clock, where time() reads 0; the set_param cascade resolves them, and a
+// parameter's `expr`, the same way.  So a value that read time() ran as its
+// value at t = 0 for the whole run, without a word.  BNG2.pl refuses time()
+// in a parameter and written into a rate law: a rate that changes with time
+// is a function, which BNG2 writes as a Function rate law and the run
+// evaluates on the clock.  The loader refuses such a value with
+// clock_read_error.
+//
+// The load evaluator does not register `t`, so a bare `t` is the clock only
+// in a rate law, never here.  A bare `time` is ExprTk's zero-argument
+// built-in unless a parameter takes the name (expr::reads_clock).
+bool reads_load_clock(const std::string& value, const Model& model) {
+  bool const bare_time_is_clock = model.parameters.count("time") == 0;
+  return expr::reads_clock(value, /*bare_t_is_clock=*/false, bare_time_is_clock);
+}
+
+// The refusal of `value`, which the XML gives `subject`, for reading the
+// clock (reads_load_clock).
+std::runtime_error clock_read_error(const std::string& subject, const std::string& value) {
+  std::string msg = subject;
+  msg += " (";
+  msg += value;
+  msg += ") reads time(), but RuleMonkey fixes this value when it loads the model, as if time() "
+         "were 0: to make a rate change with time, write it as a function, such as "
+         "f() = k*(1+time())";
+  return std::runtime_error(msg);
+}
+
 // Whether a parameter resolution pass left a value where it was.  NaN never
 // equals itself, so with `!=` a parameter that resolves to NaN (`sqrt(k)` at
 // k < 0) counted as moved on every pass: the fixed-point loops ran to their
@@ -1827,6 +1858,9 @@ try_expand_arrhenius(Rule& base, const XmlNode& rl_node, const EnergyFunction& e
       if (rcn.name != "RateConstant")
         continue;
       auto val = need_attr(rcn, "value");
+      if (reads_load_clock(val, model))
+        throw clock_read_error("XML: " + xml_owner("rule", base.id, base.name) + ": rate constant",
+                               val);
       double const resolved = resolve_cached(val, ev, ev_ids);
       if (idx == 0) {
         phi = resolved;
@@ -2479,6 +2513,13 @@ Model load_model(const std::string& xml_path,
     std::unordered_map<std::string, std::vector<const std::string*>> reads;
     for (const auto& name : model.parameter_names_ordered) {
       const auto& val_str = model.parameter_value_attrs.at(name);
+      // A value or expr that reads time() is refused (issue #204): neither
+      // load nor the set_param cascade has a clock to give it.
+      if (reads_load_clock(val_str, model))
+        throw clock_read_error("parameter '" + name + "'", val_str);
+      if (auto const eit = model.parameter_expr_attrs.find(name);
+          eit != model.parameter_expr_attrs.end() && reads_load_clock(eit->second, model))
+        throw clock_read_error("parameter '" + name + "' expr", eit->second);
       if (model.parameters.count(val_str) == 0) {
         if (auto const literal = nonfinite_literal(val_str)) {
           literal_of.emplace(name, literal);
@@ -2604,6 +2645,9 @@ Model load_model(const std::string& xml_path,
       if (conc_str.empty())
         conc_str = opt_attr(spn, "count");
       si.concentration_expr = conc_str;
+      if (reads_load_clock(conc_str, model))
+        throw clock_read_error("XML: " + xml_owner("species", si.id, si.name) + ": amount",
+                               conc_str);
       si.concentration = resolve_cached(conc_str, load_eval, load_eval_ids);
 
       // Map XML IDs to (mol_idx, comp_idx) within this species
@@ -2975,6 +3019,10 @@ Model load_model(const std::string& xml_path,
         continue;
       auto ep_id = opt_attr(epn, "id");
       auto ep_expr = opt_attr(epn, "expression");
+      if (reads_load_clock(ep_expr, model))
+        throw clock_read_error(
+            "XML: " + xml_owner("energy pattern", ep_id, opt_attr(epn, "pattern")) + ": energy",
+            ep_expr);
       double const energy = resolve_cached(ep_expr, load_eval, load_eval_ids);
       // The graph lives under a <Pattern> child (BNG 2.9.3 and 2.9.5) or, in
       // older emit conventions, directly as <ListOfMolecules>/<ListOfBonds>.
@@ -3524,6 +3572,8 @@ Model load_model(const std::string& xml_path,
               if (rcn.name != "RateConstant")
                 continue;
               auto val = need_attr(rcn, "value");
+              if (reads_load_clock(val, model))
+                throw clock_read_error("XML: " + rule_owner + ": rate constant", val);
               rule.rate_law.rate_expr = val;
               rule.rate_law.rate_value = resolve_cached(val, load_eval, load_eval_ids);
               break;
@@ -3691,6 +3741,8 @@ Model load_model(const std::string& xml_path,
               if (rcn.name != "RateConstant")
                 continue;
               auto val = need_attr(rcn, "value");
+              if (reads_load_clock(val, model))
+                throw clock_read_error("XML: " + rule_owner + ": rate constant", val);
               if (idx == 0) {
                 rule.rate_law.mm_kcat_expr = val;
                 rule.rate_law.mm_kcat = resolve_cached(val, load_eval, load_eval_ids);

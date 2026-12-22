@@ -711,6 +711,20 @@ add_test(
     COMMAND clock_origin_test ${_rulemonkey_test_dir}/cpp/time_dependent_rate_model.xml
 )
 
+# A value the loader fixes at load that reads time() is refused (issue #204):
+# a parameter's value or expr, a seed amount, an energy pattern's energy, and
+# an Ele, MM or Arrhenius rate constant.  The loader resolved each with
+# time() at 0 and the run kept that number, without a word.  Edits one value
+# per case in models BNG2 wrote, and checks that a Function rate law reading
+# time() still loads.
+add_executable(load_time_clock_test cpp/load_time_clock_test.cpp)
+target_link_libraries(load_time_clock_test PRIVATE rulemonkey)
+
+add_test(
+    NAME load_time_clock_test
+    COMMAND load_time_clock_test ${_rulemonkey_test_dir}/cpp
+)
+
 # A late t_start (issue #110): every waiting time used to be added to the
 # model's clock in doubles, which from t_start = 1e12 rounded it away or up
 # to a whole spacing, and a sample at t_start + 2 from 1e13 recorded the seed

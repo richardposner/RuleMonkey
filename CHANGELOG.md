@@ -33,6 +33,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   test `undeclared_molecule_type_test` renames a seed molecule of a model
   BNG2 wrote; it fails on `main`.
 
+- **A value fixed at load that reads `time()` is refused (issue #204).**
+  RuleMonkey works out a parameter's value, a seed amount, an energy
+  pattern's energy, and an elementary, Michaelis-Menten or Arrhenius rate
+  constant once, when it loads the model, with no clock, so `time()` read 0
+  there and the run kept that number without a word. A parameter
+  `k = 1e-4*time()` loaded as 0, so its rule never fired, and a rate
+  constant `1e-4*(1+time())` stayed at 1e-4 for the whole run. The
+  `set_param` path read a parameter's `expr` the same way. BNG2.pl refuses
+  `time()` in a parameter and written into a rate law, so only hand-edited
+  XML reaches this. The loader now refuses such a value, naming the
+  parameter, species, energy pattern or rule, and says to write a rate that
+  changes with time as a function, which the run evaluates on its clock:
+  `parameter 'k' (1e-4*time()) reads time(), but RuleMonkey fixes this
+  value when it loads the model, as if time() were 0: …`. New test
+  `load_time_clock_test` edits one value at a time in models BNG2 wrote; it
+  fails on `main`.
+
 ## [3.14.3] — 2026-12-18
 
 ### Changed
