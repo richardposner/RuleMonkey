@@ -8418,6 +8418,8 @@ struct Engine::Impl {
   RowRule row_rule(int ri) {
     const Rule& rule = model.rules[ri];
     RuleState& rs = rule_states[ri];
+    assert(!rs.nary.enabled &&
+           rs.seed_pat_a < static_cast<int>(rule.reactant_pattern.molecules.size()));
     return {ri,
             rule,
             rs,
@@ -8431,13 +8433,15 @@ struct Engine::Impl {
   // pool as it stands: the A and B counts, the shared-component split, and
   // under a local rate law the molecule's rate on each side.  Overwrites `nd`
   // and `ndx`; an inactive molecule, or one of a type neither slot seeds on,
-  // comes out all zero.  `percx_cx_a` / `percx_cx_b` are not part of the
-  // answer: they are the per-complex tally's own record (see PerMolRuleAux).
+  // comes out all zero.  Two parts of the stored row are not part of the
+  // answer: `nd.cache_init`, left false, and `percx_cx_a` / `percx_cx_b`, the
+  // per-complex tally's own record (see PerMolRuleAux).
   //
-  // Touches no total, no sampler and no stored row.  It does read and fill
-  // `local_rate_cache` and `local_rate_cache_b`, which hold one rule's rates
-  // by complex, so the caller clears them when it moves to another rule or
-  // the pool has changed.
+  // Touches no total, no sampler and no stored row.  Under a local rate law it
+  // does add to `rule_local_rate_evals`, and it reads and fills
+  // `local_rate_cache` and `local_rate_cache_b`.  Those hold one rule's rates
+  // by complex, so the caller clears them when it moves to another rule, or
+  // when the pool or anything else the rate depends on has changed.
   RM_ALWAYS_INLINE void compute_mol_row(const RowRule& rr, int mid, PerMolRuleData& nd,
                                         PerMolRuleAux& ndx) {
     int const ri = rr.ri;
