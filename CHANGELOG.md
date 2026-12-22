@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The error for a pattern molecule of an undeclared type now says where
+  it is.** The loader refused such a pattern with only `Unknown molecule
+  type 'Zed'`, so a model with many rules and observables had to be searched
+  by hand. The message now names the observable, rule or energy pattern and
+  the molecule, as the seed-species message added for issue #205 does:
+  `XML: observable 'O1' (AB): molecule 'O1_P1_M1' is of type 'Zed', which
+  the model does not declare`. `docs/troubleshooting.md` has a new entry for
+  both messages.
+
 ### Fixed
 
 - **A seed species with a molecule of a type the model does not declare is
@@ -19,8 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   XML, as it already refused an undeclared type in a pattern, with a message
   naming the species, the molecule and the type: `XML: species 'S1' (A(b)):
   molecule 'S1_M1' is of type 'Zed', which the model does not declare`. New
-  test `undeclared_seed_type_test` renames a seed molecule of a model BNG2
-  wrote; it fails on `main`.
+  test `undeclared_molecule_type_test` renames a seed molecule of a model
+  BNG2 wrote; it fails on `main`.
 
 ## [3.14.3] — 2026-12-18
 
