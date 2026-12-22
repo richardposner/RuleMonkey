@@ -20,9 +20,10 @@
 // M(x~0)).  The test runs the model to t = 1 under three seeds and checks
 // that every complex is one of BNG2's species and that each rule's product
 // is there.  On main before the fix (ce451f6) the run ends with the two-bond
-// error; with rule RR3 (P) taken out, it runs, none of the complexes the
-// other rules make is one of BNG2's species, the include_products rule
-// fires and the exclude_products rule does not.
+// error, from rule RR3 (P) and, with RR3 taken out, from RR11 (the Q ring).
+// With both taken out it runs, none of the complexes the other rules make is
+// one of BNG2's species, the include_products rule fires and the
+// exclude_products rule does not.
 //
 // Edited copies of the fixture: a product naming the repeated components by
 // the numbered names of older XML (x1, x2 for x) makes the same species,
@@ -86,6 +87,8 @@ const std::vector<Species> kSpecies = {
     {"K(x!1,x).L(y~0,y~1!1)", true},
     {"K(x!1,x!2).L(y~0,y~1!1).L(y~0,y~1!2)", true},
     {"N(x~1,x~1)", true},
+    {"Q(x!1,x!2).Q(x!1,x!2)", true},
+    {"R(a~0!1,a~1,b).S(r!1)", true},
 };
 
 // Run `xml` to t = 1 under `seed` and check that its complexes are BNG2's

@@ -17,6 +17,9 @@
 #   M  include_products, judged on the molecule the rule makes: M(x~1,x~1)
 #      holds no M(x~0), so BNG2's network has no reaction for the rule
 #   N  exclude_products of the same pattern: the rule makes N(x~1,x~1)
+#   Q  two created molecules joined by a ring through both repeated sites
+#   R  a bond on the second of two repeated components, another component
+#      between them
 begin model
 begin parameters
   k 1
@@ -35,6 +38,9 @@ begin molecule types
   L(y~0~1,y~0~1)
   M(x~0~1,x~0~1)
   N(x~0~1,x~0~1)
+  Q(x,x)
+  R(a~0~1,b,a~0~1)
+  S(r)
 end molecule types
 begin seed species
   B(a) 50
@@ -58,6 +64,8 @@ begin reaction rules
   K(x) -> K(x!1).L(y~1!1,y~0) k
   0 -> M(x~1,x~1) 50*k include_products(1,M(x~0))
   0 -> N(x~1,x~1) 50*k exclude_products(1,N(x~0))
+  0 -> Q(x!1,x!2).Q(x!1,x!2) 50*k
+  0 -> R(a~1,b,a~0!1).S(r!1) 50*k
 end reaction rules
 end model
 begin actions

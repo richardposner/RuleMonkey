@@ -11,6 +11,8 @@
       <Parameter id="_rateLaw5" type="Constant" value="50" expr="50*k"/>
       <Parameter id="_rateLaw6" type="Constant" value="50" expr="50*k"/>
       <Parameter id="_rateLaw7" type="Constant" value="50" expr="50*k"/>
+      <Parameter id="_rateLaw8" type="Constant" value="50" expr="50*k"/>
+      <Parameter id="_rateLaw9" type="Constant" value="50" expr="50*k"/>
     </ListOfParameters>
     <ListOfMoleculeTypes>
       <MoleculeType id="A">
@@ -174,6 +176,34 @@
         <ListOfComponentTypes>
           <ComponentType id="x"/>
           <ComponentType id="x"/>
+        </ListOfComponentTypes>
+      </MoleculeType>
+      <MoleculeType id="Q">
+        <ListOfComponentTypes>
+          <ComponentType id="x"/>
+          <ComponentType id="x"/>
+        </ListOfComponentTypes>
+      </MoleculeType>
+      <MoleculeType id="R">
+        <ListOfComponentTypes>
+          <ComponentType id="a">
+            <ListOfAllowedStates>
+              <AllowedState id="0"/>
+              <AllowedState id="1"/>
+            </ListOfAllowedStates>
+          </ComponentType>
+          <ComponentType id="b"/>
+          <ComponentType id="a">
+            <ListOfAllowedStates>
+              <AllowedState id="0"/>
+              <AllowedState id="1"/>
+            </ListOfAllowedStates>
+          </ComponentType>
+        </ListOfComponentTypes>
+      </MoleculeType>
+      <MoleculeType id="S">
+        <ListOfComponentTypes>
+          <ComponentType id="r"/>
         </ListOfComponentTypes>
       </MoleculeType>
     </ListOfMoleculeTypes>
@@ -585,6 +615,82 @@
         </Map>
         <ListOfOperations>
           <Add id="RR10_PP1_M1"/>
+        </ListOfOperations>
+      </ReactionRule>
+      <ReactionRule id="RR11" name="_R11" symmetry_factor="1">
+        <ListOfReactantPatterns>
+        </ListOfReactantPatterns>
+        <ListOfProductPatterns>
+          <ProductPattern id="RR11_PP1">
+            <ListOfMolecules>
+              <Molecule id="RR11_PP1_M1" name="Q">
+                <ListOfComponents>
+                  <Component id="RR11_PP1_M1_C1" name="x" numberOfBonds="1"/>
+                  <Component id="RR11_PP1_M1_C2" name="x" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+              <Molecule id="RR11_PP1_M2" name="Q">
+                <ListOfComponents>
+                  <Component id="RR11_PP1_M2_C1" name="x" numberOfBonds="1"/>
+                  <Component id="RR11_PP1_M2_C2" name="x" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+            <ListOfBonds>
+              <Bond id="RR11_PP1_B1" site1="RR11_PP1_M1_C1" site2="RR11_PP1_M2_C1"/>
+              <Bond id="RR11_PP1_B2" site1="RR11_PP1_M1_C2" site2="RR11_PP1_M2_C2"/>
+            </ListOfBonds>
+          </ProductPattern>
+        </ListOfProductPatterns>
+        <RateLaw id="RR11_RateLaw" type="Ele" totalrate="0">
+          <ListOfRateConstants>
+            <RateConstant value="_rateLaw8"/>
+          </ListOfRateConstants>
+        </RateLaw>
+        <Map>
+        </Map>
+        <ListOfOperations>
+          <Add id="RR11_PP1_M1"/>
+          <Add id="RR11_PP1_M2"/>
+          <AddBond site1="RR11_PP1_M1_C1" site2="RR11_PP1_M2_C1"/>
+          <AddBond site1="RR11_PP1_M1_C2" site2="RR11_PP1_M2_C2"/>
+        </ListOfOperations>
+      </ReactionRule>
+      <ReactionRule id="RR12" name="_R12" symmetry_factor="1">
+        <ListOfReactantPatterns>
+        </ListOfReactantPatterns>
+        <ListOfProductPatterns>
+          <ProductPattern id="RR12_PP1">
+            <ListOfMolecules>
+              <Molecule id="RR12_PP1_M1" name="R">
+                <ListOfComponents>
+                  <Component id="RR12_PP1_M1_C1" name="a" state="1" numberOfBonds="0"/>
+                  <Component id="RR12_PP1_M1_C2" name="b" numberOfBonds="0"/>
+                  <Component id="RR12_PP1_M1_C3" name="a" state="0" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+              <Molecule id="RR12_PP1_M2" name="S">
+                <ListOfComponents>
+                  <Component id="RR12_PP1_M2_C1" name="r" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+            <ListOfBonds>
+              <Bond id="RR12_PP1_B1" site1="RR12_PP1_M1_C3" site2="RR12_PP1_M2_C1"/>
+            </ListOfBonds>
+          </ProductPattern>
+        </ListOfProductPatterns>
+        <RateLaw id="RR12_RateLaw" type="Ele" totalrate="0">
+          <ListOfRateConstants>
+            <RateConstant value="_rateLaw9"/>
+          </ListOfRateConstants>
+        </RateLaw>
+        <Map>
+        </Map>
+        <ListOfOperations>
+          <Add id="RR12_PP1_M1"/>
+          <Add id="RR12_PP1_M2"/>
+          <AddBond site1="RR12_PP1_M1_C3" site2="RR12_PP1_M2_C1"/>
         </ListOfOperations>
       </ReactionRule>
     </ListOfReactionRules>

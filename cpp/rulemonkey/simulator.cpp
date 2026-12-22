@@ -3475,7 +3475,8 @@ Model load_model(const std::string& xml_path,
             // the type's k-th of that name, as a seed species' are
             // (seed_component_mapping).  parse_pattern resolved each to the
             // first of its name, which put every state and bond on that one
-            // (issue #223).  The AddBonds below read the index set here.
+            // (issue #223).  The AddBonds after this <Add> in the rule's
+            // operations read the index set here.
             std::vector<char> taken(mtype.components.size(), 0);
             for (auto& pc : prod_mol.components) {
               // A component its type does not declare would leave an
