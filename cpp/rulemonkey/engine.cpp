@@ -2534,6 +2534,59 @@ bool nary_shape_supported(const Rule& rule) {
   return true;
 }
 
+// What the recount audit (kRecountAudit, issue #129) keeps while the event
+// loop runs.  Both types are empty, and every call on them nothing, where the
+// audit is compiled out.
+
+// How far rounding can have moved a running sum since it was last summed
+// afresh: each write is off by at most half a spacing of doubles at the
+// largest value the sum has held, the bound issue #150 puts on
+// total_propensity.  A sum whose terms have all gone back to zero is left
+// holding that rounding, so no tolerance relative to the sum allows for it.
+template <bool On> struct RunningSumDrift {
+  double high_water = 0;
+  int64_t writes = 0;
+  void reset(double sum) {
+    high_water = std::fabs(sum);
+    writes = 0;
+  }
+  void wrote(double sum) {
+    high_water = std::max(high_water, std::fabs(sum));
+    ++writes;
+  }
+  double bound() const {
+    return std::numeric_limits<double>::epsilon() * static_cast<double>(writes) * high_water;
+  }
+};
+template <> struct RunningSumDrift<false> {
+  void reset(double /*sum*/) {}
+  void wrote(double /*sum*/) {}
+  static double bound() { return 0; }
+};
+
+// When to audit besides the end of each run_ssa call: after every Nth event,
+// N from RM_RECOUNT_AUDIT_EVERY as the engine is built; 0 or unset is never.
+template <bool On> struct RecountAuditCadence {
+  int64_t every = from_env();
+  int64_t audits = 0; // made so far, for the RM_PRINT_TIMING report
+  static int64_t from_env() {
+    const char* v = std::getenv("RM_RECOUNT_AUDIT_EVERY"); // NOLINT(concurrency-mt-unsafe)
+    return v != nullptr ? std::strtoll(v, nullptr, 10) : 0;
+  }
+  bool due(int64_t events) const { return every > 0 && events % every == 0; }
+  void ran() { ++audits; }
+  // Lets a harness tell a run that passed the audit from one by a driver that
+  // has none.
+  void report() const {
+    std::fprintf(stderr, "[recount_audit] audits=%lld\n", static_cast<long long>(audits));
+  }
+};
+template <> struct RecountAuditCadence<false> {
+  static bool due(int64_t /*events*/) { return false; }
+  void ran() {}
+  static void report() {}
+};
+
 struct RuleState {
   std::vector<PerMolRuleData> mol_data; // indexed by mol_id
   // The wide half of the per-molecule row, for the rules whose shape reads
@@ -2619,6 +2672,10 @@ struct RuleState {
   // and Rule::products_never_split under -bscb), so BNG2 generates no
   // reaction for it and its propensity is held at zero (issue #105).
   bool never_fires = false;
+  // Rounding in local_propensity_total / _b_total and in percx_a / percx_b's
+  // rate_sum, by slot, for the recount audit.
+  RunningSumDrift<kRecountAudit> local_drift[2];
+  RunningSumDrift<kRecountAudit> percx_drift[2];
   // The collapse a single-molecule slot's seed embeddings take: on the
   // reacting components when the seed is in the center (an empty list when
   // it is in it only as a deleted molecule), none when it is pure context.
@@ -3302,6 +3359,7 @@ struct Engine::Impl {
   int64_t event_count = 0;
   int64_t null_event_count = 0;
   bool arrhenius_bound_warned_ = false;
+  RecountAuditCadence<kRecountAudit> recount_audit_cadence_;
   int molecule_limit;
   std::mt19937_64 rng;
   bool initialized = false;
@@ -5871,6 +5929,7 @@ struct Engine::Impl {
                           ? percx_rate_of(rs, rs.mol_aux[it->second.rep], slot)
                           : 0.0;
     t.rate_sum += nv - it->second.rep_rate;
+    rs.percx_drift[slot].wrote(t.rate_sum);
     it->second.rep_rate = nv;
   }
 
@@ -6070,6 +6129,7 @@ struct Engine::Impl {
     if (bit != t.entries.end())
       bit->second.pos = pos;
     t.rate_sum -= rate;
+    rs.percx_drift[slot].wrote(t.rate_sum);
     t.entries.erase(cx);
   }
 
@@ -6240,6 +6300,7 @@ struct Engine::Impl {
                        : 0.0;
       t.rate_sum += e.rep_rate;
     }
+    rs.percx_drift[slot].reset(t.rate_sum);
   }
 
   // Effective reactant counts for compute_propensity: the complex count for a
@@ -6625,6 +6686,8 @@ struct Engine::Impl {
       double const rate = evaluate_rate(rule);
       new_propensity = compute_propensity(rs, rule, rate, percx_a(rule_idx), percx_b(rule_idx));
     }
+    rs.local_drift[0].reset(rs.local_propensity_total);
+    rs.local_drift[1].reset(rs.local_propensity_b_total);
     set_rule_propensity(rs, new_propensity);
   }
 
@@ -8625,10 +8688,14 @@ struct Engine::Impl {
       rs.ab_both_total -= oldx.ab_both;
       if (rule.same_components)
         rs.ab_both_sq_total -= oldx.ab_both * oldx.ab_both;
-      if (rs.has_local_rates)
+      if (rs.has_local_rates) {
         rs.local_propensity_total -= oldx.local_propensity;
-      if (rule.rate_law.type == RateLawType::FunctionProduct)
+        rs.local_drift[0].wrote(rs.local_propensity_total);
+      }
+      if (rule.rate_law.type == RateLawType::FunctionProduct) {
         rs.local_propensity_b_total -= oldx.local_propensity_b;
+        rs.local_drift[1].wrote(rs.local_propensity_b_total);
+      }
     }
 
     if constexpr (kIncrUpdateProfile) {
@@ -8652,10 +8719,14 @@ struct Engine::Impl {
       rs.ab_both_total += ndx.ab_both;
       if (rule.same_components)
         rs.ab_both_sq_total += ndx.ab_both * ndx.ab_both;
-      if (rs.has_local_rates)
+      if (rs.has_local_rates) {
         rs.local_propensity_total += ndx.local_propensity;
-      if (rule.rate_law.type == RateLawType::FunctionProduct)
+        rs.local_drift[0].wrote(rs.local_propensity_total);
+      }
+      if (rule.rate_law.type == RateLawType::FunctionProduct) {
         rs.local_propensity_b_total += ndx.local_propensity_b;
+        rs.local_drift[1].wrote(rs.local_propensity_b_total);
+      }
     }
 
     if constexpr (kIncrUpdateProfile) {
@@ -11062,6 +11133,369 @@ struct Engine::Impl {
     }
   }
 
+  // --- Recount audit (kRecountAudit, issue #129) ---
+  //
+  // Everything the event loop keeps for a rule by change, worked out again
+  // from the pool and compared: the per-molecule rows, their totals, the
+  // Fenwick samplers' totals, the per-complex tallies, an n-ary rule's slot
+  // tables, the propensity, and the running total over the rules.  Not
+  // covered: the `cache_init` flags, a sampler's weights one by one, and the
+  // observables (issue #172).
+  //
+  // Counts are integers, held in doubles where they are summed, and must
+  // match exactly.  A rate is the same expression over the same inputs, so
+  // the tolerances on what is built from rates cover rounding only.  A
+  // running sum of rates is also allowed what RunningSumDrift says rounding
+  // can have left in it.
+  static constexpr double kAuditRateTolerance = 1e-12;
+  static constexpr double kAuditSumTolerance = 1e-9;
+
+  static bool audit_close(double a, double b, double rel) {
+    return a == b || std::fabs(a - b) <= rel * std::max(std::fabs(a), std::fabs(b));
+  }
+
+  // `ri` or `mid` is -1 where the value belongs to no one rule or molecule.
+  [[noreturn]] void audit_fail(const char* where, int ri, int mid, const std::string& field,
+                               double stored, double fresh) const {
+    std::fprintf(stderr, "[recount_audit] %s, event %lld:", where,
+                 static_cast<long long>(event_count));
+    if (ri >= 0)
+      std::fprintf(stderr, " rule %d (%s, %s)", ri, model.rules[ri].id.c_str(),
+                   model.rules[ri].name.c_str());
+    if (mid >= 0 && mid < pool.molecule_count())
+      std::fprintf(stderr, " molecule %d (%s%s)", mid,
+                   model.molecule_types[pool.molecule(mid).type_index].name.c_str(),
+                   pool.molecule(mid).active ? "" : ", deleted");
+    std::fprintf(stderr, " %s: stored %.17g, recounted %.17g\n", field.c_str(), stored, fresh);
+    std::abort();
+  }
+
+  // The engine is left as it was found.  Working out a rate writes the
+  // variable layout, the complex-rate caches and some counters, so those are
+  // saved first and put back.  The layout is rebuilt for the audit rather
+  // than trusted, or a missing invalidation would price the stored and the
+  // fresh value alike.
+  void audit_rule_state(const char* where) {
+    recount_audit_cadence_.ran();
+    double const saved_time = current_time;
+    uint64_t const saved_seen_gen = eval_vars_seen_gen;
+    std::vector<double> const saved_vars = eval_vars_flat;
+    std::vector<uint64_t> const saved_rate_evals = rule_local_rate_evals;
+    std::unordered_map<int, double> saved_cache;
+    std::unordered_map<int, double> saved_cache_b;
+    saved_cache.swap(local_rate_cache);
+    saved_cache_b.swap(local_rate_cache_b);
+    auto const saved_incr_profile = incr_profile_;
+    auto const saved_cm_profile = cm_profile_;
+    auto const saved_cmm_fc_profile = cmm_fc_profile_;
+    auto const saved_expr_profile = expr_eval_profile_;
+    auto const saved_eoo_prev = eoo_spike_prev_;
+
+    // The time the clock-driven rules were last priced at.  stop_at_t_end
+    // puts current_time at t_end itself, which can be an ulp away.
+    current_time = clock_origin + clock_elapsed;
+    eval_vars_seen_gen = eval_vars_gen - 1;
+
+    double sum = 0;
+    for (int ri = 0; ri < static_cast<int>(rule_states.size()); ++ri) {
+      const auto& rs = rule_states[ri];
+      if (rs.nary.enabled)
+        audit_nary_rows(where, ri);
+      else if (rs.seed_pat_a < static_cast<int>(model.rules[ri].reactant_pattern.molecules.size()))
+        audit_two_slot_rows(where, ri);
+      audit_propensity(where, ri);
+      sum += rs.propensity;
+    }
+    // Past this bound the event loop re-sums before it reads the total
+    // (issue #150), so what the total holds until then is used by nothing.
+    if (!propensity_drift_may_exceed_tolerance() &&
+        !audit_close(total_propensity, sum, kAuditSumTolerance))
+      audit_fail(where, -1, -1, "total_propensity", total_propensity, sum);
+
+    current_time = saved_time;
+    eval_vars_seen_gen = saved_seen_gen;
+    // Copied back in place: the expressions are bound to these addresses.
+    std::copy(saved_vars.begin(), saved_vars.end(), eval_vars_flat.begin());
+    rule_local_rate_evals = saved_rate_evals;
+    local_rate_cache.swap(saved_cache);
+    local_rate_cache_b.swap(saved_cache_b);
+    incr_profile_ = saved_incr_profile;
+    cm_profile_ = saved_cm_profile;
+    cmm_fc_profile_ = saved_cmm_fc_profile;
+    expr_eval_profile_ = saved_expr_profile;
+    eoo_spike_prev_ = saved_eoo_prev;
+  }
+
+  // Does this engine price rule `ri` one instance at a time?  Three or more
+  // reactants with a local rate is refused by the loader, and under
+  // --ignore-unsupported its rows are priced one way by a rescan and another
+  // by an event (see rescan_all_molecules_for_rule), so there is no right
+  // value to hold them to.
+  bool audit_unpriceable(int ri) const {
+    const auto& rule = model.rules[ri];
+    return rule_states[ri].has_local_rates && rule.molecularity > 1 &&
+           rule.rate_law.type != RateLawType::FunctionProduct;
+  }
+
+  void audit_two_slot_rows(const char* where, int ri) {
+    RowRule const rr = row_rule(ri);
+    const auto& rule = rr.rule;
+    const auto& rs = rr.rs;
+    // On a one-reactant rule nothing reads the shared-component split, and
+    // what a row holds there depends on whether a rescan or an event wrote it
+    // last (see rescan_all_molecules_for_rule).
+    bool const split = rule.molecularity >= 2;
+    bool const priced_b = rule.rate_law.type == RateLawType::FunctionProduct;
+    bool const priced_a = (rs.has_local_rates || priced_b) && !audit_unpriceable(ri);
+    local_rate_cache.clear();
+    local_rate_cache_b.clear();
+
+    double a = 0, b = 0, a_only = 0, b_only = 0, ab_both = 0, ab_both_sq = 0;
+    double local_a = 0, local_b = 0;
+    int const n_mols = std::max(pool.molecule_count(), static_cast<int>(rs.mol_data.size()));
+    for (int mid = 0; mid < n_mols; ++mid) {
+      PerMolRuleData nd;
+      PerMolRuleAux ndx;
+      compute_mol_row(rr, mid, nd, ndx);
+      // A row past the end of a table is a molecule with nothing counted.
+      PerMolRuleData const d =
+          mid < static_cast<int>(rs.mol_data.size()) ? rs.mol_data[mid] : PerMolRuleData{};
+      PerMolRuleAux const x =
+          mid < static_cast<int>(rs.mol_aux.size()) ? rs.mol_aux[mid] : PerMolRuleAux{};
+      auto exact = [&](const char* field, double stored, double fresh) {
+        if (stored != fresh)
+          audit_fail(where, ri, mid, field, stored, fresh);
+      };
+      auto close = [&](const char* field, double stored, double fresh) {
+        if (!audit_close(stored, fresh, kAuditRateTolerance))
+          audit_fail(where, ri, mid, field, stored, fresh);
+      };
+      exact("count_a", d.count_a, nd.count_a);
+      exact("count_b", d.count_b, nd.count_b);
+      a += nd.count_a;
+      b += nd.count_b;
+      if (split) {
+        exact("a_only", x.a_only, ndx.a_only);
+        exact("b_only", x.b_only, ndx.b_only);
+        exact("ab_both", x.ab_both, ndx.ab_both);
+        a_only += ndx.a_only;
+        b_only += ndx.b_only;
+        ab_both += ndx.ab_both;
+        if (rule.same_components)
+          ab_both_sq += ndx.ab_both * ndx.ab_both;
+      }
+      if (priced_a) {
+        close("local_rate", x.local_rate, ndx.local_rate);
+        close("local_propensity", x.local_propensity, ndx.local_propensity);
+        local_a += ndx.local_propensity;
+      }
+      if (priced_b) {
+        close("local_rate_b", x.local_rate_b, ndx.local_rate_b);
+        close("local_propensity_b", x.local_propensity_b, ndx.local_propensity_b);
+        local_b += ndx.local_propensity_b;
+      }
+    }
+
+    auto exact = [&](const char* field, double stored, double fresh) {
+      if (stored != fresh)
+        audit_fail(where, ri, -1, field, stored, fresh);
+    };
+    auto close = [&](const char* field, double stored, double fresh, double drift) {
+      if (!audit_close(stored, fresh, kAuditSumTolerance) && std::fabs(stored - fresh) > drift)
+        audit_fail(where, ri, -1, field, stored, fresh);
+    };
+    exact("a_total", rs.a_total, a);
+    exact("b_total", rs.b_total, b);
+    if (split) {
+      exact("a_only_total", rs.a_only_total, a_only);
+      exact("b_only_total", rs.b_only_total, b_only);
+      exact("ab_both_total", rs.ab_both_total, ab_both);
+      exact("ab_both_sq_total", rs.ab_both_sq_total, ab_both_sq);
+    }
+    if (priced_a)
+      close("local_propensity_total", rs.local_propensity_total, local_a,
+            rs.local_drift[0].bound());
+    if (priced_b)
+      close("local_propensity_b_total", rs.local_propensity_b_total, local_b,
+            rs.local_drift[1].bound());
+    if (rs.use_fenwick_a)
+      exact("sampler total of reactant 1", rs.fenwick_a.sum(), a);
+    if (rs.use_fenwick_b)
+      exact("sampler total of reactant 2", rs.fenwick_b.sum(), b);
+    if (rs.per_complex_a)
+      audit_per_complex(where, ri, 0);
+    if (rs.per_complex_b)
+      audit_per_complex(where, ri, 1);
+  }
+
+  // What a per-complex tally should hold for one complex.
+  struct AuditedComplex {
+    int hits = 0;
+    int lowest = -1;
+  };
+
+  // The part of a tally check the two kinds of rule share: `fresh` is the
+  // matching complexes counted from the pool, and `rep_of(cx, hits, lowest)`
+  // the molecule that should represent one.
+  template <typename RepOf>
+  void audit_tally(const char* where, int ri, int slot, const PerCxTally& t,
+                   const std::unordered_map<int, AuditedComplex>& fresh, RepOf rep_of) const {
+    auto check = [&](const std::string& what, double stored, double recounted) {
+      if (stored != recounted)
+        audit_fail(where, ri, -1, what + ", reactant " + std::to_string(slot + 1), stored,
+                   recounted);
+    };
+    check("matching complexes", static_cast<double>(t.list.size()),
+          static_cast<double>(fresh.size()));
+    check("tallied complexes", static_cast<double>(t.entries.size()),
+          static_cast<double>(fresh.size()));
+    for (int pos = 0; pos < static_cast<int>(t.list.size()); ++pos) {
+      int const cx = t.list[pos];
+      auto const eit = t.entries.find(cx);
+      auto const fit = fresh.find(cx);
+      std::string const of = " of complex " + std::to_string(cx);
+      int const hits = fit != fresh.end() ? fit->second.hits : 0;
+      if (eit == t.entries.end() || fit == fresh.end())
+        audit_fail(where, ri, -1, "matches" + of, eit != t.entries.end() ? eit->second.hits : 0,
+                   hits);
+      check("matches" + of, eit->second.hits, hits);
+      check("list position" + of, eit->second.pos, pos);
+      check("representative" + of, eit->second.rep, rep_of(cx, hits, fit->second.lowest));
+    }
+  }
+
+  // The per-complex tally of slot `slot` (0 or 1) of a two-slot rule.  The
+  // rows have been checked, so they stand for the pool here.
+  void audit_per_complex(const char* where, int ri, int slot) {
+    auto& rs = rule_states[ri];
+    const PerCxTally& t = tally_of(rs, slot);
+    std::unordered_map<int, AuditedComplex> fresh;
+    for (int mid = 0; mid < static_cast<int>(rs.mol_aux.size()); ++mid) {
+      int const want = count_of(rs.mol_data[mid], slot) > 0 ? pool.complex_of(mid) : -1;
+      int const cur = percx_cx_of(rs.mol_aux[mid], slot);
+      if (cur != want)
+        audit_fail(where, ri, mid, slot != 0 ? "percx_cx_b" : "percx_cx_a", cur, want);
+      if (want < 0)
+        continue;
+      auto& f = fresh[want];
+      if (f.hits++ == 0)
+        f.lowest = mid; // ids are walked in order
+    }
+    bool const canon = percx_canon_of(rs, slot);
+    audit_tally(where, ri, slot, t, fresh, [&](int cx, int hits, int lowest) {
+      return (canon && hits > 1) ? percx_find_rep(rs, slot, cx, hits) : lowest;
+    });
+    if (audit_unpriceable(ri))
+      return;
+    double rate_sum = 0;
+    for (int const cx : t.list) {
+      const auto& e = t.entries.at(cx);
+      double const rate = percx_rate_of(rs, rs.mol_aux[e.rep], slot);
+      if (!audit_close(e.rep_rate, rate, kAuditRateTolerance))
+        audit_fail(where, ri, e.rep, "rate of the representative", e.rep_rate, rate);
+      rate_sum += rate;
+    }
+    if (!audit_close(t.rate_sum, rate_sum, kAuditSumTolerance) &&
+        std::fabs(t.rate_sum - rate_sum) > rs.percx_drift[slot].bound())
+      audit_fail(where, ri, -1, slot != 0 ? "percx_b.rate_sum" : "percx_a.rate_sum", t.rate_sum,
+                 rate_sum);
+  }
+
+  // The slot tables of a rule with three or more reactants (NaryState).
+  void audit_nary_rows(const char* where, int ri) {
+    const auto& rule = model.rules[ri];
+    const auto& ns = rule_states[ri].nary;
+    auto of = [](const char* what, int slot) {
+      return std::string(what) + " of reactant " + std::to_string(slot + 1);
+    };
+    int n_mols = pool.molecule_count();
+    for (int slot = 0; slot < ns.n_slots; ++slot)
+      n_mols = std::max(n_mols, static_cast<int>(ns.counts[slot].size()));
+
+    std::vector<std::vector<int>> counts(ns.n_slots, std::vector<int>(n_mols, 0));
+    for (int slot = 0; slot < ns.n_slots; ++slot) {
+      bool const context = ns.slot_context[slot] != 0;
+      std::unordered_map<int, AuditedComplex> fresh;
+      for (int mid = 0; mid < n_mols; ++mid) {
+        bool const seeds = mid < pool.molecule_count() && pool.molecule(mid).active &&
+                           pool.molecule(mid).type_index == ns.slot_type_index[slot];
+        int const c = seeds ? nary_slot_count(rule, ns, slot, mid) : 0;
+        if (!context) {
+          counts[slot][mid] = c;
+          continue;
+        }
+        // A context slot counts its complexes, each at one molecule of it.
+        int const raw = mid < static_cast<int>(ns.raw[slot].size()) ? ns.raw[slot][mid] : 0;
+        if (raw != c)
+          audit_fail(where, ri, mid, of("matches", slot), raw, c);
+        int const cur = mid < static_cast<int>(ns.cx_of[slot].size()) ? ns.cx_of[slot][mid] : -1;
+        int const want = c > 0 ? pool.complex_of(mid) : -1;
+        if (cur != want)
+          audit_fail(where, ri, mid, of("complex", slot), cur, want);
+        if (want < 0)
+          continue;
+        auto& f = fresh[want];
+        if (f.hits++ == 0) {
+          f.lowest = mid;
+          counts[slot][mid] = 1;
+        }
+      }
+      if (context)
+        audit_tally(where, ri, slot, ns.percx[slot], fresh,
+                    [](int /*cx*/, int /*hits*/, int lowest) { return lowest; });
+      double total = 0;
+      for (int mid = 0; mid < n_mols; ++mid) {
+        if (ns.count_for(slot, mid) != counts[slot][mid])
+          audit_fail(where, ri, mid, of("count", slot), ns.count_for(slot, mid), counts[slot][mid]);
+        total += counts[slot][mid];
+      }
+      if (ns.slot_totals[slot] != total)
+        audit_fail(where, ri, -1, of("total", slot), ns.slot_totals[slot], total);
+      if (ns.use_fenwick[slot] != 0 && ns.fenwick[slot].sum() != total)
+        audit_fail(where, ri, -1, of("sampler total", slot), ns.fenwick[slot].sum(), total);
+    }
+
+    // T_B over every non-empty subset B of the slots.  The counts have been
+    // checked, so the stored ones give the fresh sum.
+    for (uint32_t mask = 1; mask < (uint32_t{1} << ns.n_slots); ++mask) {
+      double total = 0;
+      for (int mid = 0; mid < n_mols; ++mid)
+        total += nary_mol_product(ns, mid, mask);
+      if (ns.subset_totals[mask] != total)
+        audit_fail(where, ri, -1, "subset total " + std::to_string(mask), ns.subset_totals[mask],
+                   total);
+    }
+  }
+
+  // The propensity, from the stored totals, by the branch incremental_update
+  // ends each rule on and with the two values set_rule_propensity replaces.
+  void audit_propensity(const char* where, int ri) {
+    const auto& rule = model.rules[ri];
+    const auto& rs = rule_states[ri];
+    bool const seeded = rs.seed_pat_a < static_cast<int>(rule.reactant_pattern.molecules.size());
+    if (audit_unpriceable(ri))
+      return;
+    double fresh = 0;
+    if (rs.nary.enabled) {
+      fresh = compute_propensity(rs, rule, evaluate_rate(rule));
+    } else if (!seeded) {
+      fresh = rule.molecularity == 0 ? evaluate_rate(rule) : 0.0;
+    } else if (rule.rate_law.type == RateLawType::FunctionProduct) {
+      double const s1 = rs.per_complex_a ? rs.percx_a.rate_sum : rs.local_propensity_total;
+      double const s2 = rs.per_complex_b ? rs.percx_b.rate_sum : rs.local_propensity_b_total;
+      fresh = std::max(0.0, s1 * s2 * dor_symmetry(rule));
+    } else if (rs.has_local_rates) {
+      double const s1 = rs.per_complex_a ? rs.percx_a.rate_sum : rs.local_propensity_total;
+      fresh = std::max(0.0, s1 * dor_symmetry(rule));
+    } else {
+      fresh = compute_propensity(rs, rule, evaluate_rate(rule), percx_a(ri), percx_b(ri));
+    }
+    if (rs.never_fires)
+      fresh = 0;
+    if (!audit_close(rs.propensity, fresh, kAuditSumTolerance))
+      audit_fail(where, ri, -1, "propensity", rs.propensity, fresh);
+  }
+
   struct FireResult {
     std::unordered_set<int> affected;
     // True if the event made or broke a bond, including the bonds a
@@ -11940,6 +12374,12 @@ struct Engine::Impl {
       clock_h = clock_hmax;
     }
 
+    // False once the molecule limit has stopped the run: the event that
+    // passed it is in the pool and not in the rules, on purpose.  A session
+    // that goes on from there starts from those rules, and the audit of that
+    // next call says so.
+    [[maybe_unused]] bool rules_current = true;
+
     // Main SSA loop
     while (clock_elapsed < t_end_el) {
       // Cooperative cancellation: between-event safe point.  Throwing
@@ -12381,6 +12821,7 @@ struct Engine::Impl {
         timing_fire += std::chrono::duration<double>(t2 - t1).count();
         timing_obs += std::chrono::duration<double>(t3 - t2).count();
         ++event_count;
+        rules_current = false;
         break;
       }
 
@@ -12396,6 +12837,10 @@ struct Engine::Impl {
       timing_update += std::chrono::duration<double>(t4 - t3).count();
 
       ++event_count;
+      if constexpr (kRecountAudit) {
+        if (recount_audit_cadence_.due(event_count))
+          audit_rule_state("after an event");
+      }
     }
 
     // Record remaining samples
@@ -12410,6 +12855,11 @@ struct Engine::Impl {
     }
 
     timing_wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - wall_t0).count();
+
+    if constexpr (kRecountAudit) {
+      if (rules_current)
+        audit_rule_state("at the end of the run");
+    }
 
     // Diagnostic stderr blocks (per-phase timing + per-rule fire counts) are
     // off by default — embedders and CLI users want a quiet stderr.  Set
@@ -12452,6 +12902,8 @@ struct Engine::Impl {
                   100.0 * unaccounted / timing_wall);
         }
       }
+
+      recount_audit_cadence_.report();
 
       // Per-rule fire counts and final propensities.
       int const n_rules = static_cast<int>(model.rules.size());

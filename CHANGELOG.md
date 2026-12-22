@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   graph. It is the gate for #132, which rewrites how complexes merge and
   split. No change in what RuleMonkey computes.
 
+- **Debug and ASan builds check every rule's stored counts against a fresh
+  recount (issue #129).** The event loop updates only the counts it decides
+  an event could have changed, so a missed update shows up as a slightly
+  wrong propensity and no crash. These builds now work out every rule's
+  counts, totals and propensity again from the molecules at the end of each
+  run, and stop with the rule, the molecule and both values if any differ.
+  `RM_RECOUNT_AUDIT_EVERY=N` in the environment does it after every Nth
+  event too. `harness/refactor_equivalence.py --mode audit` runs it over all
+  five model suites. Release builds do not contain it.
+
 ### Changed
 
 - **The recount of one molecule's row in a rule's tables is now one
