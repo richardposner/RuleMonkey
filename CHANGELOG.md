@@ -40,6 +40,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A rule whose context reactant is joined by `.` fires (issue #216).** A
+  reactant pattern the rule does not transform, whose molecules its own
+  bonds do not all join, means those molecules anywhere in one complex:
+  `E(s~1).E(s~0) + S(x~p) -> E(s~1).E(s~0) + S(x~u)`. RuleMonkey counted it
+  one reaction per matching complex, as BNG2 does, but drew it by walking
+  the pattern's bonds out of the seed molecule, which never reaches a
+  molecule no bond leads to. Every draw was a null event and the rule never
+  fired: S(x~p) stayed at 500 for BNG2's 370.4 at t = 10, with 154 null
+  events and no firing in a run. The same held with the context in the
+  second reactant slot, for `E(s~1).E()`, and for a pattern mixing bonded
+  and unbonded molecules (`A(b!1).B(a!1).C()`). A unimolecular rule placed
+  the `.`-joined molecules only after committing to one bond, so
+  `A(b!1).B(a!1).B(x~p) -> A(b!1).B(a!1).B(x~p) + P()` on an A bonded to a
+  B(x~u) and a B(x~p) dead-ended on half its draws. Both samplers now draw
+  such a pattern over its complete embeddings at the seed, which place the
+  `.`-joined molecules anywhere in the complex the way the count does. A
+  rule with no such pattern runs as before, draw for draw. New bng_oracle
+  model `context_dot_joined` scores eleven channels against BNG2's network,
+  and new test `dot_context_test` requires that it makes no null event;
+  both fail on `main`.
+
 - **A rule that makes a molecule whose type declares a component more than
   once gives each such component the state and bond the product lists for it
   (issue #223).** The loader resolved every product component to the first

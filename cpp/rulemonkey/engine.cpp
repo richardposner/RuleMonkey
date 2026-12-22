@@ -2477,7 +2477,9 @@ std::vector<NaryPartition> build_nary_partitions(int n) {
 // seed (resolve_pattern_context), so it cannot realize such a draw, while
 // the count would still be non-zero: the rule would hold propensity and
 // null-event every firing.  That is the silent inertness of #24 again, so
-// the shape is refused rather than run.
+// the shape is refused rather than run.  The two-slot samplers ask the same
+// question of a pure-context slot, which they draw a different way when the
+// answer is no (issue #216; see RuleState::ctx_walk_a).
 bool nary_slot_connected(const Pattern& pat, int start, int end) {
   if (end - start <= 1)
     return true;
@@ -2607,6 +2609,14 @@ struct RuleState {
   // context.
   SlotCenter center_a;
   SlotCenter center_b;
+  // Slot A / B spans several pattern molecules, has an empty center, and its
+  // own bonds do not join them all: `E(s~1).E(s~0)`, or `A(b!1).B(a!1).C()`.
+  // count_multi_mol_fast places such a pattern's unbonded pieces anywhere in
+  // the seed's complex, so the samplers draw it over the complete embeddings
+  // walk_slot_embeddings finds, not by walking bonds out of the seed, which
+  // never reaches those pieces (issue #216).
+  bool ctx_walk_a = false;
+  bool ctx_walk_b = false;
   // Local (within-seed-molecule) indices of pattern components that are
   // operated on by the rule.  Used to deduplicate injective embeddings that
   // differ only in which non-reacting pattern components target which
@@ -4837,6 +4847,22 @@ struct Engine::Impl {
             (rule.reactant_pattern_starts.size() > 2) ? rule.reactant_pattern_starts[2] : n_rp_mols;
         rs.center_b = slot_center(rule, start_b, end_b);
         rs.seed_pat_b = slot_seed(start_b, end_b, rs.center_b, rule.rate_law.local_tag_mol_b);
+      }
+
+      // A pure-context slot whose molecules are not all joined by its own
+      // bonds is drawn over complete embeddings (issue #216; see ctx_walk_a).
+      // Uni- and bimolecular rules only: the n-ary path refuses such a slot
+      // at load (nary_shape_supported).
+      {
+        auto walks = [&](const SlotCenter& c, int start, int end) {
+          return c.empty() && end - start > 1 &&
+                 !nary_slot_connected(rule.reactant_pattern, start, end);
+        };
+        bool const two_slot = rule.reactant_pattern_starts.size() <= 2 && rule.molecularity <= 2;
+        rs.ctx_walk_a = two_slot && rule.molecularity >= 1 && walks(rs.center_a, start_a, end_a);
+        rs.ctx_walk_b = two_slot && rule.molecularity == 2 &&
+                        rule.reactant_pattern_starts.size() == 2 &&
+                        walks(rs.center_b, rule.reactant_pattern_starts[1], n_rp_mols);
       }
 
       // Collect reacting-component LOCAL indices within the seed molecules of
@@ -9536,23 +9562,39 @@ struct Engine::Impl {
       // the weight this molecule was drawn by (issue #88).
       bool const inst_a = multi_a && !rs.center_a.empty();
       bool const inst_b = multi_b && !rs.center_b.empty();
+      // A pure-context pattern its own bonds do not join (`E(s~1).E(s~0)`)
+      // is drawn over its complete embeddings at the seed, which place the
+      // `.`-joined pieces anywhere in the seed's complex, as
+      // count_multi_mol_fast counted them.  apply_slot below walks bonds out
+      // of the seed and never reaches those pieces, so every draw of such a
+      // rule used to be a null event (issue #216).
+      bool const walk_a = rs.ctx_walk_a;
+      bool const walk_b = rs.ctx_walk_b;
 
       // Sample embeddings (deduped by reacting-component targets so that
       // the uniform pick below selects among physically distinct reactions).
       std::vector<std::vector<int>> embs_a, embs_b;
       SlotInstances si_a, si_b;
-      if (inst_a)
+      if (inst_a || walk_a)
         si_a = collect_slot_instances(pool, mol_a, rule.reactant_pattern, model, begin_a, end_a,
                                       seed_a, rs.pat_adj_a, rs.center_a);
       else
         count_embeddings_single(pool, mol_a, pm_a, model, &embs_a, rs.seed_dedup_a());
-      if (inst_b)
+      if (inst_b || walk_b)
         si_b = collect_slot_instances(pool, mol_b, rule.reactant_pattern, model, begin_b, end_b,
                                       seed_b, rs.pat_adj_b, rs.center_b);
       else
         count_embeddings_single(pool, mol_b, pm_b, model, &embs_b, rs.seed_dedup_b());
-      std::size_t const n_embs_a = inst_a ? static_cast<std::size_t>(si_a.size()) : embs_a.size();
-      std::size_t const n_embs_b = inst_b ? static_cast<std::size_t>(si_b.size()) : embs_b.size();
+      // What the uniform pick below ranges over: instances, complete
+      // embeddings, or seed embeddings.
+      auto n_choices = [](bool inst, bool walk, const SlotInstances& si,
+                          const std::vector<std::vector<int>>& embs) {
+        if (inst)
+          return static_cast<std::size_t>(si.size());
+        return walk ? si.mols.size() : embs.size();
+      };
+      std::size_t const n_embs_a = n_choices(inst_a, walk_a, si_a, embs_a);
+      std::size_t const n_embs_b = n_choices(inst_b, walk_b, si_b, embs_b);
       if constexpr (kSelectReactantsProfile) {
         sr_profile_.bimol_embs_a_sum += n_embs_a;
         sr_profile_.bimol_embs_b_sum += n_embs_b;
@@ -9617,8 +9659,8 @@ struct Engine::Impl {
       // Both filters run before either draw, so a rule that loses a whole
       // side to dead ends still spends no uniform() on the other — the same
       // ordering the emptiness check above keeps.
-      bool const filter_a = multi_a && !inst_a && embs_a.size() > 1;
-      bool const filter_b = multi_b && !inst_b && embs_b.size() > 1;
+      bool const filter_a = multi_a && !inst_a && !walk_a && embs_a.size() > 1;
+      bool const filter_b = multi_b && !inst_b && !walk_b && embs_b.size() > 1;
       std::vector<int> ext_a, ext_b;
       if (filter_a) {
         ext_a = extending_embs(begin_a, seed_a, end_a, rs.pat_adj_a, mol_a, embs_a);
@@ -9656,14 +9698,14 @@ struct Engine::Impl {
       // null event rather than a half-built match.
       bool placed_a = true;
       bool placed_b = true;
-      if (inst_a)
-        apply_slot_embedding(pool, rule.reactant_pattern, begin_a, end_a, si_a, si_a.first[ei_a],
-                             match);
+      if (inst_a || walk_a)
+        apply_slot_embedding(pool, rule.reactant_pattern, begin_a, end_a, si_a,
+                             inst_a ? si_a.first[ei_a] : ei_a, match);
       else
         placed_a = apply_slot(begin_a, seed_a, end_a, rs.pat_adj_a, mol_a, embs_a[ei_a], match);
-      if (placed_a && inst_b)
-        apply_slot_embedding(pool, rule.reactant_pattern, begin_b, end_b, si_b, si_b.first[ei_b],
-                             match);
+      if (placed_a && (inst_b || walk_b))
+        apply_slot_embedding(pool, rule.reactant_pattern, begin_b, end_b, si_b,
+                             inst_b ? si_b.first[ei_b] : ei_b, match);
       else if (placed_a)
         placed_b = apply_slot(begin_b, seed_b, end_b, rs.pat_adj_b, mol_b, embs_b[ei_b], match);
       if (!placed_a || !placed_b) {
@@ -10474,6 +10516,32 @@ struct Engine::Impl {
         int i = static_cast<int>(uniform() * si.size());
         i = std::min(i, si.size() - 1);
         pick = si.first[i];
+      }
+      match.mol_ids.assign(n_pat_mols, -1);
+      match.comp_ids.assign(pat.flat_comp_count(), -1);
+      apply_slot_embedding(pool, pat, begin, end, si, pick, match);
+      return match;
+    }
+
+    // A pure-context pattern its own bonds do not join is drawn over its
+    // complete embeddings at the seed (issue #216).  The BFS below commits
+    // to the first seed embedding whose bonds extend and only then places
+    // the `.`-joined pieces, so where that choice decides whether they can
+    // be placed at all — `A(b!1).B(a!1).B(x~p)` on an A bonded to a B(x~u)
+    // and a B(x~p) — it dead-ended on a share of the draws the count had
+    // priced.
+    if (rs.ctx_walk_a) {
+      int const begin = slot_begin(rule, 0);
+      int const end = slot_end(rule, 0);
+      SlotInstances const si = collect_slot_instances(pool, seed_mol_id, pat, model, begin, end,
+                                                      seed_a, rs.pat_adj_a, rs.center_a);
+      int const n = static_cast<int>(si.mols.size());
+      if (n == 0)
+        return match;
+      int pick = 0;
+      if (n > 1) {
+        pick = static_cast<int>(uniform() * n);
+        pick = std::min(pick, n - 1);
       }
       match.mol_ids.assign(n_pat_mols, -1);
       match.comp_ids.assign(pat.flat_comp_count(), -1);

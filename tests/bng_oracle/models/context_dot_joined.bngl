@@ -1,0 +1,180 @@
+# An untransformed (context) reactant pattern whose molecules are joined with
+# `.` and not all bonded to one another in the pattern (issue #216).
+#
+# `E(s~1).E(s~0)` means two E, one in state 1 and one in state 0, anywhere in
+# the same complex.  RuleMonkey counted such a pattern correctly -- one
+# reaction per matching complex, as BNG2 expands it -- but drew it by walking
+# the pattern's bonds out of the seed molecule, which never reaches a molecule
+# no pattern bond leads to.  Every draw of the rule was a null event and the
+# rule never fired: `E(s~1).E(s~0) + S(x~p) -> E(s~1).E(s~0) + S(x~u)` left
+# S(x~p) at 500 for BNG2's 370.4 at t = 10.  A rule that transforms the
+# pattern was right, because a slot with a reaction center is drawn over its
+# reaction instances, which place the `.`-joined pieces.
+#
+# Every channel has its own molecule types.  The catalytic channels hold their
+# catalyst complexes fixed, so the substrate decays pseudo-first-order and the
+# ODE is its exact mean; the synthesis channels' product counts are linear in
+# the catalyst populations, whose dynamics are first-order, so the ODE is
+# their exact mean as well.
+#
+#   Dot_A        the issue's rule, context in reactant slot A; decoy dimers
+#                with no s~0 and monomers of either state, which a match
+#                across complexes would count
+#   Dot_B        the same with the context in slot B
+#   Any_A        `Ec(s~1).Ec()` on dimers and on linear trimers, which hold
+#                two or four embeddings each but are one reaction apiece
+#   Mixed_A      `Ad(b!1).Bd(a!1).Cd()`: a bonded pair and a third molecule
+#                bonded to the A at a site the pattern does not name
+#   Mixed_seed   `Ck().Ak(b!1).Bk(a!1)`: the same complexes, written with the
+#                unbonded piece first, so the seed is the piece no bond
+#                reaches and the bonded pair is placed from the complex
+#   Hub_B        `Ae(b!1).Be(a!1).Be(x~p)` in slot B, on an A bonded to two B:
+#                whether the second B can be placed depends on which B the
+#                bond reached, so the draw has to branch over both
+#   Syn_dot      unimolecular synthesis from `Ef(s~1).Ef(s~0)` context
+#   Syn_hub      unimolecular synthesis from `Ag(b!1).Bg(a!1).Bg(x~p)`.  The
+#                unimolecular sampler placed the `.`-joined B after
+#                committing to one bond, and on an A bonded to a B(x~u) and a
+#                B(x~p) dead-ended half the time: 3/4 of BNG2's rate
+#   Flip_A       Flip_B and Flip_uni: catalyst dimers whose subunits flip
+#                state and whose bonds break for the whole run, so a complex
+#                enters and leaves the matching set as molecules other than
+#                the one counted change
+begin model
+begin parameters
+  N0     500       # substrate per catalytic channel
+  k      1.0e-3    # catalytic rate: k*30*t_end = 0.6
+  ksyn   0.2       # unimolecular synthesis per matching complex
+  kh     0.005     # synthesis from a dynamic context and a fixed S pool
+  kf     0.5       # subunit state flips, both ways
+  kd     0.02      # dimer breakup: a third of the dimers part by t_end
+  S0     50        # fixed context pool of the Flip_A / Flip_B channels
+end parameters
+begin molecule types
+  Ea(e,s~0~1)
+  Sa(x~u~p)
+  Eb(e,s~0~1)
+  Sb(x~u~p)
+  Ec(l,r,s~0~1)
+  Sc(x~u~p)
+  Ad(b,c)
+  Bd(a)
+  Cd(a)
+  Sd(x~u~p)
+  Ak(b,c)
+  Bk(a)
+  Ck(a)
+  Sk(x~u~p)
+  Ae(b,b)
+  Be(a,x~u~p)
+  Se(x~u~p)
+  Ef(e,s~0~1)
+  Pf()
+  Ag(b,b)
+  Bg(a,x~u~p)
+  Pg()
+  Eh(l,r,s~0~1)
+  Sh()
+  Qh()
+  Ei(l,r,s~0~1)
+  Si()
+  Qi()
+  Ej(l,r,s~0~1)
+  Qj()
+end molecule types
+begin seed species
+  # Dot_A: 30 matching dimers; decoys that hold no s~0 in the complex, or
+  # one E alone
+  Ea(e!1,s~0).Ea(e!1,s~1)   30
+  Ea(e!1,s~1).Ea(e!1,s~1)   20
+  Ea(e,s~0)                 20
+  Ea(e,s~1)                 20
+  Sa(x~p)                   N0
+  # Dot_B: as Dot_A
+  Eb(e!1,s~0).Eb(e!1,s~1)   30
+  Eb(e!1,s~1).Eb(e!1,s~1)   20
+  Eb(e,s~0)                 20
+  Eb(e,s~1)                 20
+  Sb(x~p)                   N0
+  # Any_A: 30 matching complexes -- dimers with one or two s~1, and trimers
+  # with an s~1 at one end or at both
+  Ec(l,r!1,s~1).Ec(l!1,r,s~0)                         10
+  Ec(l,r!1,s~1).Ec(l!1,r,s~1)                         10
+  Ec(l,r!1,s~1).Ec(l!1,r!2,s~0).Ec(l!2,r,s~0)         5
+  Ec(l,r!1,s~1).Ec(l!1,r!2,s~0).Ec(l!2,r,s~1)         5
+  Ec(l,r!1,s~0).Ec(l!1,r,s~0)                         10
+  Ec(l,r,s~1)                                         10
+  Sc(x~p)                                             N0
+  # Mixed_A: 30 complexes with all three; decoys missing the C or the B
+  Ad(b!1,c!2).Bd(a!1).Cd(a!2)   30
+  Ad(b!1,c).Bd(a!1)             20
+  Ad(b,c!1).Cd(a!1)             20
+  Sd(x~p)                       N0
+  # Mixed_seed: as Mixed_A
+  Ak(b!1,c!2).Bk(a!1).Ck(a!2)   30
+  Ak(b!1,c).Bk(a!1)             20
+  Ak(b,c!1).Ck(a!1)             20
+  Sk(x~p)                       N0
+  # Hub_B: 30 matching hubs, half with one B(x~p) and half with two; a
+  # hub with none is a decoy
+  Ae(b!1,b!2).Be(a!1,x~u).Be(a!2,x~p)   15
+  Ae(b!1,b!2).Be(a!1,x~p).Be(a!2,x~p)   15
+  Ae(b!1,b!2).Be(a!1,x~u).Be(a!2,x~u)   15
+  Se(x~p)                               N0
+  # Syn_dot
+  Ef(e!1,s~0).Ef(e!1,s~1)   30
+  Ef(e!1,s~1).Ef(e!1,s~1)   20
+  Ef(e,s~0)                 20
+  # Syn_hub: as Hub_B
+  Ag(b!1,b!2).Bg(a!1,x~u).Bg(a!2,x~p)   15
+  Ag(b!1,b!2).Bg(a!1,x~p).Bg(a!2,x~p)   15
+  Ag(b!1,b!2).Bg(a!1,x~u).Bg(a!2,x~u)   15
+  # Flip_A, Flip_B, Flip_uni: 40 dimers each, starting mixed
+  Eh(l,r!1,s~0).Eh(l!1,r,s~1)   40
+  Sh()                          S0
+  Ei(l,r!1,s~0).Ei(l!1,r,s~1)   40
+  Si()                          S0
+  Ej(l,r!1,s~0).Ej(l!1,r,s~1)   40
+end seed species
+begin observables
+  Molecules Dot_A       Sa(x~p)
+  Molecules Dot_B       Sb(x~p)
+  Molecules Any_A       Sc(x~p)
+  Molecules Mixed_A     Sd(x~p)
+  Molecules Mixed_seed  Sk(x~p)
+  Molecules Hub_B       Se(x~p)
+  Molecules Syn_dot     Pf()
+  Molecules Syn_hub     Pg()
+  Molecules Flip_A      Qh()
+  Molecules Flip_B      Qi()
+  Molecules Flip_uni    Qj()
+  # the dynamic catalysts themselves, so a drift in them is legible apart
+  # from the rate they drive
+  Species   Mixed_h     Eh(s~1).Eh(s~0)
+  Species   Mixed_j     Ej(s~1).Ej(s~0)
+end observables
+begin reaction rules
+  R_dot_A:      Ea(s~1).Ea(s~0) + Sa(x~p) -> Ea(s~1).Ea(s~0) + Sa(x~u)  k
+  R_dot_B:      Sb(x~p) + Eb(s~1).Eb(s~0) -> Sb(x~u) + Eb(s~1).Eb(s~0)  k
+  R_any_A:      Ec(s~1).Ec() + Sc(x~p) -> Ec(s~1).Ec() + Sc(x~u)  k
+  R_mixed_A:    Ad(b!1).Bd(a!1).Cd() + Sd(x~p) -> Ad(b!1).Bd(a!1).Cd() + Sd(x~u)  k
+  R_mixed_seed: Ck().Ak(b!1).Bk(a!1) + Sk(x~p) -> Ck().Ak(b!1).Bk(a!1) + Sk(x~u)  k
+  R_hub_B:      Se(x~p) + Ae(b!1).Be(a!1).Be(x~p) -> Se(x~u) + Ae(b!1).Be(a!1).Be(x~p)  k
+  R_syn_dot:    Ef(s~1).Ef(s~0) -> Ef(s~1).Ef(s~0) + Pf()  ksyn
+  R_syn_hub:    Ag(b!1).Bg(a!1).Bg(x~p) -> Ag(b!1).Bg(a!1).Bg(x~p) + Pg()  ksyn
+
+  R_flip_A:     Eh(s~1).Eh(s~0) + Sh() -> Eh(s~1).Eh(s~0) + Sh() + Qh()  kh
+  R_flip_B:     Si() + Ei(s~1).Ei(s~0) -> Si() + Ei(s~1).Ei(s~0) + Qi()  kh
+  R_flip_uni:   Ej(s~1).Ej(s~0) -> Ej(s~1).Ej(s~0) + Qj()  ksyn
+  R_h_state:    Eh(s~0) <-> Eh(s~1)  kf, kf
+  R_i_state:    Ei(s~0) <-> Ei(s~1)  kf, kf
+  R_j_state:    Ej(s~0) <-> Ej(s~1)  kf, kf
+  R_h_part:     Eh(r!1).Eh(l!1) -> Eh(r) + Eh(l)  kd
+  R_i_part:     Ei(r!1).Ei(l!1) -> Ei(r) + Ei(l)  kd
+  R_j_part:     Ej(r!1).Ej(l!1) -> Ej(r) + Ej(l)  kd
+end reaction rules
+end model
+
+begin actions
+  writeXML({overwrite=>1})
+end actions
