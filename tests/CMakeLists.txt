@@ -1428,11 +1428,17 @@ if(TARGET rm_driver)
         # job took 435 s (PR #121) and 362 s (PR #136) on ordinary runners,
         # and on a runner 1.6x slower across the whole suite (PR #138) it
         # was killed at 600 s with 10 of its 13 models passed and none
-        # failed.  The longer
-        # limit applies to sanitizer builds only, so a release build that
-        # slows down still fails here.
+        # failed.
+        #
+        # An unoptimized Debug build (the `debug` preset) is slow the same
+        # way: the suite took 648 s on an Apple-silicon laptop that runs it
+        # in 80 s from a Release build, so `ctest --preset debug` always
+        # failed here on time alone.
+        #
+        # The longer limit applies to sanitizer and Debug builds only, so a
+        # release build that slows down still fails here.
         set(_bng_oracle_timeout 600)
-        if(RULEMONKEY_ENABLE_ASAN OR RULEMONKEY_ENABLE_TSAN)
+        if(RULEMONKEY_ENABLE_ASAN OR RULEMONKEY_ENABLE_TSAN OR CMAKE_BUILD_TYPE STREQUAL "Debug")
             set(_bng_oracle_timeout 1800)
         endif()
         set_tests_properties(bng_oracle PROPERTIES TIMEOUT ${_bng_oracle_timeout})
