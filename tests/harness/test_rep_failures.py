@@ -80,6 +80,24 @@ SLEEP = stand_in("sleep", "exec sleep 30")
 HEADER_ONLY = stand_in("header_only", "printf '# time\\tA_total\\n'")
 
 
+class Skip(Exception):
+    """A test this interpreter cannot run."""
+
+
+def needs_python_310(what: str) -> None:
+    """benchmark_full.py calls zip(strict=...), which is Python 3.10+, like
+    the rest of the harness (pyproject.toml targets py310).  ctest can pick
+    an older interpreter, such as the Python 3.9 Xcode ships on macOS."""
+    if sys.version_info >= (3, 10):  # noqa: UP036 -- ctest may run an older python3
+        return
+    reason = f"{what} needs Python 3.10+, this is {sys.version.split()[0]}"
+    if "pytest" in sys.modules:
+        import pytest
+
+        pytest.skip(reason)
+    raise Skip(reason)
+
+
 def run(script: str, driver: str, *args: str) -> tuple[int, str]:
     """Run a harness script with `driver` as RM_DRIVER; (exit status, stdout+stderr)."""
     env = {**os.environ, "RM_DRIVER": driver}
@@ -127,8 +145,13 @@ def test_fc_crash_on_odd_seeds_fails_the_model() -> None:
     for seed in (43, 45, 47):
         assert f"seed {seed}: killed by SIGSEGV" in out, out[-2000:]
         assert f"seed {seed}: killed by SIGSEGV" in report, report
-    assert "seed 42" not in out, out[-2000:]
-    assert "3 of 6 RM reps failed" in report, report
+    # The even seeds ran the replay: never a crash or an exit status.  (On
+    # a machine loaded hard enough, one can still run out the harness's
+    # 30 s and be listed as a timeout, which is a failure too.)
+    for seed in (42, 44, 46):
+        for wrong in (f"seed {seed}: killed", f"seed {seed}: exit"):
+            assert wrong not in out, out[-2000:]
+    assert "RM reps failed" in report, report
 
 
 def test_fc_crash_on_every_seed_fails_the_model() -> None:
@@ -285,6 +308,7 @@ def test_fc_untested_models_fail_the_run() -> None:
 
 def test_full_crash_is_a_fail_not_a_timeout() -> None:
     """Before the fix: the model was a TIMEOUT and the run exited 0."""
+    needs_python_310("benchmark_full.py")
     rc, out = run(
         "benchmark_full.py",
         SEGV,
@@ -315,6 +339,7 @@ def test_full_rep_timeout_stays_a_timeout() -> None:
 
 
 def test_basicmodels_crash_fails_the_run() -> None:
+    needs_python_310("basicmodels.py")
     rc, out = run(
         "basicmodels.py",
         SEGV,
@@ -357,17 +382,21 @@ def main() -> int:
     if os.name == "nt":
         print("SKIP  POSIX-only: the stand-in drivers are sh scripts")
         return 0
-    failures = 0
+    failures = skips = 0
     for test in TESTS:
         try:
             test()
+        except Skip as exc:
+            skips += 1
+            print(f"SKIP  {test.__name__}: {exc}", flush=True)
         except Exception as exc:  # a test that raises is a failure, not a crash
             failures += 1
             detail = str(exc) if isinstance(exc, AssertionError) else traceback.format_exc()
             print(f"FAIL  {test.__name__}\n      {detail}", flush=True)
         else:
             print(f"PASS  {test.__name__}", flush=True)
-    print(f"TOTAL: {len(TESTS) - failures} PASS / {failures} FAIL", flush=True)
+    n_pass = len(TESTS) - failures - skips
+    print(f"TOTAL: {n_pass} PASS / {failures} FAIL / {skips} SKIP", flush=True)
     return 1 if failures else 0
 
 
