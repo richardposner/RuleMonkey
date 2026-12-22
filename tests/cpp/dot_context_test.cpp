@@ -9,7 +9,10 @@
 // 154 null events and no firing by t = 10, S(x~p) held at 500 against BNG2's
 // 370.4.  The unimolecular sampler placed the `.`-joined piece only after
 // committing to one bond, so `Ag(b!1).Bg(a!1).Bg(x~p)` on an A bonded to a
-// B(x~u) and a B(x~p) dead-ended on half its draws.
+// B(x~u) and a B(x~p) dead-ended on half its draws.  And under -no-bscb,
+// with both reactants in one complex, it drew one embedding of the context
+// pattern at random and rejected it if it ran through the other reactant,
+// firing the pair at a fraction of its rate.
 //
 // The fixtures are tests/bng_oracle/models/context_dot_joined.bngl and
 // context_dot_joined_b.bngl, where the bng_oracle suite scores every
@@ -18,11 +21,11 @@
 // substrate types of each channel are its own, the two reactants of every
 // bimolecular rule always sit in different complexes, and each context
 // pattern's representative molecule always has a complete embedding, so the
-// models have no null event to make.  Main made 1931 at seed 1 of the first.
-// A count left stale by an event elsewhere in the complex shows up here too:
-// the complex stays in the matching set after its last match is gone, and
-// every draw of it is a null event.  And the issue's rule on its own, against
-// its closed form.
+// models have no null event to make.  Main made 2144 at seed 1 of the
+// first.  A count left stale by an event elsewhere in the complex shows up
+// here too: the complex stays in the matching set after its last match is
+// gone, and every draw of it is a null event.  Then the issue's rule on its
+// own, and the same-complex pair under -no-bscb, against their closed forms.
 
 #include "rulemonkey/simulator.hpp"
 
@@ -134,9 +137,9 @@ void test_oracle_model(const std::string& model, const std::string& xml,
       what += ": ";
       what += name;
       check(found, what + ": no report line");
-      // Each fires 60-230 times by t = 20; zero is the defect.
+      // Each fires 33 times or more on average by t = 20; zero is the defect.
       check(!found || fires >= 20,
-            what + " fired " + std::to_string(fires) + " times, expected 60-230");
+            what + " fired " + std::to_string(fires) + " times, expected 33 or more");
     }
   }
 }
@@ -163,19 +166,51 @@ void test_issue_model(const std::string& xml, const std::string& err_path) {
                         " null events over the runs, expected none");
 }
 
+// Under -no-bscb, the two reactants of `E(s~1).E(s~0) + E(t~p)` in one
+// linear trimer E(s~1,t~u)-E(s~0,t~u)-E(s~0,t~p): one reaction at k = 0.1,
+// since one of slot A's two embeddings avoids the E(t~p).  E(t~p) survives
+// to t = 10 with probability exp(-1) = 0.368; over 600 runs the SE is 0.020,
+// so 5 SE is 0.098.  Rejecting a random embedding that overlaps gave
+// exp(-0.5) = 0.607.
+void test_same_complex(const std::string& xml, const std::string& err_path) {
+  constexpr int kReps = 600;
+  double const p = std::exp(-1.0);
+  double const tol = 5.0 * std::sqrt(p * (1.0 - p) / kReps);
+  double sum = 0.0;
+  long long nulls = 0;
+  for (int rep = 0; rep < kReps; ++rep) {
+    rulemonkey::RuleMonkeySimulator sim(xml);
+    sim.set_block_same_complex_binding(false);
+    rulemonkey::Result const res = sim.run({0.0, 10.0, 2}, 700 + static_cast<std::uint64_t>(rep));
+    std::fflush(stderr);
+    std::ifstream const ef(err_path);
+    std::stringstream ss;
+    ss << ef.rdbuf();
+    nulls += parse_report(ss.str()).null_events;
+    sum += final_value(res, "Tp");
+  }
+  double const mean = sum / kReps;
+  check(std::abs(mean - p) < tol, "dot_context_samecx: Tp(10) mean " + std::to_string(mean) +
+                                      ", expected " + std::to_string(p) + " +- " +
+                                      std::to_string(tol));
+  check(nulls == 0, "dot_context_samecx: " + std::to_string(nulls) +
+                        " null events over the runs, expected none");
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
-  if (argc < 5) {
+  if (argc < 6) {
     std::fprintf(stdout, "Usage: dot_context_test <context_dot_joined.xml>"
                          " <context_dot_joined_b.xml> <dot_context_issue.xml>"
-                         " <stderr_capture_path>\n");
+                         " <dot_context_samecx.xml> <stderr_capture_path>\n");
     return 2;
   }
   const std::string oracle_xml = argv[1];
   const std::string oracle_b_xml = argv[2];
   const std::string issue_xml = argv[3];
-  const std::string err_path = argv[4];
+  const std::string samecx_xml = argv[4];
+  const std::string err_path = argv[5];
 
   // Before the first run: the engine latches the gate into a function-local
   // static the first time a run finishes.  MSVC has no `setenv`.
@@ -193,13 +228,15 @@ int main(int argc, char* argv[]) {
 
   try {
     test_oracle_model("context_dot_joined", oracle_xml,
-                      {"R_dot_A", "R_dot_B", "R_any_A", "R_mixed_A", "R_mixed_seed", "R_hub_B",
-                       "R_syn_dot", "R_syn_hub", "R_flip_A", "R_flip_B", "R_flip_uni", "R_bond_A",
-                       "R_bond_B", "R_scaf_A", "R_scaf_uni", "R_piece_A", "R_piece_uni", "R_sym_A",
-                       "R_sym_uni"},
+                      {"R_dot_A",    "R_dot_B",     "R_any_A",   "R_mixed_A", "R_mixed_seed",
+                       "R_hub_B",    "R_syn_dot",   "R_syn_hub", "R_flip_A",  "R_flip_B",
+                       "R_flip_uni", "R_bond_A",    "R_bond_B",  "R_scaf_A",  "R_scaf_uni",
+                       "R_piece_A",  "R_piece_uni", "R_sym_A",   "R_sym_uni", "R_cen_uni"},
                       err_path);
-    test_oracle_model("context_dot_joined_b", oracle_b_xml, {"R_part_B", "R_flip_B"}, err_path);
+    test_oracle_model("context_dot_joined_b", oracle_b_xml, {"R_part_B", "R_flip_B", "R_cen_B"},
+                      err_path);
     test_issue_model(issue_xml, err_path);
+    test_same_complex(samecx_xml, err_path);
   } catch (const std::exception& e) {
     std::fflush(stderr);
     std::fprintf(stdout, "FAIL: run threw: %s\n", e.what());

@@ -2514,14 +2514,14 @@ std::vector<NaryPartition> build_nary_partitions(int n) {
 // the shape is refused rather than run.  The two-slot samplers ask the same
 // question of a pure-context slot, which they draw a different way when the
 // answer is no (issue #216; see RuleState::ctx_walk_a).
-bool nary_slot_connected(const Pattern& pat, int start, int end) {
-  if (end - start <= 1)
-    return true;
+// Which molecules of the slot [start, end) of `pat` the slot's own bonds
+// join to molecule `from`, as flags indexed like pat.molecules.
+std::vector<char> slot_bonded_to(const Pattern& pat, int start, int end, int from) {
   PatternAdj const pa = build_pattern_adjacency(pat, start, end);
   std::vector<char> seen(pat.molecules.size(), 0);
   std::queue<int> q;
-  seen[start] = 1;
-  q.push(start);
+  seen[from] = 1;
+  q.push(from);
   while (!q.empty()) {
     int const cur = q.front();
     q.pop();
@@ -2532,6 +2532,13 @@ bool nary_slot_connected(const Pattern& pat, int start, int end) {
       }
     }
   }
+  return seen;
+}
+
+bool nary_slot_connected(const Pattern& pat, int start, int end) {
+  if (end - start <= 1)
+    return true;
+  std::vector<char> const seen = slot_bonded_to(pat, start, end, start);
   for (int mi = start; mi < end; ++mi)
     if (seen[mi] == 0)
       return false;
@@ -3490,9 +3497,13 @@ struct Engine::Impl {
   bool have_local_rules_ = false;
   // Precomputed: whether any rule has disjoint multi-mol patterns
   bool any_needs_complex_expansion_ = false;
-  // Per molecule type: a state change on one expands the event to whole
-  // complexes, since a disjoint slot reads that type's state (issue #216).
-  std::vector<char> cx_expand_on_state_;
+  // Per molecule type: the components whose state change, on a molecule
+  // the event changed, expands the event to whole complexes (bit ci for
+  // component ci; all bits for a type with more than 64 components, which
+  // then expands on any change).  Set for the pieces of a disjoint slot that
+  // its seed's bonds do not reach and that test a state: such a piece can
+  // sit anywhere in the seed's complex (issue #216).
+  std::vector<uint64_t> cx_state_mask_;
   // Reusable cache for local rate values (persists bucket storage across steps)
   std::unordered_map<int, double> local_rate_cache;
   // Companion cache for the FunctionProduct B-side factor (f2), keyed by
@@ -5294,13 +5305,15 @@ struct Engine::Impl {
       }
     }
 
-    // Precompute any_needs_complex_expansion_ flag, and the molecule types
-    // whose state change alone has to expand the event to whole complexes:
-    // those a disjoint slot constrains by state.  Flipping the E(s~0) of a
-    // complex changes `E(s~1).E(s~0)`'s count at every E(s~1) of it, however
-    // far apart they sit (issue #216).
+    // Precompute any_needs_complex_expansion_ flag, and the components whose
+    // state change alone has to expand the event to whole complexes: those
+    // a disjoint slot tests a state of on a piece its seed's bonds do not
+    // reach.  Flipping the E(s~0) of a complex changes `E(s~1).E(s~0)`'s
+    // count at every E(s~1) of it, however far apart they sit (issue #216).
+    // A state the seed's own piece tests is within max_pattern_depth of
+    // every seed it can change, so the depth-limited recount covers it.
     any_needs_complex_expansion_ = false;
-    cx_expand_on_state_.assign(model.molecule_types.size(), 0);
+    cx_state_mask_.assign(model.molecule_types.size(), 0);
     for (int ri = 0; ri < n_rules; ++ri) {
       auto& rs = rule_states[ri];
       if (!rs.needs_complex_expansion)
@@ -5312,14 +5325,28 @@ struct Engine::Impl {
         int const end = slot_end(rule, slot);
         if (begin < 0 || end - begin <= 1 || nary_slot_connected(rule.reactant_pattern, begin, end))
           continue;
+        int const seed = slot == 0 ? rs.seed_pat_a : rs.seed_pat_b;
+        std::vector<char> seed_piece(rule.reactant_pattern.molecules.size(), 0);
+        if (seed >= begin && seed < end)
+          seed_piece = slot_bonded_to(rule.reactant_pattern, begin, end, seed);
         for (int mi = begin; mi < end; ++mi) {
           const auto& pm = rule.reactant_pattern.molecules[mi];
-          bool const by_state =
-              std::any_of(pm.components.begin(), pm.components.end(),
-                          [](const PatternComponent& pc) { return !pc.required_state.empty(); });
-          if (by_state && pm.type_index >= 0 &&
-              pm.type_index < static_cast<int>(cx_expand_on_state_.size()))
-            cx_expand_on_state_[pm.type_index] = 1;
+          if (seed_piece[mi] != 0 || pm.type_index < 0 ||
+              pm.type_index >= static_cast<int>(cx_state_mask_.size()))
+            continue;
+          const auto& mtype = model.molecule_types[pm.type_index];
+          int const n_comps = static_cast<int>(mtype.components.size());
+          for (const auto& pc : pm.components) {
+            if (pc.required_state.empty())
+              continue;
+            if (n_comps > 64) {
+              cx_state_mask_[pm.type_index] = ~uint64_t{0};
+              continue;
+            }
+            for (int ci = 0; ci < n_comps; ++ci)
+              if (pattern_component_fits(mtype, pc, ci))
+                cx_state_mask_[pm.type_index] |= uint64_t{1} << ci;
+          }
         }
       }
     }
@@ -9642,8 +9669,9 @@ struct Engine::Impl {
       // event (issue #216).  The rule changes nothing the pattern matched, so
       // any embedding fires the same reaction and the walk stops at the first
       // -- unless the other reactant sits in the same complex (possible only
-      // without -bscb), where an embedding through its molecules is rejected
-      // below and the pick has to range over all of them.
+      // without -bscb), where an embedding through its molecules would use
+      // one molecule twice: the walk then collects them all, and the draw
+      // takes the first that avoids the other reactant (below).
       bool const walk_a = rs.ctx_walk_a;
       bool const walk_b = rs.ctx_walk_b;
       bool const walk_first = pool.complex_of(mol_a) != pool.complex_of(mol_b);
@@ -9791,6 +9819,51 @@ struct Engine::Impl {
           sr_profile_.bimol_resolve_failures++;
         sr_finish(SrProfile::kPathBimol, /*outcome=*/1);
         return match;
+      }
+
+      // Both reactants in one complex, a walked slot among them: the pair is
+      // one reaction, priced once, and it fires when some embedding of the
+      // walked slot avoids the other reactant's molecules.  Lay down the
+      // first that does (the first pair, when both slots are walked); a null
+      // event only when none does.  Picking one at random and rejecting it on
+      // overlap would fire such a pair at a fraction of its rate.
+      if (!walk_first && (walk_a || walk_b)) {
+        auto avoids = [&](const std::vector<int>& emb, int pb, int pe, int ob, int oe) {
+          for (int p = pb; p < pe; ++p)
+            for (int q = ob; q < oe; ++q)
+              if (emb[p] == match.mol_ids[q])
+                return false;
+          return true;
+        };
+        // Lay down the first embedding of the walked slot [pb, pe) that
+        // avoids the molecules placed for [ob, oe).
+        auto place_avoiding = [&](const SlotInstances& si, int pb, int pe, int ob, int oe) {
+          for (int e = 0; e < static_cast<int>(si.mols.size()); ++e) {
+            if (avoids(si.mols[e], pb, pe, ob, oe)) {
+              apply_slot_embedding(pool, rule.reactant_pattern, pb, pe, si, e, match);
+              return true;
+            }
+          }
+          return false;
+        };
+        bool found = false;
+        if (walk_a && walk_b) {
+          for (int ea = 0; ea < static_cast<int>(si_a.mols.size()) && !found; ++ea) {
+            apply_slot_embedding(pool, rule.reactant_pattern, begin_a, end_a, si_a, ea, match);
+            found = place_avoiding(si_b, begin_b, end_b, begin_a, end_a);
+          }
+        } else if (walk_a) {
+          found = place_avoiding(si_a, begin_a, end_a, begin_b, end_b);
+        } else {
+          found = place_avoiding(si_b, begin_b, end_b, begin_a, end_a);
+        }
+        if (!found) {
+          match.mol_ids.clear();
+          if constexpr (kSelectReactantsProfile)
+            sr_profile_.bimol_same_mol_rejects++;
+          sr_finish(SrProfile::kPathBimol, /*outcome=*/1);
+          return match;
+        }
       }
 
       // Injectivity across the two patterns.  `mol_a != mol_b` above only
@@ -12444,14 +12517,18 @@ struct Engine::Impl {
 
       // Expand affected_mols to full complexes for rules with disjoint
       // multi-mol patterns (e.g. L(r).R(l) ring closure).  Needed when
-      // complex membership changed (bond add/remove), and when a state
-      // changed on a molecule type such a pattern constrains by state
-      // (issue #216): `E(s~1).E(s~0)` at one E reads every other E of the
-      // complex, beyond the max_pattern_depth the BFS above walks.
+      // complex membership changed (bond add/remove), and when the event
+      // changed a component cx_state_mask_ flags (issue #216):
+      // `E(s~1).E(s~0)` at one E reads every other E of the complex, beyond
+      // the max_pattern_depth the BFS above walks.
       if (any_needs_complex_expansion_ &&
           (fire_result.bond_changed || std::any_of(affected.begin(), affected.end(), [&](int mid) {
-             return mid >= 0 && mid < pool.molecule_count() &&
-                    cx_expand_on_state_[pool.molecule(mid).type_index] != 0;
+             if (mid < 0 || mid >= pool.molecule_count() ||
+                 mid >= static_cast<int>(event_mol_change_epoch.size()) ||
+                 event_mol_change_epoch[mid] != event_epoch)
+               return false;
+             uint64_t const m = cx_state_mask_[pool.molecule(mid).type_index];
+             return m == ~uint64_t{0} || (event_mol_change_mask[mid] & m) != 0;
            }))) {
         bool cx_prof_sampled = false;
         std::chrono::steady_clock::time_point cx_prof_t0;

@@ -55,6 +55,10 @@
 #   Sym_A        Sym_uni: `Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy()` on a B with
 #                two c sites, the first holding a C(s~0): the count followed
 #                the first c and missed the match through the second
+#   Cen_uni      `Kk(Y~U).Kk(Y~U) -> Kk(Y~U).Kk(Y~P)` on Kk-Xk-Xk-Kk whose
+#                Ks flip back: a disjoint pattern with a reaction center,
+#                its second K three bonds from the first.  A flip of one K
+#                left the other's count stale, and the rule ran slow
 begin model
 begin parameters
   N0     500       # substrate per catalytic channel
@@ -121,6 +125,8 @@ begin molecule types
   Cy(b,s~0~1)
   Dy(a)
   Sy()
+  Kk(x,Y~U~P)
+  Xk(k,x)
   Qy()
   Py()
 end molecule types
@@ -193,6 +199,8 @@ begin seed species
   # Sym_A, Sym_uni: 30 complexes, static
   Ay(b!1,d!4).By(a!1,c!2,c!3).Cy(b!2,s~0).Cy(b!3,s~1).Dy(a!4)   30
   Sy()                                                         S0
+  # Cen_uni: both Ks unphosphorylated
+  Kk(x!1,Y~U).Xk(k!1,x!2).Xk(x!2,k!3).Kk(x!3,Y~U)   N1
 end seed species
 begin observables
   Molecules Dot_A       Sa(x~p)
@@ -214,6 +222,7 @@ begin observables
   Molecules Piece_uni   Px()
   Molecules Sym_A       Qy()
   Molecules Sym_uni     Py()
+  Molecules Cen_uni     Kk(Y~P)
   # the dynamic catalysts themselves, so a drift in them is legible apart
   # from the rate they drive
   Species   Mixed_h     Eh(s~1).Eh(s~0)
@@ -251,6 +260,8 @@ begin reaction rules
                 Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy() + Sy() + Qy()  kh
   R_sym_uni:    Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy() -> \
                 Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy() + Py()  ksyn
+  R_cen_uni:    Kk(Y~U).Kk(Y~U) -> Kk(Y~U).Kk(Y~P)  kf
+  R_k_back:     Kk(Y~P) -> Kk(Y~U)  kf
 end reaction rules
 end model
 

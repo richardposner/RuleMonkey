@@ -968,7 +968,8 @@ add_test(
 # bng_oracle models context_dot_joined and context_dot_joined_b, whose rates
 # that suite scores against BNG2, and requires that none of their rules makes
 # a null event -- which a count left stale by an event elsewhere in the
-# complex also makes; then the issue's own model against its closed form.
+# complex also makes; then the issue's own model, and a pair in one complex
+# under -no-bscb, against their closed forms.
 add_executable(dot_context_test cpp/dot_context_test.cpp)
 target_link_libraries(dot_context_test PRIVATE rulemonkey)
 
@@ -978,6 +979,7 @@ add_test(
         ${_rulemonkey_test_dir}/bng_oracle/xml/context_dot_joined.xml
         ${_rulemonkey_test_dir}/bng_oracle/xml/context_dot_joined_b.xml
         ${_rulemonkey_test_dir}/cpp/dot_context_issue_model.xml
+        ${_rulemonkey_test_dir}/cpp/dot_context_samecx_model.xml
         ${CMAKE_CURRENT_BINARY_DIR}/dot_context_stderr.txt
 )
 

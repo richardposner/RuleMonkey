@@ -69,13 +69,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whole-complex recounts: 55 for BNG2's 78 on E-scaffold-scaffold-E whose Es
   flip, 0 for 76 where the flipping molecule is no rule's seed type, and a
   complex that lost its E(s~0) kept drawing null events. Such a slot is now
-  counted by the walk the draw uses, and a bond change in its complex, or a
-  state change on a molecule its pattern tests a state of, recounts the
-  whole complex. A rule with no such pattern runs as before, draw for draw.
-  The bng_oracle model `context_dot_joined` now scores nineteen channels
-  against BNG2's network and new model `context_dot_joined_b` two more in
-  the second slot; `dot_context_test` requires that both make no null event.
-  All fail on `main`.
+  counted by the walk the draw uses. A bond change in the complex of any
+  pattern its own bonds leave in pieces, in either slot, recounts the whole
+  complex, and so does a state change on a component a piece the seed's
+  bonds do not reach tests the state of. The same staleness hit such a
+  pattern with a reaction center: `K(Y~U).K(Y~U) -> K(Y~U).K(Y~P)` with
+  `K(Y~P) -> K(Y~U)`, on 40 K-X-X-K, held 20.7 K(Y~P) at t = 20 for BNG2's
+  26.7, and is now right too. Under `-no-bscb`, with both reactants in one
+  complex, the draw takes an embedding of the `.`-joined slot that avoids the
+  other reactant, where a random pick rejected on overlap fired the pair at
+  half its rate on a trimer holding one of each. A rule with no pattern its
+  own bonds leave in pieces runs as before, draw for draw. The bng_oracle
+  model `context_dot_joined` now scores twenty channels against BNG2's
+  network and new model `context_dot_joined_b` three in the second slot;
+  `dot_context_test` requires that both make no null event, and checks the
+  `-no-bscb` pair against its closed form. All fail on `main`.
 
 - **A rule that makes a molecule whose type declares a component more than
   once gives each such component the state and bond the product lists for it
