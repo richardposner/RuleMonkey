@@ -573,7 +573,7 @@ python3 harness/refactor_equivalence.py --mode audit \
 
 Every model runs once at seed 1 with about 200 audits spread over its
 events, and passes if the driver exits 0. A driver without the audit is
-an error, not a pass.
+an error, not a pass, and one older than the sources is refused.
 
 `--quick` skips models whose reference run takes over 5 s, timed once
 per reference and cached. `--suite` and `--models` narrow the set.

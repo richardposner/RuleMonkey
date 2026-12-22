@@ -2575,7 +2575,13 @@ template <bool On> struct RecountAuditCadence {
     return v != nullptr ? std::strtoll(v, nullptr, 10) : 0;
   }
   bool due(int64_t events) const { return every > 0 && events % every == 0; }
-  void ran() { ++audits; }
+  bool running = false;
+  void begin() {
+    ++audits;
+    running = true;
+  }
+  void end() { running = false; }
+  bool in_audit() const { return running; }
   // Lets a harness tell a run that passed the audit from one by a driver that
   // has none.
   void report() const {
@@ -2585,7 +2591,10 @@ template <bool On> struct RecountAuditCadence {
 template <> struct RecountAuditCadence<false> {
   // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
   bool due(int64_t /*events*/) const { return false; }
-  void ran() {}
+  void begin() {}
+  void end() {}
+  // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
+  bool in_audit() const { return false; }
   void report() const {}
 };
 
@@ -8136,8 +8145,9 @@ struct Engine::Impl {
     // sum of the per-mid contribs over the complex.  Either way no
     // embedding counts.  Species-type and rate-dependent observables, and
     // !use_incremental_obs models, are not in this table and take the
-    // recompute fallback below.
-    if (use_incremental_obs && obs_idx >= 0 &&
+    // recompute fallback below.  So does the recount audit: a rate it read
+    // off this table would be wrong in step with the one it checks.
+    if (!recount_audit_cadence_.in_audit() && use_incremental_obs && obs_idx >= 0 &&
         obs_idx < static_cast<int>(incr_obs_is_tracked.size()) && incr_obs_is_tracked[obs_idx] &&
         !incr_obs_is_species[obs_idx]) {
       auto& contrib = obs_mol_contrib[obs_idx];
@@ -11178,7 +11188,7 @@ struct Engine::Impl {
   // than trusted, or a missing invalidation would price the stored and the
   // fresh value alike.
   void audit_rule_state(const char* where) {
-    recount_audit_cadence_.ran();
+    recount_audit_cadence_.begin();
     double const saved_time = current_time;
     uint64_t const saved_seen_gen = eval_vars_seen_gen;
     std::vector<double> const saved_vars = eval_vars_flat;
@@ -11226,6 +11236,7 @@ struct Engine::Impl {
     cmm_fc_profile_ = saved_cmm_fc_profile;
     expr_eval_profile_ = saved_expr_profile;
     eoo_spike_prev_ = saved_eoo_prev;
+    recount_audit_cadence_.end();
   }
 
   // Does this engine price rule `ri` one instance at a time?  Three or more

@@ -328,8 +328,8 @@ def build_ref_command(ref_commit: str | None) -> str:
     return cmd + (f" --ref-commit {ref_commit}" if ref_commit else "")
 
 
-def check_new_driver_fresh(driver: str) -> None:
-    """Refuse a default new driver that is older than the sources it builds from."""
+def check_new_driver_fresh(driver: str, rebuild: str) -> None:
+    """Refuse a driver older than the sources it builds from; `rebuild` says how to renew it."""
     built = os.path.getmtime(driver)
     files = git("ls-files", "--cached", "--others", "--exclude-standard", *SOURCE_PATHS)
     stale = []
@@ -340,8 +340,7 @@ def check_new_driver_fresh(driver: str) -> None:
     if stale:
         raise SystemExit(
             f"{os.path.relpath(driver, REPO_ROOT)} is older than {len(stale)} source file(s), "
-            f"e.g. {stale[0]}.  Rebuild it:\n"
-            "  cmake --build --preset release --target rm_driver"
+            f"e.g. {stale[0]}.  Rebuild it:\n  {rebuild}"
         )
 
 
@@ -1077,8 +1076,15 @@ def main(argv=None) -> int:
             f"no driver at {new_driver}.  Build it with:\n"
             "  cmake --preset release && cmake --build --preset release --target rm_driver"
         )
-    if new_driver == os.path.abspath(DEFAULT_NEW_DRIVER):
-        check_new_driver_fresh(new_driver)
+    if args.mode == "audit":
+        # Wherever it is: an old one would pass the code it was built from.
+        check_new_driver_fresh(
+            new_driver,
+            f"cmake --build {os.path.relpath(os.path.dirname(new_driver), REPO_ROOT)} "
+            "--target rm_driver",
+        )
+    elif new_driver == os.path.abspath(DEFAULT_NEW_DRIVER):
+        check_new_driver_fresh(new_driver, "cmake --build --preset release --target rm_driver")
 
     if args.from_exact_report:
         keys = read_exact_report(args.from_exact_report)
