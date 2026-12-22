@@ -6337,7 +6337,8 @@ struct Engine::Impl {
   //     loader makes a bimolecular rule with a local rate a FunctionProduct,
   //     so that leaves three or more reactants, which it refuses.  Under
   //     --ignore-unsupported such a rule holds no propensity until an event
-  //     touches one of its molecules, and draws only null events after.
+  //     touches a molecule its first reactant matches, and draws only null
+  //     events after.
   //   - The per-complex rate cache.  This one evaluates the rate at every
   //     matching molecule.  refresh_mol_row evaluates a complex-wide rate
   //     once per complex (`local_rate_cache`), for the same value.
