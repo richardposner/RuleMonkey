@@ -471,6 +471,74 @@ std::string xml_owner(const char* kind, const std::string& id, const std::string
   return out;
 }
 
+// Refuse a molecule of a seed species that names a component its type does
+// not declare, or gives a component a state the type does not declare for it
+// (issue #209).  Seeding used to drop either without a word, so the molecule
+// was made in the component's first state, not in the one the XML gives.  A
+// name the molecule repeats more often than its type declares it is refused
+// too: the N-th `b` of the species is the N-th `b` of the type
+// (seed_component_mapping), so an extra one has no component to be.  BNG2
+// writes no such species.  `owner` names the species for the message, and
+// `mol_xml_id` the molecule.
+void check_seed_components(const MoleculeType& mtype, const SpeciesInitMol& sim,
+                           const std::string& owner, const std::string& mol_xml_id) {
+  auto const cmap = seed_component_mapping(sim, mtype);
+  for (size_t i = 0; i < sim.comp_states.size(); ++i) {
+    const auto& [cname, cstate] = sim.comp_states[i];
+    std::string why;
+    if (cmap[i] < 0) {
+      int const declared = declared_components(mtype, cname);
+      if (declared == 0) {
+        why = "has a component '";
+        why += cname;
+        why += "', which molecule type '";
+        why += mtype.name;
+        why += "' does not declare";
+      } else {
+        int written = 0;
+        for (const auto& cs : sim.comp_states)
+          if (cs.first == cname)
+            ++written;
+        why = "has ";
+        why += std::to_string(written);
+        why += " components named '";
+        why += cname;
+        why += "', but molecule type '";
+        why += mtype.name;
+        why += "' declares ";
+        why += std::to_string(declared);
+      }
+    } else if (!cstate.empty() && mtype.state_index(cmap[i], cstate) < 0) {
+      const auto& allowed = mtype.components[cmap[i]].allowed_states;
+      why = "gives component '";
+      why += cname;
+      why += "' the state '";
+      why += cstate;
+      why += "', but molecule type '";
+      why += mtype.name;
+      if (allowed.empty()) {
+        why += "' declares no states for it";
+      } else {
+        why += "' declares only ";
+        why += cname;
+        for (const auto& s : allowed) {
+          why += '~';
+          why += s;
+        }
+      }
+    }
+    if (why.empty())
+      continue;
+    std::string msg = "XML: ";
+    msg += owner;
+    msg += ": molecule '";
+    msg += mol_xml_id;
+    msg += "' ";
+    msg += why;
+    throw std::runtime_error(msg);
+  }
+}
+
 // The two ends of a <Bond> of a pattern or species, each as (molecule,
 // component), from `ids`: the XML ids of that pattern's or species' own
 // molecules (as (molecule, -1)) and components.  BNG2 names a bond's sites
@@ -2644,6 +2712,8 @@ Model load_model(const std::string& xml_path,
               sim.comp_states.emplace_back(cname, cstate);
             }
           }
+          check_seed_components(model.molecule_types[sim.type_index], sim,
+                                xml_owner("species", si.id, si.name), mol_xml_id);
           si.molecules.push_back(std::move(sim));
         }
       }
@@ -2703,10 +2773,11 @@ Model load_model(const std::string& xml_path,
           const auto& mtype = model.molecule_types[mt_idx];
           // The states a copy holds, mapped as seeding maps them
           // (seed_component_mapping).  A stated component the seed gives no
-          // state, or one the type does not declare, is seeded in its first
-          // state, as AgentPool::add_molecule leaves it (BNG2.pl writes no
-          // such seed), so that is the state the clamp holds it in.  Only a
-          // component with no states is left at -1.
+          // state is seeded in its first state, as AgentPool::add_molecule
+          // leaves it (BNG2.pl writes no such seed), so that is the state
+          // the clamp holds it in.  Only a component with no states is left
+          // at -1.  A state the type does not declare was refused above
+          // (check_seed_components, issue #209).
           int const n_comps = static_cast<int>(mtype.components.size());
           fs.required_comp_state.assign(n_comps, -1);
           for (int ci = 0; ci < n_comps; ++ci)
