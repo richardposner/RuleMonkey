@@ -8396,7 +8396,38 @@ struct Engine::Impl {
 
   // --- One (rule, molecule) row ---
 
-  // What the row of (rule `ri`, molecule `mid`) should be, worked out from the
+  // One rule as the two functions below need it, looked up once and used for
+  // every molecule of the rule.  Looking it up again for each molecule made
+  // `machine` and `ensemble` 3 to 5% slower (issue #128).  A short-lived view,
+  // never assigned, so reference members are safe.
+  // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members)
+  struct RowRule {
+    int ri;
+    const Rule& rule;
+    RuleState& rs;
+    const BindInfo& bi;
+    int seed_a;
+    int seed_b;
+    const PatternMolecule& pm_a;
+  };
+  // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
+
+  // Not for an n-ary rule, or one with no reactant molecule to seed on:
+  // neither has per-molecule rows.  The references last as long as
+  // `model.rules`, `rule_states` and `bind_infos` keep their size.
+  RowRule row_rule(int ri) {
+    const Rule& rule = model.rules[ri];
+    RuleState& rs = rule_states[ri];
+    return {ri,
+            rule,
+            rs,
+            bind_infos[ri],
+            rs.seed_pat_a,
+            rs.seed_pat_b,
+            rule.reactant_pattern.molecules[rs.seed_pat_a]};
+  }
+
+  // What the row of (rule `rr`, molecule `mid`) should be, worked out from the
   // pool as it stands: the A and B counts, the shared-component split, and
   // under a local rate law the molecule's rate on each side.  Overwrites `nd`
   // and `ndx`; an inactive molecule, or one of a type neither slot seeds on,
@@ -8406,15 +8437,16 @@ struct Engine::Impl {
   // Touches no total, no sampler and no stored row.  It does read and fill
   // `local_rate_cache` and `local_rate_cache_b`, which hold one rule's rates
   // by complex, so the caller clears them when it moves to another rule or
-  // the pool has changed.  Not for an n-ary rule, or one with no reactant
-  // molecule to seed on: neither has such a row.
-  RM_ALWAYS_INLINE void compute_mol_row(int ri, int mid, PerMolRuleData& nd, PerMolRuleAux& ndx) {
-    auto& rule = model.rules[ri];
-    auto& rs = rule_states[ri];
-    auto& bi = bind_infos[ri];
-    int const seed_a = rs.seed_pat_a;
-    int const seed_b = rs.seed_pat_b;
-    auto& pm_a = rule.reactant_pattern.molecules[seed_a];
+  // the pool has changed.
+  RM_ALWAYS_INLINE void compute_mol_row(const RowRule& rr, int mid, PerMolRuleData& nd,
+                                        PerMolRuleAux& ndx) {
+    int const ri = rr.ri;
+    auto& rule = rr.rule;
+    auto& rs = rr.rs;
+    auto& bi = rr.bi;
+    int const seed_a = rr.seed_a;
+    int const seed_b = rr.seed_b;
+    auto& pm_a = rr.pm_a;
 
     nd = PerMolRuleData{};
     ndx = PerMolRuleAux{};
@@ -8549,7 +8581,7 @@ struct Engine::Impl {
     }
   }
 
-  // Bring the stored row of (rule `ri`, molecule `mid`), and everything summed
+  // Bring the stored row of (rule `rr`, molecule `mid`), and everything summed
   // or sampled from it, in line with the pool: the totals, the Fenwick
   // samplers and the per-complex tallies.  The rule's propensity is left to
   // the caller, once every row it wants is done.  `mid` must be inside the
@@ -8558,11 +8590,12 @@ struct Engine::Impl {
   //
   // rescan_all_molecules_for_rule is the from-scratch counterpart, and the
   // comment there lists where the two differ.
-  RM_ALWAYS_INLINE void refresh_mol_row(int ri, int mid) {
-    auto& rule = model.rules[ri];
-    auto& rs = rule_states[ri];
-    int const seed_b = rs.seed_pat_b;
-    auto& pm_a = rule.reactant_pattern.molecules[rs.seed_pat_a];
+  RM_ALWAYS_INLINE void refresh_mol_row(const RowRule& rr, int mid) {
+    int const ri = rr.ri;
+    auto& rule = rr.rule;
+    auto& rs = rr.rs;
+    int const seed_b = rr.seed_b;
+    auto& pm_a = rr.pm_a;
     auto& old = rs.mol_data[mid];
 
     if constexpr (kIncrUpdateProfile) {
@@ -8604,7 +8637,7 @@ struct Engine::Impl {
 
     PerMolRuleData nd;
     PerMolRuleAux ndx;
-    compute_mol_row(ri, mid, nd, ndx);
+    compute_mol_row(rr, mid, nd, ndx);
 
     // Add new values
     rs.a_total += nd.count_a;
@@ -8948,6 +8981,7 @@ struct Engine::Impl {
               : ~uint64_t{0};
 
       // This loop only decides which rows to refresh; refresh_mol_row does one.
+      RowRule const rr = row_rule(ri);
       for (int const mid : update_set) {
         // Ensure mol_data is large enough.  The default row's
         // cache_init=false is the point here: this entry is for a molecule
@@ -9016,7 +9050,7 @@ struct Engine::Impl {
             incr_profile_.cache_uncacheable++;
         }
 
-        refresh_mol_row(ri, mid);
+        refresh_mol_row(rr, mid);
       }
       // A row refreshed or computed from anywhere else is not a sample.
       if constexpr (kIncrUpdateProfile)
