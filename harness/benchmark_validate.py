@@ -99,7 +99,8 @@ def run_one_rep(xml, t_end, n_steps, seed, timeout=DEFAULT_TIMEOUT):
         result = subprocess.run(
             [RM_DRIVER, xml, t_end, n_steps, str(seed)],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",  # a crash can leave bytes that are not UTF-8
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as e:
@@ -107,7 +108,11 @@ def run_one_rep(xml, t_end, n_steps, seed, timeout=DEFAULT_TIMEOUT):
     failure = _rep_failure.from_exit(seed, result.returncode, result.stdout, result.stderr)
     if failure:
         return failure
-    return parse_gdat(result.stdout)
+    headers, rows = parse_gdat(result.stdout)
+    failure = _rep_failure.check_trajectory(seed, rows, t_end, n_steps, result.stderr)
+    if failure:
+        return failure
+    return headers, rows
 
 
 def validate_model(model, t_end, n_steps, n_reps=1, timeout=DEFAULT_TIMEOUT):

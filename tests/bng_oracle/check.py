@@ -99,6 +99,14 @@ def run_driver(driver: str, xml: str, t_end, n_steps, seed: int, flags=()):
         if len(parts) < 2:
             continue
         rows.append([float(v) for v in parts])
+    # The comparison scores only the rows a run printed, so a run cut short
+    # (or a header and nothing else) would pass (issue #221).
+    want = int(n_steps) + 1
+    if len(rows) != want or abs(rows[-1][0] - float(t_end)) > 1e-6 * max(1.0, float(t_end)):
+        got = f"{len(rows)} rows" + (f" ending at t={rows[-1][0]:g}" if rows else "")
+        raise SystemExit(
+            f"rm_driver printed {got} on {xml} seed {seed}; expected {want} ending at t={t_end}"
+        )
     return header, rows
 
 

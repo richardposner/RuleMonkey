@@ -11,8 +11,9 @@ a segfault on the odd seeds came out PASS on the even ones.  benchmark_full
 TIMEOUT and exited 0.
 
 These tests put stand-in drivers in RM_DRIVER's place: POSIX sh scripts that
-segfault, exit 1, sleep, print a header and no rows, or replay the vendored
-NFsim mean of combo_addbond_connected as a trajectory.  The replay passes
+segfault, exit 1 or 134, sleep, print a header and no rows or a cut-short
+trajectory, or replay the vendored NFsim mean of combo_addbond_connected as
+a trajectory.  The replay passes
 the feature_coverage comparison exactly, so a run that wraps it and
 segfaults on odd seeds is a pass on the surviving reps and a failure only
 if the harness counts the crashes.  Each harness then runs end to end as CI
@@ -46,6 +47,7 @@ FC_MODEL = "combo_addbond_connected"  # NFsim is its verdict reference
 FC_XML = os.path.join(FC_SUITE, "xml", f"{FC_MODEL}.xml")
 CORPUS_MODEL = "A_plus_A"  # in tests/reference/nfsim, smoke tier
 BASIC_MODEL = "r01"  # in tests/reference/basicmodels
+ORACLE_MODEL = "arrhenius_formula"  # in tests/bng_oracle
 
 _SCRATCH = tempfile.mkdtemp(prefix="rm-rep-failures-")
 atexit.register(shutil.rmtree, _SCRATCH, ignore_errors=True)
@@ -70,14 +72,21 @@ def replay_driver() -> str:
 
 
 REPLAY = replay_driver()
-SEGV = stand_in("segv", "kill -SEGV $$")
+# ulimit -c 0: no core file in whatever directory the test runs from.
+SEGV = stand_in("segv", "ulimit -c 0\nkill -SEGV $$")
 SEGV_ODD = stand_in(
-    "segv_odd", f'if [ $(($4 % 2)) -eq 1 ]; then kill -SEGV $$; fi\nexec {shlex.quote(REPLAY)} "$@"'
+    "segv_odd",
+    "if [ $(($4 % 2)) -eq 1 ]; then ulimit -c 0; kill -SEGV $$; fi\n"
+    f'exec {shlex.quote(REPLAY)} "$@"',
 )
 EXIT1 = stand_in("exit1", 'echo "ERROR: stand-in refusal" >&2\nexit 1')
+# An abort message with bytes that are not UTF-8, and bash's status for SIGABRT.
+BAD_BYTES = stand_in("bad_bytes", "printf 'assert failed: \\377\\376\\n' >&2\nexit 134")
 # exec, so the timeout's kill reaches the process holding the pipes.
 SLEEP = stand_in("sleep", "exec sleep 30")
 HEADER_ONLY = stand_in("header_only", "printf '# time\\tA_total\\n'")
+# The first 3 of the 101 rows: a run cut short that still exits 0.
+TRUNCATED = stand_in("truncated", f'{shlex.quote(REPLAY)} "$@" | head -n 4')
 
 
 class Skip(Exception):
@@ -98,9 +107,11 @@ def needs_python_310(what: str) -> None:
     raise Skip(reason)
 
 
-def run(script: str, driver: str, *args: str) -> tuple[int, str]:
+def run(script: str, driver: str, *args: str, path: str | None = None) -> tuple[int, str]:
     """Run a harness script with `driver` as RM_DRIVER; (exit status, stdout+stderr)."""
     env = {**os.environ, "RM_DRIVER": driver}
+    if path is not None:
+        env["PATH"] = path + os.pathsep + env.get("PATH", "")
     proc = subprocess.run(
         [sys.executable, os.path.join(HARNESS, script), *args],
         capture_output=True,
@@ -170,6 +181,47 @@ def test_fc_nonzero_exit_fails_with_stderr_tail() -> None:
     assert "seed 42: exit 1; stderr: ERROR: stand-in refusal" in report, report
 
 
+def test_fc_truncated_trajectory_fails() -> None:
+    """Exit 0 with the first 3 of 101 rows.  Before the fix it scored those
+    3 rows, `tz=0.00->PASS`, exit 0; so did a driver asked for t_end 0."""
+    rc, out, report = run_fc(TRUNCATED)
+    assert "TOTAL: 0 PASS / 1 FAIL / 0 other" in out, out[-2000:]
+    assert rc == 1, (rc, out[-2000:])
+    assert "seed 42: exit 0 with 3 trajectory rows of 101" in report, report
+
+
+def test_fc_undecodable_stderr_fails_the_model_not_the_run() -> None:
+    """Bytes that are not UTF-8 on stderr: the rep is a FAIL with its exit
+    status, and the run still reaches its TOTAL line and report."""
+    rc, out, report = run_fc(BAD_BYTES)
+    assert "TOTAL: 0 PASS / 1 FAIL / 0 other" in out, out[-2000:]
+    assert rc == 1, (rc, out[-2000:])
+    assert "seed 42: exit 134; stderr: assert failed: \ufffd\ufffd" in report, report
+
+
+def test_fc_driver_named_on_path_runs() -> None:
+    """RM_DRIVER may be a bare command name found on PATH, as subprocess
+    runs it; the missing-driver check must not refuse it.  The stand-in is
+    in its own directory, not the one the harness runs in."""
+    bindir = os.path.join(_SCRATCH, "bin")
+    os.makedirs(bindir, exist_ok=True)
+    name = "rm_driver_on_path"
+    shutil.copy(REPLAY, os.path.join(bindir, name))
+    report = os.path.join(_SCRATCH, "fc_path.md")
+    rc, out = run(
+        "benchmark_feature_coverage.py",
+        name,
+        FC_MODEL,
+        "--reps",
+        "2",
+        "--output",
+        report,
+        path=bindir,
+    )
+    assert "TOTAL: 1 PASS / 0 FAIL / 0 other" in out, out[-2000:]
+    assert rc == 0, (rc, out[-2000:])
+
+
 def test_fc_missing_driver_exits_2() -> None:
     rc, out, _ = run_fc(os.path.join(_SCRATCH, "no_such_driver"))
     assert rc == 2, (rc, out[-2000:])
@@ -204,6 +256,35 @@ def test_fc_missing_reference_fails_the_run() -> None:
     assert "TOTAL: 0 PASS / 0 FAIL / 1 other" in text, text[-2000:]
     assert f"NO_REF: {FC_MODEL} (no verdict reference)" in text, text[-2000:]
     assert code == 1, (code, text[-2000:])
+
+
+def test_fc_no_models_exits_2() -> None:
+    """A run that selects no model used to print `TOTAL: 0 PASS / 0 FAIL /
+    0 other` and exit 0, which the CI step passed."""
+    import contextlib
+    import io
+
+    import benchmark_feature_coverage as fc
+
+    empty = os.path.join(_SCRATCH, "empty_suite")
+    os.makedirs(empty, exist_ok=True)
+    saved = (fc.SUITE_DIR, fc.RM_DRIVER, sys.argv)
+    fc.SUITE_DIR = empty
+    fc.RM_DRIVER = REPLAY
+    sys.argv = ["benchmark_feature_coverage.py", "--no-verify-manifest"]
+    sys.argv += ["--output", os.path.join(_SCRATCH, "none.md")]
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            fc.main()
+    except SystemExit as exc:
+        code = exc.code
+    else:
+        code = None
+    finally:
+        fc.SUITE_DIR, fc.RM_DRIVER, sys.argv = saved
+    assert code == 2, (code, err.getvalue())
+    assert "no models selected" in err.getvalue(), err.getvalue()
 
 
 def ci_feature_coverage_step() -> str:
@@ -264,7 +345,9 @@ def test_fc_rep_reports_why() -> None:
     cases = [
         (SEGV, "killed by SIGSEGV", False),
         (EXIT1, "exit 1", False),
-        (HEADER_ONLY, "exit 0 with no trajectory rows", False),
+        (HEADER_ONLY, "exit 0 with 0 trajectory rows of 101", False),
+        (TRUNCATED, "exit 0 with 3 trajectory rows of 101", False),
+        (BAD_BYTES, "exit 134", False),
         (stand_in("silent", "exit 0"), "exit 0 with no output", False),
         (os.path.join(_SCRATCH, "no_such_driver"), "could not run", False),
     ]
@@ -279,6 +362,18 @@ def test_fc_rep_reports_why() -> None:
     rep = fc_rep(SLEEP, timeout=0.5)
     assert isinstance(rep, RepFailure), rep
     assert rep.timed_out and rep.reason == "timed out after 0.5 s", rep
+
+    # Asked for t_end 100, the replay prints 101 rows up to 200.
+    import benchmark_feature_coverage as fc
+
+    saved = fc.RM_DRIVER
+    fc.RM_DRIVER = REPLAY
+    try:
+        rep = fc.run_rm_rep(FC_XML, 100, 100, 7, [], 30)
+    finally:
+        fc.RM_DRIVER = saved
+    assert isinstance(rep, RepFailure), rep
+    assert rep.reason == "exit 0 with a trajectory that ends at t=200, not 100", rep
 
     rep = fc_rep(REPLAY)
     assert not isinstance(rep, RepFailure), rep
@@ -338,6 +433,31 @@ def test_full_rep_timeout_stays_a_timeout() -> None:
     assert isinstance(rep, RepFailure) and rep.timed_out, rep
 
 
+SHORT_OR_GARBLED = [
+    (HEADER_ONLY, "exit 0 with 0 trajectory rows of 101"),
+    (TRUNCATED, "exit 0 with 3 trajectory rows of 101"),
+    (BAD_BYTES, "exit 134"),
+]
+
+
+def test_full_rep_reports_why() -> None:
+    """Before the fix a header-only rep was a TIMEOUT, a 1-row rep scored
+    `PASS (WEAK)` on its single row, and stderr that is not UTF-8 raised
+    UnicodeDecodeError out of the run."""
+    import benchmark_full as bf
+    from _rep_failure import RepFailure
+
+    saved = bf.RM_DRIVER
+    try:
+        for driver, reason in SHORT_OR_GARBLED:
+            bf.RM_DRIVER = driver
+            rep = bf.run_one_rep(FC_XML, "200", "100", 3, timeout=30)
+            assert isinstance(rep, RepFailure) and not rep.timed_out, (driver, rep)
+            assert rep.reason == reason, (driver, rep)
+    finally:
+        bf.RM_DRIVER = saved
+
+
 def test_basicmodels_crash_fails_the_run() -> None:
     needs_python_310("basicmodels.py")
     rc, out = run(
@@ -361,20 +481,74 @@ def test_validate_crash_is_a_fail_not_a_timeout() -> None:
     assert f"{CORPUS_MODEL}: seed 42: killed by SIGSEGV" in out, out[-2000:]
 
 
+def test_validate_rep_reports_why() -> None:
+    import benchmark_validate as bv
+    from _rep_failure import RepFailure
+
+    saved = bv.RM_DRIVER
+    try:
+        for driver, reason in SHORT_OR_GARBLED:
+            bv.RM_DRIVER = driver
+            rep = bv.run_one_rep(FC_XML, "200", "100", 3, timeout=30)
+            assert isinstance(rep, RepFailure) and not rep.timed_out, (driver, rep)
+            assert rep.reason == reason, (driver, rep)
+    finally:
+        bv.RM_DRIVER = saved
+
+
+def test_validate_header_only_is_a_fail() -> None:
+    """Before the fix: `no output (0 rows)`, counted as SKIP, exit 0."""
+    rc, out = run("benchmark_validate.py", HEADER_ONLY, CORPUS_MODEL)
+    assert "PASS: 0  FAIL: 1  SKIP: 0" in out, out[-2000:]
+    assert rc == 1, (rc, out[-2000:])
+    assert f"{CORPUS_MODEL}: seed 42: exit 0 with 0 trajectory rows of" in out, out[-2000:]
+
+
+def test_bng_oracle_header_only_fails() -> None:
+    """tests/bng_oracle/check.py compares the rows a run printed, so a
+    header and no rows used to be a PASS."""
+    proc = subprocess.run(
+        [
+            sys.executable,
+            os.path.join(REPO_ROOT, "tests", "bng_oracle", "check.py"),
+            "--driver",
+            HEADER_ONLY,
+            "--model",
+            ORACLE_MODEL,
+        ],
+        capture_output=True,
+        text=True,
+        cwd=_SCRATCH,
+        timeout=600,
+    )
+    out = proc.stdout + proc.stderr
+    assert proc.returncode != 0, out[-2000:]
+    assert "rm_driver printed 0 rows on" in out, out[-2000:]
+    assert "PASS" not in out, out[-2000:]
+
+
 TESTS = [
     test_fc_replay_driver_passes,
     test_fc_crash_on_odd_seeds_fails_the_model,
     test_fc_crash_on_every_seed_fails_the_model,
     test_fc_nonzero_exit_fails_with_stderr_tail,
+    test_fc_truncated_trajectory_fails,
+    test_fc_undecodable_stderr_fails_the_model_not_the_run,
+    test_fc_driver_named_on_path_runs,
     test_fc_missing_driver_exits_2,
     test_fc_missing_reference_fails_the_run,
+    test_fc_no_models_exits_2,
     test_ci_step_fails_on_the_runner_exit_status,
     test_fc_rep_reports_why,
     test_fc_untested_models_fail_the_run,
     test_full_crash_is_a_fail_not_a_timeout,
     test_full_rep_timeout_stays_a_timeout,
+    test_full_rep_reports_why,
     test_basicmodels_crash_fails_the_run,
     test_validate_crash_is_a_fail_not_a_timeout,
+    test_validate_rep_reports_why,
+    test_validate_header_only_is_a_fail,
+    test_bng_oracle_header_only_fails,
 ]
 
 

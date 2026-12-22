@@ -38,8 +38,8 @@ Usage:
 Tier membership is defined inline in the SMOKE_MODELS / GUARD_MODELS
 lists below — those are the canonical source.
 
-A model whose RM rep crashed, exited nonzero or printed no trajectory is a
-FAIL, with the seed and the reason on its row; one whose rep ran out of time
+A model whose RM rep crashed, exited nonzero or printed less than the
+trajectory it was asked for is a FAIL, with the seed and the reason on its row; one whose rep ran out of time
 is a TIMEOUT.  The run exits 1 when any model FAILed, 0 otherwise.
 """
 
@@ -435,7 +435,8 @@ def run_one_rep(xml, t_end, n_steps, seed, timeout=None, rm_flags=None):
     Returns (headers, rows, stderr_text, wall_s), or a RepFailure saying why
     the rep produced no trajectory.  main() counts a model with a timed-out
     rep as TIMEOUT and one with any other failed rep (a signal, a nonzero
-    exit, no output) as FAIL; it used to count both as TIMEOUT (issue #221).
+    exit, no output or a short trajectory) as FAIL; it used to count both as
+    TIMEOUT (issue #221).
     Anything outside the narrow list below is left to propagate so genuine
     bugs are visible.
     """
@@ -448,7 +449,15 @@ def run_one_rep(xml, t_end, n_steps, seed, timeout=None, rm_flags=None):
     # engine for embedder-friendly silence; re-enabled here.
     env = {**os.environ, "RM_PRINT_TIMING": "1"}
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+        # errors="replace": a crash can leave bytes that are not UTF-8.
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            env=env,
+        )
     except subprocess.TimeoutExpired as e:
         return _rep_failure.from_timeout(seed, timeout, e.stderr)
     except OSError as e:
@@ -461,8 +470,9 @@ def run_one_rep(xml, t_end, n_steps, seed, timeout=None, rm_flags=None):
         headers, rows = parse_gdat(result.stdout)
     except ValueError as e:
         return RepFailure(seed, f"unparseable output: {e}", _rep_failure.tail(result.stderr))
-    if not rows:
-        return RepFailure(seed, "exit 0 with no trajectory rows", _rep_failure.tail(result.stderr))
+    failure = _rep_failure.check_trajectory(seed, rows, t_end, n_steps, result.stderr)
+    if failure:
+        return failure
     return (headers, rows, result.stderr, wall_s)
 
 

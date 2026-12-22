@@ -48,9 +48,10 @@ Usage:
 Exit status:
   0  every model PASSed (or was skipped on request)
   1  a model FAILed -- the comparison or an invariant failed, or an RM rep
-     crashed, exited nonzero, timed out or printed no trajectory -- or went
-     untested: ERROR (no XML) or NO_REF (no verdict reference)
-  2  no rm_driver, or the reference tree does not match its MANIFEST.tsv
+     crashed, exited nonzero, timed out or printed less than the trajectory
+     it was asked for -- or went untested: ERROR (no XML) or NO_REF (no verdict reference)
+  2  no rm_driver, no models selected, or the reference tree does not match
+     its MANIFEST.tsv
 """
 
 import argparse
@@ -911,8 +912,8 @@ def run_rm_rep(xml_path, t_end, n_steps, seed, rm_flags=None, timeout=30):
 
     Returns (headers, rows, stderr, wall_s), or a RepFailure saying why the
     rep produced no trajectory: a signal, a nonzero exit, the timeout, or
-    output with no data rows.  The caller fails the model on any of these
-    (issue #221).
+    output that is not the n_steps + 1 rows up to t_end it was asked for.
+    The caller fails the model on any of these (issue #221).
     """
     cmd = [RM_DRIVER, xml_path, str(t_end), str(n_steps), str(seed)]
     if rm_flags:
@@ -923,7 +924,16 @@ def run_rm_rep(xml_path, t_end, n_steps, seed, rm_flags=None, timeout=30):
     env = {**os.environ, "RM_PRINT_TIMING": "1"}
     t0 = time.monotonic()
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+        # A crash can leave bytes that are not UTF-8 on stderr; decoding
+        # them strictly would end the whole run on this one rep.
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            env=env,
+        )
     except subprocess.TimeoutExpired as e:
         return _rep_failure.from_timeout(seed, timeout, e.stderr)
     except OSError as e:
@@ -933,8 +943,9 @@ def run_rm_rep(xml_path, t_end, n_steps, seed, rm_flags=None, timeout=30):
     if failure:
         return failure
     headers, rows = parse_gdat(result.stdout)
-    if not rows:
-        return RepFailure(seed, "exit 0 with no trajectory rows", _rep_failure.tail(result.stderr))
+    failure = _rep_failure.check_trajectory(seed, rows, t_end, n_steps, result.stderr)
+    if failure:
+        return failure
     return (headers, rows, result.stderr, wall_s)
 
 
@@ -1543,12 +1554,17 @@ def main():
         models = all_models
 
     # Without a driver every rep would fail; say so once instead.
-    if not args.generate_refs and not (os.path.isfile(RM_DRIVER) and os.access(RM_DRIVER, os.X_OK)):
+    if not args.generate_refs and shutil.which(RM_DRIVER) is None:
         print(
             f"ERROR: no executable rm_driver at {RM_DRIVER}.  Build it with "
             "`cmake --build --preset release`, or set RM_DRIVER.",
             file=sys.stderr,
         )
+        sys.exit(2)
+
+    # A run over no models would print TOTAL: 0 PASS / 0 FAIL and pass.
+    if not models:
+        print(f"ERROR: no models selected under {SUITE_DIR}", file=sys.stderr)
         sys.exit(2)
 
     mode = "full (NFsim+ODE+SSA)" if args.full else "fast (NFsim only)"

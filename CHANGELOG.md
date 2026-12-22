@@ -70,15 +70,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   segfaulted on the odd seeds gave PASS from the 5 even ones. Any failed rep
   now fails its model, with the seed, the signal or exit status and the
   tail of stderr in the console and the report. A model the run could not
-  test (no XML, `NO_REF`) makes it exit 1 too, and so does a missing
-  `rm_driver` (exit 2). The CI step had piped the runner into `tee` under a
-  shell without `pipefail`, so it never saw the exit status; it now fails
-  on it as well as on the FAIL count. `benchmark_full.py` (and
+  test (no XML, `NO_REF`) makes it exit 1 too; a missing `rm_driver` or a
+  run that selects no model exits 2. The CI step had piped the runner into
+  `tee` under a shell without `pipefail`, so it never saw the exit status;
+  it now fails on it as well as on the FAIL count. `benchmark_full.py` (and
   `basicmodels.py` through it) and `benchmark_validate.py` had filed a
   crashed rep as a TIMEOUT and exited 0; a crash is now a FAIL and those
-  runs exit 1 on any FAIL. `tests/harness/test_rep_failures.py` (ctest
+  runs exit 1 on any FAIL. A rep that exits 0 with fewer than `n_steps + 1`
+  rows, or with rows that stop short of `t_end`, is a failed rep in all
+  three and in `tests/bng_oracle/check.py`: they scored only the rows a run
+  printed, so a driver that printed the header alone passed, and one asked
+  for `t_end` 0 passed all 90 feature_coverage models. Stderr that is not
+  UTF-8 is decoded with replacement; it used to raise `UnicodeDecodeError`
+  and end the run. `tests/harness/test_rep_failures.py` (ctest
   `rep_failures_test`) runs each harness with stand-in drivers that
-  segfault, exit 1, hang or print no rows.
+  segfault, exit 1 or 134, hang, or print no rows or a cut-short trajectory.
 - **A seed species with a component or a state its molecule type does not
   declare is refused at load (issue #209).** Seeding dropped a component it
   could not find on the molecule type, and a state the component does not

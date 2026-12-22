@@ -63,6 +63,28 @@ def from_exit(seed: int, returncode: int, stdout: str, stderr: str) -> RepFailur
     return None
 
 
+def check_trajectory(
+    seed: int, rows: list[list[float]], t_end, n_steps, stderr: str = ""
+) -> RepFailure | None:
+    """None if `rows` is the whole trajectory rm_driver was asked for.
+
+    rm_driver prints n_steps + 1 rows from t = 0 to t_end (the harnesses pass
+    no --t-start).  The comparisons match RM's rows to the reference by time
+    and score only the times both have, so a run cut short, or one asked for
+    a shorter t_end, used to be scored on its first rows and pass.
+    """
+    want = int(n_steps) + 1
+    t_end = float(t_end)
+    if len(rows) != want:
+        return RepFailure(seed, f"exit 0 with {len(rows)} trajectory rows of {want}", tail(stderr))
+    last = rows[-1][0]
+    if abs(last - t_end) > 1e-6 * max(1.0, abs(t_end)):
+        return RepFailure(
+            seed, f"exit 0 with a trajectory that ends at t={last:g}, not {t_end:g}", tail(stderr)
+        )
+    return None
+
+
 def from_timeout(seed: int, timeout: float, stderr: str | bytes | None) -> RepFailure:
     return RepFailure(seed, f"timed out after {timeout:g} s", tail(stderr), timed_out=True)
 
