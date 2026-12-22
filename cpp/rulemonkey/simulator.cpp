@@ -2907,6 +2907,16 @@ Model load_model(const std::string& xml_path,
           auto rel = opt_attr(pn, "relation");
           auto qty = opt_attr(pn, "quantity");
           if (obs.type == "Species") {
+            // The five relations BNGL writes (`=` comes as `==`).  Any
+            // other would count nothing at all, so it is refused.
+            if (!rel.empty() && rel != "==" && rel != "<" && rel != "<=" && rel != ">" &&
+                rel != ">=") {
+              std::string msg = "XML: " + owner;
+              msg += ": unknown quantity relation '";
+              msg += rel;
+              msg += '\'';
+              throw std::runtime_error(msg);
+            }
             if (!rel.empty())
               pat.relation = rel;
             if (!qty.empty())

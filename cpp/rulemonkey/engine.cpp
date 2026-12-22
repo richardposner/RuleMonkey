@@ -7875,10 +7875,9 @@ struct Engine::Impl {
         }
       }
       obs_dirty_cx[oi].clear();
-      // Every flushed obs is re-settled, dirty complexes or not: a complex
-      // made, deleted, joined or split moves the count of complexes a
-      // zero-passing pattern does not match without dirtying any complex
-      // it does.
+      // Settled from the tables rather than moved by the deltas above: the
+      // zero-match term follows the pool's complex count, which an event
+      // that makes, deletes, joins or splits complexes moves as well.
       obs_values[oi] = species_tracked_value(oi);
     }
 

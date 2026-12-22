@@ -20,14 +20,24 @@
 //     a rate law reads) -- and, at the end of each run, the pool's own
 //     complex count and a from-scratch walk.
 //
-// Every assertion is exact: each compares integer counts in one state of
-// the pool, so no trajectory statistics are involved.
+//   * a rule whose rate law reads such an observable and is the only rule
+//     that can fire at t=0, so its first event comes at the rate the
+//     tracker seeds at session build;
+//   * a relation BNGL cannot write is refused at load.
+//
+// Every assertion but one is exact: each compares integer counts in one
+// state of the pool.  The one statistical check, the seeded rate, is a
+// mean over 4000 fixed seeds held to 5 standard errors of a closed form.
 
 #include "rulemonkey/simulator.hpp"
 
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -237,24 +247,95 @@ void test_count_identities(const std::string& xml) {
     check(get(last, "Z_n") > 0 && get(last, "Z2_n") > 0 && get(last, "S_n") > 0 &&
               get(last, "D_n") < 100 && get(last, "AB") < 200,
           s + ": every channel should have fired by t=100");
+    // The three local-function arms fire at k times a local observable of
+    // the tagged Pm, Po or Qc that is 1 for every one of them (no Pm is
+    // bound; none is or holds an X), so each loses about 63 of its 100 by
+    // t=100.  Po is not of X's type, and its count of 0 still passes X()<1.
+    for (const char* name : {"Pm0", "Po0", "Qc0"})
+      check(get(last, name) < 100, s + ": " + name + " should have fallen from 100 by t=100 (got " +
+                                       num(get(last, name)) + ")");
     expect_walk_agrees(sim, last, s);
   }
+}
+
+// species_zero_seed_model: there is no R, so NoR R()<1 is every complex --
+// the 10 L and each Z made so far -- and Z is made at kz*NoR.  No event has
+// settled NoR before the first Z, so the first comes at the rate the tracker
+// seeded at session build, 1.  10 + Z is a pure-birth process at kz = 0.1
+// per complex: at t = 0.5, Z has mean 10(e^0.05 - 1) = 0.5127 and variance
+// 10 e^0.05 (e^0.05 - 1) = 0.5390.  A seed that left out the zero term
+// would start the rule at rate 0, and no Z would ever be made.
+void test_seeded_rate(const std::string& xml) {
+  rulemonkey::RuleMonkeySimulator sim(xml);
+  int const n_runs = 4000;
+  double const t_end = 0.5;
+  double sum = 0;
+  for (int seed = 1; seed <= n_runs; ++seed) {
+    auto r = sim.run(rulemonkey::TimeSpec{0.0, t_end, 2}, static_cast<std::uint64_t>(seed));
+    for (size_t row = 0; row < r.n_times(); ++row) {
+      auto v = row_values(r, row);
+      double const z = get(v, "Z_n");
+      check(get(v, "NoR") == 10 + z, "seed run " + std::to_string(seed) + " t=" + num(r.time[row]) +
+                                         ": NoR should be 10 + Z = " + num(10 + z) + " (got " +
+                                         num(get(v, "NoR")) + ")");
+    }
+    sum += get(row_values(r, r.n_times() - 1), "Z_n");
+  }
+  double const mean = sum / n_runs;
+  double const want = 10 * std::expm1(0.1 * t_end);
+  double const se = std::sqrt(10 * std::exp(0.1 * t_end) * std::expm1(0.1 * t_end) / n_runs);
+  check(std::fabs(mean - want) < 5 * se,
+        "seeded rate: mean Z at t=" + num(t_end) + " over " + std::to_string(n_runs) +
+            " runs should be " + num(want) + " +/- " + num(5 * se) + " (got " + num(mean) + ")");
+}
+
+// A relation BNGL cannot write would count nothing: `!=` is known to BNG2's
+// Observable::match, but its BNGL parser rejects it.  It is refused at load.
+void test_unknown_relation(const std::string& static_xml, const std::string& scratch) {
+  std::ifstream const in(static_xml);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  std::string text = buf.str();
+  std::string const from = R"(relation="==" quantity="0")";
+  auto const at = text.find(from);
+  check(at != std::string::npos, "the static model should hold an R()==0 pattern");
+  if (at == std::string::npos)
+    return;
+  text.replace(at, from.size(), R"(relation="!=" quantity="0")");
+  std::string const path = scratch + ".unknown_relation.xml";
+  {
+    std::ofstream out(path);
+    out << text;
+  }
+  std::string what;
+  try {
+    rulemonkey::RuleMonkeySimulator sim(path);
+    sim.initialize(1);
+  } catch (const std::exception& e) {
+    what = e.what();
+  }
+  std::remove(path.c_str());
+  check(what.find("unknown quantity relation '!='") != std::string::npos &&
+            what.find("eq0") != std::string::npos,
+        "a `!=` relation on eq0 should be refused at load, naming it (got: \"" + what + "\")");
 }
 
 } // namespace
 
 int main(int argc, char* argv[]) {
-  if (argc < 5) {
+  if (argc < 6) {
     std::fprintf(stderr,
-                 "usage: %s <species_zero_static_model.xml> <species_zero_bind.xml> "
-                 "<species_zero_count.xml> <scratch state path>\n",
+                 "usage: %s <species_zero_static_model.xml> <species_zero_seed_model.xml> "
+                 "<species_zero_bind.xml> <species_zero_count.xml> <scratch state path>\n",
                  argv[0]);
     return 2;
   }
   try {
-    test_static_model(argv[1], argv[4]);
-    test_bind_identities(argv[2]);
-    test_count_identities(argv[3]);
+    test_static_model(argv[1], argv[5]);
+    test_unknown_relation(argv[1], argv[5]);
+    test_seeded_rate(argv[2]);
+    test_bind_identities(argv[3]);
+    test_count_identities(argv[4]);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "ERROR: %s\n", e.what());
     return 2;

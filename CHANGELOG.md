@@ -51,13 +51,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fired. The sample-time walk, the incremental tracker and a local function
   read through a complex tag now apply the relation to a count of zero, and
   the first two add the complexes they never visit (those with no molecule
-  of the pattern's type) from the pool's complex count. A local function
-  read through a molecule tag counts 0 at a molecule of another type, as
-  BNG2 does. And the loader drops the relation on a Molecules observable,
-  which BNG2 never reads there: `Molecules M {MatchOnce}R()<2` read 50 for
-  BNG2's 60. Models without such observables run byte-identical. New test
-  `species_zero_count_test` and BNG2-oracle models `species_zero_count` and
-  `species_zero_bind`; all fail on `main`.
+  of the pattern's type) from the pool's complex count; the tracker's value
+  at session build, which sets the first propensities, includes them too. A
+  local function read through a molecule tag counts 0 at a molecule of
+  another type, as BNG2 does. A relation other than the five BNGL writes is
+  refused at load rather than counting nothing. Models without such
+  observables run byte-identical. New test `species_zero_count_test` and
+  BNG2-oracle models `species_zero_count` and `species_zero_bind`; all fail
+  on `main`.
+
+- **A Molecules observable ignores a quantity relation, as BNG2 does (issue
+  #218).** BNG2 writes the relation of `Molecules M {MatchOnce}R()<2` into
+  the XML but its Observable::match never reads it on a Molecules pattern,
+  so M counts every species with an R. RuleMonkey applied it as on a
+  Species pattern: on the issue's static pool M read 50 for BNG2's 60. The
+  loader now drops the relation on a Molecules observable. No XML in the
+  test corpora has one. Pinned by `MoR` in `species_zero_count_test` and the
+  `species_zero_count` oracle model.
 
 - **A seed species with a component or a state its molecule type does not
   declare is refused at load (issue #209).** Seeding dropped a component it
