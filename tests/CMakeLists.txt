@@ -1528,4 +1528,18 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/harness/event_trace_width.py --self-test
     )
     set_tests_properties(event_trace_width_selftest PROPERTIES TIMEOUT 60)
+
+    # A crashing rm_driver fails the parity harnesses (issue #221): the
+    # feature_coverage CI gate used to drop a rep that segfaulted, exited
+    # nonzero or timed out and pass the model on the reps left, or call a
+    # model with none left "other" and exit 0; benchmark_full, basicmodels
+    # and benchmark_validate filed the crash as a TIMEOUT.  Stand-in sh
+    # drivers in RM_DRIVER's place, so no rm_driver and POSIX only.
+    if(NOT WIN32)
+        add_test(
+            NAME rep_failures_test
+            COMMAND ${Python3_EXECUTABLE} ${_rulemonkey_test_dir}/harness/test_rep_failures.py
+        )
+        set_tests_properties(rep_failures_test PROPERTIES TIMEOUT 300)
+    endif()
 endif()

@@ -61,6 +61,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks every complex of a run against BNG2's network on twelve such rules;
   on main it ends with the two-bond error.
 
+- **The feature_coverage CI gate fails when `rm_driver` crashes (issue
+  #221).** The runner dropped an RM rep that died on a signal, exited
+  nonzero or timed out, and scored the model on the reps left; a model
+  with none left was `ERROR`, counted as "other", and neither the exit
+  status nor the CI step looked at that. A driver that segfaulted on every
+  seed of a model gave `TOTAL: 0 PASS / 0 FAIL / 1 other`, exit 0; one that
+  segfaulted on the odd seeds gave PASS from the 5 even ones. Any failed rep
+  now fails its model, with the seed, the signal or exit status and the
+  tail of stderr in the console and the report. A model the run could not
+  test (no XML, `NO_REF`) makes it exit 1 too, and so does a missing
+  `rm_driver` (exit 2). The CI step had piped the runner into `tee` under a
+  shell without `pipefail`, so it never saw the exit status; it now fails
+  on it as well as on the FAIL count. `benchmark_full.py` (and
+  `basicmodels.py` through it) and `benchmark_validate.py` had filed a
+  crashed rep as a TIMEOUT and exited 0; a crash is now a FAIL and those
+  runs exit 1 on any FAIL. `tests/harness/test_rep_failures.py` (ctest
+  `rep_failures_test`) runs each harness with stand-in drivers that
+  segfault, exit 1, hang or print no rows.
 - **A seed species with a component or a state its molecule type does not
   declare is refused at load (issue #209).** Seeding dropped a component it
   could not find on the molecule type, and a state the component does not

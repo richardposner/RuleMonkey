@@ -37,6 +37,10 @@ Usage:
 
 Tier membership is defined inline in the SMOKE_MODELS / GUARD_MODELS
 lists below — those are the canonical source.
+
+A model whose RM rep crashed, exited nonzero or printed no trajectory is a
+FAIL, with the seed and the reason on its row; one whose rep ran out of time
+is a TIMEOUT.  The run exits 1 when any model FAILed, 0 otherwise.
 """
 
 import bisect
@@ -49,6 +53,9 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+import _rep_failure
+from _rep_failure import RepFailure
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
@@ -423,40 +430,40 @@ def parse_timing(stderr_text):
 
 
 def run_one_rep(xml, t_end, n_steps, seed, timeout=None, rm_flags=None):
-    """Run a single RM rep. Returns (headers, rows, stderr_text, wall_s) or None.
+    """Run a single RM rep.
 
-    None signals a terminal problem for this rep (timeout, driver crash,
-    missing binary, or unparseable output). Anything outside the narrow
-    list below is left to propagate so genuine bugs are visible rather
-    than silently counted as a timeout.
+    Returns (headers, rows, stderr_text, wall_s), or a RepFailure saying why
+    the rep produced no trajectory.  main() counts a model with a timed-out
+    rep as TIMEOUT and one with any other failed rep (a signal, a nonzero
+    exit, no output) as FAIL; it used to count both as TIMEOUT (issue #221).
+    Anything outside the narrow list below is left to propagate so genuine
+    bugs are visible.
     """
     t0 = time.monotonic()
+    cmd = [RM_DRIVER, xml, t_end, n_steps, str(seed)]
+    if rm_flags:
+        cmd.extend(rm_flags)
+    # Opt into the per-run [RM timing] / [RM per-rule] stderr blocks so
+    # parse_timing() can extract events / total_s.  Off by default in the
+    # engine for embedder-friendly silence; re-enabled here.
+    env = {**os.environ, "RM_PRINT_TIMING": "1"}
     try:
-        cmd = [RM_DRIVER, xml, t_end, n_steps, str(seed)]
-        if rm_flags:
-            cmd.extend(rm_flags)
-        # Opt into the per-run [RM timing] / [RM per-rule] stderr blocks so
-        # parse_timing() can extract events / total_s.  Off by default in the
-        # engine for embedder-friendly silence; re-enabled here.
-        env = {**os.environ, "RM_PRINT_TIMING": "1"}
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
-        wall_s = time.monotonic() - t0
-        if result.returncode != 0 or not result.stdout.strip():
-            print(
-                f"  [run_one_rep] {os.path.basename(xml)} seed={seed} rc={result.returncode}",
-                file=sys.stderr,
-            )
-            return None
+    except subprocess.TimeoutExpired as e:
+        return _rep_failure.from_timeout(seed, timeout, e.stderr)
+    except OSError as e:
+        return RepFailure(seed, f"could not run {RM_DRIVER}: {e}")
+    wall_s = time.monotonic() - t0
+    failure = _rep_failure.from_exit(seed, result.returncode, result.stdout, result.stderr)
+    if failure:
+        return failure
+    try:
         headers, rows = parse_gdat(result.stdout)
-        return (headers, rows, result.stderr, wall_s)
-    except subprocess.TimeoutExpired:
-        return None
-    except (FileNotFoundError, ValueError) as e:
-        print(
-            f"  [run_one_rep] {os.path.basename(xml)} seed={seed} {type(e).__name__}: {e}",
-            file=sys.stderr,
-        )
-        return None
+    except ValueError as e:
+        return RepFailure(seed, f"unparseable output: {e}", _rep_failure.tail(result.stderr))
+    if not rows:
+        return RepFailure(seed, "exit 0 with no trajectory rows", _rep_failure.tail(result.stderr))
+    return (headers, rows, result.stderr, wall_s)
 
 
 # ---------------------------------------------------------------------------
@@ -808,6 +815,9 @@ MD_ROW = "| {model} | {nfsim_s} | {rm_s} | {events} | {evs} | {sel} | {fire} | {
 MD_TIMEOUT_ROW = (
     "| {model} | {nfsim_s} | TIMEOUT | — | — | — | — | — | — | — | — | — | — | — | TIMEOUT |\n"
 )
+MD_REP_FAILED_ROW = (
+    "| {model} | {nfsim_s} | — | — | — | — | — | — | — | — | — | — | — | {why} | FAIL |\n"
+)
 MD_ERROR_ROW = (
     "| {model} | {nfsim_s} | ERROR | — | — | — | — | — | — | — | — | — | — | — | ERROR |\n"
 )
@@ -996,7 +1006,7 @@ def main():
         # downstream stats are deterministic across runs.
         workers = max(1, min(model_reps, MAX_PARALLEL_REPS))
         rep_results = [None] * model_reps
-        timed_out = False
+        failures = []
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {
                 pool.submit(
@@ -1007,8 +1017,8 @@ def main():
             for fut in as_completed(futures):
                 rep_idx = futures[fut]
                 result = fut.result()
-                if result is None:
-                    timed_out = True
+                if isinstance(result, RepFailure):
+                    failures.append(result)
                     continue
                 rep_results[rep_idx] = result
 
@@ -1016,7 +1026,30 @@ def main():
         wall_times = [r[3] for r in all_reps]
         timing_info = parse_timing(all_reps[0][2]) if all_reps else None
 
-        if timed_out or len(all_reps) == 0:
+        # A rep that crashed, exited nonzero or printed nothing fails the
+        # model; it is not a slow model and not a TIMEOUT (issue #221).
+        crashes = sorted((f for f in failures if not f.timed_out), key=lambda f: f.seed)
+        if crashes:
+            n_fail += 1
+            first = f"seed {crashes[0].seed}: {crashes[0].reason}"
+            with open(output_path, "a") as f:
+                f.write(
+                    MD_REP_FAILED_ROW.format(
+                        model=model,
+                        nfsim_s=fmt(nfsim_s),
+                        why=f"{len(crashes)}/{model_reps} reps failed, {first}",
+                    )
+                )
+            print(
+                f"{model:<45s} {fmt(nfsim_s):>7s} {'crash':>7s} {'':>8s} {'':>7s} {'':>6s} "
+                f"{'':>5s} {'FAIL':<8s} {_rep_failure.summarize(crashes, model_reps)}"
+            )
+            for c in crashes:
+                print(f"    {c}", file=sys.stderr)
+            sys.stdout.flush()
+            continue
+
+        if failures or not all_reps:
             n_timeout += 1
             nf_str = fmt(nfsim_s)
             with open(output_path, "a") as f:
@@ -1115,6 +1148,10 @@ def main():
 
         manifest_path = ref_manifest.write_manifest(REF_DIR)
         print(f"Reference manifest written to: {manifest_path}")
+
+    # FAIL counts the models whose reps crashed as well as those that
+    # disagreed with the reference.  TIMEOUT and SKIP do not fail the run.
+    sys.exit(1 if n_fail else 0)
 
 
 if __name__ == "__main__":

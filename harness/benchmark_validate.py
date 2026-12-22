@@ -21,6 +21,9 @@ import os
 import subprocess
 import sys
 
+import _rep_failure
+from _rep_failure import RepFailure
+
 DEFAULT_TIMEOUT = 45
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
@@ -86,7 +89,12 @@ def load_sim_params():
 
 
 def run_one_rep(xml, t_end, n_steps, seed, timeout=DEFAULT_TIMEOUT):
-    """Run a single RM simulation, return (headers, rows) or None."""
+    """Run a single RM simulation.
+
+    Returns (headers, rows), or a RepFailure saying why there is no
+    trajectory.  main() reports a timed-out rep as TIMEOUT and any other
+    failed rep as a FAIL of its model (issue #221).
+    """
     try:
         result = subprocess.run(
             [RM_DRIVER, xml, t_end, n_steps, str(seed)],
@@ -94,10 +102,11 @@ def run_one_rep(xml, t_end, n_steps, seed, timeout=DEFAULT_TIMEOUT):
             text=True,
             timeout=timeout,
         )
-        if result.returncode != 0 or not result.stdout.strip():
-            return None
-    except subprocess.TimeoutExpired:
-        return None
+    except subprocess.TimeoutExpired as e:
+        return _rep_failure.from_timeout(seed, timeout, e.stderr)
+    failure = _rep_failure.from_exit(seed, result.returncode, result.stdout, result.stderr)
+    if failure:
+        return failure
     return parse_gdat(result.stdout)
 
 
@@ -114,15 +123,15 @@ def validate_model(model, t_end, n_steps, n_reps=1, timeout=DEFAULT_TIMEOUT):
     if n_reps <= 1:
         # Single rep (original behavior)
         parsed = run_one_rep(xml, t_end, n_steps, 42, timeout)
-        if parsed is None:
-            return None, "TIMEOUT"
+        if isinstance(parsed, RepFailure):
+            return None, parsed
         rm_headers, rm_rows = parsed
     else:
         # First, time a single rep to decide parallel vs sequential
         seeds = list(range(42, 42 + n_reps))
         first = run_one_rep(xml, t_end, n_steps, seeds[0], timeout)
-        if first is None:
-            return None, "TIMEOUT"
+        if isinstance(first, RepFailure):
+            return None, first
         rm_headers = first[0]
         all_rows = [first[1]]
 
@@ -134,8 +143,8 @@ def validate_model(model, t_end, n_steps, n_reps=1, timeout=DEFAULT_TIMEOUT):
         t0 = time.monotonic()
         probe = run_one_rep(xml, t_end, n_steps, seeds[1], timeout)
         solo_time = time.monotonic() - t0
-        if probe is None:
-            return None, "TIMEOUT"
+        if isinstance(probe, RepFailure):
+            return None, probe
         all_rows.append(probe[1])
         remaining = seeds[2:]
 
@@ -151,14 +160,14 @@ def validate_model(model, t_end, n_steps, n_reps=1, timeout=DEFAULT_TIMEOUT):
                     }
                     for fut in concurrent.futures.as_completed(futures):
                         parsed = fut.result()
-                        if parsed is None:
-                            return None, "TIMEOUT"
+                        if isinstance(parsed, RepFailure):
+                            return None, parsed
                         all_rows.append(parsed[1])
             else:
                 for s in remaining:
                     parsed = run_one_rep(xml, t_end, n_steps, s, timeout)
-                    if parsed is None:
-                        return None, "TIMEOUT"
+                    if isinstance(parsed, RepFailure):
+                        return None, parsed
                     all_rows.append(parsed[1])
 
         # Average across reps (element-wise, including time column)
@@ -259,6 +268,7 @@ def main():
 
     n_pass = n_fail = n_skip = 0
     fails = []
+    crashes = []
 
     for model in models:
         if model not in sim_params:
@@ -270,8 +280,16 @@ def main():
         model_timeout = model_timeouts.get(model, DEFAULT_TIMEOUT)
         obs_results, status = validate_model(model, t_end, n_steps, n_reps, model_timeout)
 
+        if isinstance(status, RepFailure) and not status.timed_out:
+            # A rep that crashed, exited nonzero or printed nothing fails
+            # the model (issue #221).
+            print(f"{model:<50s} {'':>8s} {'':.<25s} {'FAIL':<8s} {status}")
+            n_fail += 1
+            crashes.append((model, status))
+            continue
         if obs_results is None:
-            print(f"{model:<50s} {'':>8s} {'':.<25s} {status:<8s}")
+            label = "TIMEOUT" if isinstance(status, RepFailure) else status
+            print(f"{model:<50s} {'':>8s} {'':.<25s} {label:<8s}")
             n_skip += 1
             continue
 
@@ -293,10 +311,13 @@ def main():
 
     print("-" * 100)
     print(f"PASS: {n_pass}  FAIL: {n_fail}  SKIP: {n_skip}")
-    if fails:
+    if fails or crashes:
         print("\nFailed models:")
         for m, z, obs in fails:
             print(f"  {m}: max_z={z:.2f} on {obs}")
+        for m, failure in crashes:
+            print(f"  {m}: {failure}")
+    sys.exit(1 if n_fail else 0)
 
 
 if __name__ == "__main__":
