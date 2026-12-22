@@ -11,8 +11,9 @@
 //     one's cycle count is bonds - molecules + 1;
 //   * the per-type lists and the live count hold exactly the live molecules;
 //   * cx_moves_ names every molecule born, deleted or put in another
-//     complex, cxs_died_ every complex id that is gone, and cxs_dirty_ every
-//     complex that lived through the edit and changed, and no dead one;
+//     complex, cxs_died_ every complex id that is gone, cxs_dirty_ every
+//     complex that lived through the edit and changed, and no dead one, and
+//     cx_edits_ every complex that changed or is new;
 //   * a new complex has an id no complex had before;
 //   * write_state and read_state give the same pool back.  Every kReloadEvery
 //     edits the run goes on from the pool that was read back, since a free
@@ -246,15 +247,17 @@ Snapshot take_snapshot(const AgentPool& pool, const Graph& g) {
   return s;
 }
 
-// Drains cx_moves_ and cxs_died_.  Returns what they, or cxs_dirty_, got wrong
-// between the two snapshots, or "" if nothing.  `newest` is the highest
-// complex id seen so far.
+// Drains cx_moves_, cxs_died_ and cx_edits_.  Returns what they, or
+// cxs_dirty_, got wrong between the two snapshots, or "" if nothing.  `newest`
+// is the highest complex id seen so far.
 std::string change_list_mismatch(AgentPool& pool, const Snapshot& before, const Snapshot& after,
                                  int& newest) {
   std::vector<int> moves;
   std::vector<int> died;
+  std::vector<int> edited;
   pool.consume_cx_moves(moves);
   pool.consume_dead_cxs(died);
+  pool.consume_cx_edits(edited);
   auto const& dirty = pool.cxs_dirty_;
 
   for (int m = 0; m < static_cast<int>(after.complex_of.size()); ++m) {
@@ -267,14 +270,21 @@ std::string change_list_mismatch(AgentPool& pool, const Snapshot& before, const 
     if (now == after.contents.end()) {
       if (!contains(died, cx))
         return "cxs_died_ misses " + at("complex", cx);
-    } else if (now->second != held && dirty.count(cx) == 0) {
-      return "cxs_dirty_ misses " + at("complex", cx);
+    } else if (now->second != held) {
+      if (dirty.count(cx) == 0)
+        return "cxs_dirty_ misses " + at("complex", cx);
+      if (!contains(edited, cx))
+        return "cx_edits_ misses " + at("complex", cx);
     }
   }
   int const newest_before = newest;
   for (const auto& [cx, held] : after.contents) {
-    if (before.contents.count(cx) == 0 && cx <= newest_before)
-      return at("complex", cx) + " is new but takes an old id";
+    if (before.contents.count(cx) == 0) {
+      if (cx <= newest_before)
+        return at("complex", cx) + " is new but takes an old id";
+      if (!contains(edited, cx))
+        return "cx_edits_ misses " + at("complex", cx) + ", which is new";
+    }
     newest = std::max(newest, cx);
   }
   for (int const cx : died)
@@ -300,7 +310,12 @@ struct Coverage {
 int run() {
   Model const model = make_model();
   int const n_types = static_cast<int>(model.molecule_types.size());
-  auto pool = std::make_unique<AgentPool>(model);
+  auto new_pool = [&] {
+    auto p = std::make_unique<AgentPool>(model);
+    p->track_cx_edits_ = true; // off by default; cx_edits_ stays empty then
+    return p;
+  };
+  auto pool = new_pool();
   Graph g;
   Coverage seen;
   std::vector<Piece> pieces;
@@ -402,7 +417,7 @@ int run() {
 
       std::stringstream saved;
       pool->write_state(saved);
-      auto restored = std::make_unique<AgentPool>(model);
+      auto restored = new_pool();
       restored->read_state(saved);
       if (error.empty() && !saved)
         error = "read_state ran out of input";
