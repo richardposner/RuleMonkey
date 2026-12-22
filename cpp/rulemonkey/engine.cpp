@@ -2561,7 +2561,8 @@ template <bool On> struct RunningSumDrift {
 template <> struct RunningSumDrift<false> {
   void reset(double /*sum*/) {}
   void wrote(double /*sum*/) {}
-  static double bound() { return 0; }
+  // Not static, so that both forms are called alike.
+  double bound() const { return 0; } // NOLINT(readability-convert-member-functions-to-static)
 };
 
 // When to audit besides the end of each run_ssa call: after every Nth event,
@@ -2582,9 +2583,10 @@ template <bool On> struct RecountAuditCadence {
   }
 };
 template <> struct RecountAuditCadence<false> {
-  static bool due(int64_t /*events*/) { return false; }
+  // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
+  bool due(int64_t /*events*/) const { return false; }
   void ran() {}
-  static void report() {}
+  void report() const {}
 };
 
 struct RuleState {
@@ -2674,8 +2676,8 @@ struct RuleState {
   bool never_fires = false;
   // Rounding in local_propensity_total / _b_total and in percx_a / percx_b's
   // rate_sum, by slot, for the recount audit.
-  RunningSumDrift<kRecountAudit> local_drift[2];
-  RunningSumDrift<kRecountAudit> percx_drift[2];
+  RunningSumDrift<kRecountAudit> local_drift[2] = {};
+  RunningSumDrift<kRecountAudit> percx_drift[2] = {};
   // The collapse a single-molecule slot's seed embeddings take: on the
   // reacting components when the seed is in the center (an empty list when
   // it is in it only as a deleted molecule), none when it is pure context.
