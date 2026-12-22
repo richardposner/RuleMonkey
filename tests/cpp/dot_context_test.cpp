@@ -11,14 +11,18 @@
 // committing to one bond, so `Ag(b!1).Bg(a!1).Bg(x~p)` on an A bonded to a
 // B(x~u) and a B(x~p) dead-ended on half its draws.
 //
-// The fixture is tests/bng_oracle/models/context_dot_joined.bngl, where the
-// bng_oracle suite scores every channel's rate against BNG2's network.  This
-// test pins what the rate alone does not show: no draw of any of its rules is
-// wasted.  The catalyst and substrate types of each channel are its own, the
-// two reactants of every bimolecular rule always sit in different complexes,
-// and each context pattern's representative molecule always has a complete
-// embedding, so the model has no null event to make.  Main made 1931 at
-// seed 1.  And the issue's rule on its own, against its closed form.
+// The fixtures are tests/bng_oracle/models/context_dot_joined.bngl and
+// context_dot_joined_b.bngl, where the bng_oracle suite scores every
+// channel's rate against BNG2's network.  This test pins what the rate alone
+// does not show: no draw of any of their rules is wasted.  The catalyst and
+// substrate types of each channel are its own, the two reactants of every
+// bimolecular rule always sit in different complexes, and each context
+// pattern's representative molecule always has a complete embedding, so the
+// models have no null event to make.  Main made 1931 at seed 1 of the first.
+// A count left stale by an event elsewhere in the complex shows up here too:
+// the complex stays in the matching set after its last match is gone, and
+// every draw of it is a null event.  And the issue's rule on its own, against
+// its closed form.
 
 #include "rulemonkey/simulator.hpp"
 
@@ -106,17 +110,15 @@ double final_value(const rulemonkey::Result& r, const std::string& name) {
   return 0.0;
 }
 
-// Every rule of the oracle model, the context rules and the rules moving the
+// Every rule of an oracle model, the context rules and the rules moving the
 // dynamic catalysts alike: none has a reason to make a null event.
-void test_oracle_model(const std::string& xml, const std::string& err_path) {
-  const std::vector<std::string> context_rules = {
-      "R_dot_A",   "R_dot_B",   "R_any_A",  "R_mixed_A", "R_mixed_seed", "R_hub_B",
-      "R_syn_dot", "R_syn_hub", "R_flip_A", "R_flip_B",  "R_flip_uni"};
+void test_oracle_model(const std::string& model, const std::string& xml,
+                       const std::vector<std::string>& context_rules, const std::string& err_path) {
   for (std::uint64_t seed = 1; seed <= 4; ++seed) {
     std::string const at = " (seed " + std::to_string(seed) + ")";
     Run const r = run(xml, seed, err_path, 20.0);
     check(r.report.null_events == 0,
-          "context_dot_joined" + at + ": " + std::to_string(r.report.null_events) +
+          model + at + ": " + std::to_string(r.report.null_events) +
               " null events, expected none -- a draw of a `.`-joined context pattern failed to "
               "place a molecule the count had placed");
     for (const auto& name : context_rules) {
@@ -127,7 +129,7 @@ void test_oracle_model(const std::string& xml, const std::string& err_path) {
           fires = f;
           found = true;
         }
-      std::string what = "context_dot_joined";
+      std::string what = model;
       what += at;
       what += ": ";
       what += name;
@@ -164,14 +166,16 @@ void test_issue_model(const std::string& xml, const std::string& err_path) {
 } // namespace
 
 int main(int argc, char* argv[]) {
-  if (argc < 4) {
-    std::fprintf(stdout, "Usage: dot_context_test <context_dot_joined.xml> <dot_context_issue.xml>"
+  if (argc < 5) {
+    std::fprintf(stdout, "Usage: dot_context_test <context_dot_joined.xml>"
+                         " <context_dot_joined_b.xml> <dot_context_issue.xml>"
                          " <stderr_capture_path>\n");
     return 2;
   }
   const std::string oracle_xml = argv[1];
-  const std::string issue_xml = argv[2];
-  const std::string err_path = argv[3];
+  const std::string oracle_b_xml = argv[2];
+  const std::string issue_xml = argv[3];
+  const std::string err_path = argv[4];
 
   // Before the first run: the engine latches the gate into a function-local
   // static the first time a run finishes.  MSVC has no `setenv`.
@@ -188,7 +192,13 @@ int main(int argc, char* argv[]) {
   }
 
   try {
-    test_oracle_model(oracle_xml, err_path);
+    test_oracle_model("context_dot_joined", oracle_xml,
+                      {"R_dot_A", "R_dot_B", "R_any_A", "R_mixed_A", "R_mixed_seed", "R_hub_B",
+                       "R_syn_dot", "R_syn_hub", "R_flip_A", "R_flip_B", "R_flip_uni", "R_bond_A",
+                       "R_bond_B", "R_scaf_A", "R_scaf_uni", "R_piece_A", "R_piece_uni", "R_sym_A",
+                       "R_sym_uni"},
+                      err_path);
+    test_oracle_model("context_dot_joined_b", oracle_b_xml, {"R_part_B", "R_flip_B"}, err_path);
     test_issue_model(issue_xml, err_path);
   } catch (const std::exception& e) {
     std::fflush(stderr);

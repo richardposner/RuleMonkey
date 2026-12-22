@@ -108,6 +108,7 @@ MODELS = {
     "local_two_tags": {"kind": "ode", "t_end": 2, "n_steps": 2},
     "local_two_tags_bare": {"kind": "ode", "t_end": 2, "n_steps": 2},
     "context_dot_joined": {"kind": "ode", "t_end": 20, "n_steps": 2},
+    "context_dot_joined_b": {"kind": "ode", "t_end": 20, "n_steps": 2},
 }
 
 

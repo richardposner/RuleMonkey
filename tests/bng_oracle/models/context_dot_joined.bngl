@@ -40,6 +40,21 @@
 #                state and whose bonds break for the whole run, so a complex
 #                enters and leaves the matching set as molecules other than
 #                the one counted change
+#   Bond_A       `Eu(s~1).Eu(s~0) + Tu(y!1).Uu(y!1)`: the other reactant
+#                holds a bond.  The count checked every bond of the rule's
+#                reactant pattern, found the other slot's unplaced, and read
+#                zero: the rule never fired
+#   Bond_B       the same with the context in slot B
+#   Scaf_A       Scaf_uni: `Ew(s~1).Ew(s~0)` on E-Scw-Scw-E whose Es flip,
+#                three bonds apart where this model's deepest pattern (Sym's)
+#                spans two.  A flip recounted the molecules within two bonds
+#                of it and left the other E's count stale
+#   Piece_A      Piece_uni: `Ax(b!1).Bx(a!1).Cx(s~1)` with the C three bonds
+#                from the A, flipping; Cx is no rule's seed type, so its flips
+#                reached no rule at all
+#   Sym_A        Sym_uni: `Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy()` on a B with
+#                two c sites, the first holding a C(s~0): the count followed
+#                the first c and missed the match through the second
 begin model
 begin parameters
   N0     500       # substrate per catalytic channel
@@ -49,6 +64,7 @@ begin parameters
   kf     0.5       # subunit state flips, both ways
   kd     0.02      # dimer breakup: a third of the dimers part by t_end
   S0     50        # fixed context pool of the Flip_A / Flip_B channels
+  N1     40        # dynamic catalyst complexes of the Scaf and Piece channels
 end parameters
 begin molecule types
   Ea(e,s~0~1)
@@ -81,6 +97,32 @@ begin molecule types
   Qi()
   Ej(l,r,s~0~1)
   Qj()
+  Eu(e,s~0~1)
+  Tu(y)
+  Uu(y)
+  Ev(e,s~0~1)
+  Tv(y)
+  Uv(y)
+  Ew(d,s~0~1)
+  Scw(a,b)
+  Sw()
+  Qw()
+  Pw()
+  Ax(b,c)
+  Bx(a)
+  Xx(a,c)
+  Yx(x,c)
+  Cx(y,s~0~1)
+  Sx()
+  Qx()
+  Px()
+  Ay(b,d)
+  By(a,c,c)
+  Cy(b,s~0~1)
+  Dy(a)
+  Sy()
+  Qy()
+  Py()
 end molecule types
 begin seed species
   # Dot_A: 30 matching dimers; decoys that hold no s~0 in the complex, or
@@ -135,6 +177,22 @@ begin seed species
   Ei(l,r!1,s~0).Ei(l!1,r,s~1)   40
   Si()                          S0
   Ej(l,r!1,s~0).Ej(l!1,r,s~1)   40
+  # Bond_A, Bond_B: 30 matching dimers and 20 decoys; N0 T-U pairs
+  Eu(e!1,s~0).Eu(e!1,s~1)   30
+  Eu(e!1,s~1).Eu(e!1,s~1)   20
+  Tu(y!1).Uu(y!1)           N0
+  Ev(e!1,s~0).Ev(e!1,s~1)   30
+  Ev(e!1,s~1).Ev(e!1,s~1)   20
+  Tv(y!1).Uv(y!1)           N0
+  # Scaf_A, Scaf_uni: both Es start in s~0
+  Ew(d!1,s~0).Scw(a!1,b!2).Scw(a!3,b!2).Ew(d!3,s~0)   N1
+  Sw()                                                S0
+  # Piece_A, Piece_uni: A-B pair, the C three bonds from the A
+  Ax(b!1,c!2).Bx(a!1).Xx(a!2,c!3).Yx(x!3,c!4).Cx(y!4,s~0)   N1
+  Sx()                                                      S0
+  # Sym_A, Sym_uni: 30 complexes, static
+  Ay(b!1,d!4).By(a!1,c!2,c!3).Cy(b!2,s~0).Cy(b!3,s~1).Dy(a!4)   30
+  Sy()                                                         S0
 end seed species
 begin observables
   Molecules Dot_A       Sa(x~p)
@@ -148,6 +206,14 @@ begin observables
   Molecules Flip_A      Qh()
   Molecules Flip_B      Qi()
   Molecules Flip_uni    Qj()
+  Molecules Bond_A      Tu(y!1).Uu(y!1)
+  Molecules Bond_B      Tv(y!1).Uv(y!1)
+  Molecules Scaf_A      Qw()
+  Molecules Scaf_uni    Pw()
+  Molecules Piece_A     Qx()
+  Molecules Piece_uni   Px()
+  Molecules Sym_A       Qy()
+  Molecules Sym_uni     Py()
   # the dynamic catalysts themselves, so a drift in them is legible apart
   # from the rate they drive
   Species   Mixed_h     Eh(s~1).Eh(s~0)
@@ -172,6 +238,19 @@ begin reaction rules
   R_h_part:     Eh(r!1).Eh(l!1) -> Eh(r) + Eh(l)  kd
   R_i_part:     Ei(r!1).Ei(l!1) -> Ei(r) + Ei(l)  kd
   R_j_part:     Ej(r!1).Ej(l!1) -> Ej(r) + Ej(l)  kd
+
+  R_bond_A:     Eu(s~1).Eu(s~0) + Tu(y!1).Uu(y!1) -> Eu(s~1).Eu(s~0) + Tu(y) + Uu(y)  k
+  R_bond_B:     Tv(y!1).Uv(y!1) + Ev(s~1).Ev(s~0) -> Tv(y) + Uv(y) + Ev(s~1).Ev(s~0)  k
+  R_scaf_A:     Ew(s~1).Ew(s~0) + Sw() -> Ew(s~1).Ew(s~0) + Sw() + Qw()  kh
+  R_scaf_uni:   Ew(s~1).Ew(s~0) -> Ew(s~1).Ew(s~0) + Pw()  ksyn
+  R_w_state:    Ew(s~0) <-> Ew(s~1)  kf, kf
+  R_piece_A:    Ax(b!1).Bx(a!1).Cx(s~1) + Sx() -> Ax(b!1).Bx(a!1).Cx(s~1) + Sx() + Qx()  kh
+  R_piece_uni:  Ax(b!1).Bx(a!1).Cx(s~1) -> Ax(b!1).Bx(a!1).Cx(s~1) + Px()  ksyn
+  R_x_state:    Cx(s~0) <-> Cx(s~1)  kf, kf
+  R_sym_A:      Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy() + Sy() -> \
+                Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy() + Sy() + Qy()  kh
+  R_sym_uni:    Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy() -> \
+                Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy() + Py()  ksyn
 end reaction rules
 end model
 

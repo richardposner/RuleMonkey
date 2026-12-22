@@ -40,26 +40,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A rule whose context reactant is joined by `.` fires (issue #216).** A
-  reactant pattern the rule does not transform, whose molecules its own
-  bonds do not all join, means those molecules anywhere in one complex:
-  `E(s~1).E(s~0) + S(x~p) -> E(s~1).E(s~0) + S(x~u)`. RuleMonkey counted it
-  one reaction per matching complex, as BNG2 does, but drew it by walking
-  the pattern's bonds out of the seed molecule, which never reaches a
-  molecule no bond leads to. Every draw was a null event and the rule never
-  fired: S(x~p) stayed at 500 for BNG2's 370.4 at t = 10, with 154 null
-  events and no firing in a run. The same held with the context in the
-  second reactant slot, for `E(s~1).E()`, and for a pattern mixing bonded
-  and unbonded molecules (`A(b!1).B(a!1).C()`). A unimolecular rule placed
-  the `.`-joined molecules only after committing to one bond, so
-  `A(b!1).B(a!1).B(x~p) -> A(b!1).B(a!1).B(x~p) + P()` on an A bonded to a
-  B(x~u) and a B(x~p) dead-ended on half its draws. Both samplers now draw
-  such a pattern over its complete embeddings at the seed, which place the
-  `.`-joined molecules anywhere in the complex the way the count does. A
-  rule with no such pattern runs as before, draw for draw. New bng_oracle
-  model `context_dot_joined` scores eleven channels against BNG2's network,
-  and new test `dot_context_test` requires that it makes no null event;
-  both fail on `main`.
+- **A rule whose context reactant is joined by `.` fires, at BNG2's rate
+  (issue #216).** A reactant pattern the rule does not transform, whose
+  molecules its own bonds do not all join, means those molecules anywhere in
+  one complex: `E(s~1).E(s~0) + S(x~p) -> E(s~1).E(s~0) + S(x~u)`.
+  RuleMonkey counted it one reaction per matching complex, as BNG2 does, but
+  drew it by walking the pattern's bonds out of the seed molecule, which
+  never reaches a molecule no bond leads to. Every draw was a null event and
+  the rule never fired: S(x~p) stayed at 500 for BNG2's 370.4 at t = 10,
+  with 154 null events and no firing in a run. The same held with the
+  context in the second reactant slot, for `E(s~1).E()`, and for a pattern
+  mixing bonded and unbonded molecules (`A(b!1).B(a!1).C()`). A
+  unimolecular rule placed the `.`-joined molecules only after committing to
+  one bond, so `A(b!1).B(a!1).B(x~p) -> A(b!1).B(a!1).B(x~p) + P()` on an A
+  bonded to a B(x~u) and a B(x~p) dead-ended on half its draws (88.7 P for
+  BNG2's 120 at t = 20). Both samplers now draw such a pattern over its
+  complete embeddings at the seed, which place the `.`-joined molecules
+  anywhere in the complex; where every embedding fires the same reaction
+  they stop at the first. The count had gaps of its own, hidden while the draw
+  failed. It read zero when the other reactant held a bond
+  (`E(s~1).E(s~0) + T(y!1).U(y!1)`), checking that bond against a slot it
+  had not placed. It followed the first of two symmetric sites and missed a
+  match through the second: `A(b!1).B(a!1,c!2).C(b!2,s~1).D()` on a B(c,c)
+  whose first c holds a C(s~0) never fired. It went stale when a state
+  flipped more bonds from the seed than the deepest rule pattern reaches,
+  when the flipped molecule's type seeds no rule, and in the second slot
+  whenever a bond changed, because only the first slot's patterns asked for
+  whole-complex recounts: 55 for BNG2's 78 on E-scaffold-scaffold-E whose Es
+  flip, 0 for 76 where the flipping molecule is no rule's seed type, and a
+  complex that lost its E(s~0) kept drawing null events. Such a slot is now
+  counted by the walk the draw uses, and a bond change in its complex, or a
+  state change on a molecule its pattern tests a state of, recounts the
+  whole complex. A rule with no such pattern runs as before, draw for draw.
+  The bng_oracle model `context_dot_joined` now scores nineteen channels
+  against BNG2's network and new model `context_dot_joined_b` two more in
+  the second slot; `dot_context_test` requires that both make no null event.
+  All fail on `main`.
 
 - **A rule that makes a molecule whose type declares a component more than
   once gives each such component the state and bond the product lists for it
