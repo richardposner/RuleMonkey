@@ -32,6 +32,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A rule that makes a molecule whose type declares a component more than
+  once gives each such component the state and bond the product lists for it
+  (issue #223).** The loader resolved every product component to the first
+  type component of its name, and an `<Add>` made its molecule from that, so
+  every state and every bond to the new molecule went to the first of the
+  repeated components and the others kept their default state and stayed free.
+  `0 -> A(x~1,x~1)` made `A(x~0,x~1)`: `Molecules A(x~1,x~1)` read 0 at t = 1
+  where BNG2 reads 20. `B(a) -> B(a!1).C(y~1!1,y~0)` made
+  `B(a!1).C(y~0,y~0!1)`, where BNG2 makes `B(a!1).C(y~0,y~1!1)`, and
+  `include_products` and `exclude_products` judged that wrong molecule. A
+  product bonding both sites of `P(x,x)` put both bonds on the first and ended
+  the run with an error about a component with two bonds, and one bonding the
+  two sites of a new `E(x,x)` to each other bonded the first `x` to itself,
+  which `--species` listed as `E(x,x)`. The k-th component of a name the
+  product lists is now the type's k-th of that name, as in a seed species, and
+  a product that lists a component more times than its type declares it is
+  refused at load. Matching, and operations on molecules a rule matches, were
+  not affected.
+
 - **A seed species with a component or a state its molecule type does not
   declare is refused at load (issue #209).** Seeding dropped a component it
   could not find on the molecule type, and a state the component does not
