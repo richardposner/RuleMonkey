@@ -2907,8 +2907,8 @@ Model load_model(const std::string& xml_path,
           auto rel = opt_attr(pn, "relation");
           auto qty = opt_attr(pn, "quantity");
           if (obs.type == "Species") {
-            // The five relations BNGL writes (`=` comes as `==`).  Any
-            // other would count nothing at all, so it is refused.
+            // The five relations BNG2 writes to XML (BNGL's `=` comes as
+            // `==`).  Any other would count nothing at all, so it is refused.
             if (!rel.empty() && rel != "==" && rel != "<" && rel != "<=" && rel != ">" &&
                 rel != ">=") {
               std::string msg = "XML: " + owner;

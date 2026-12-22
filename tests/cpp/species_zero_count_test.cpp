@@ -25,9 +25,11 @@
 //     tracker seeds at session build;
 //   * a relation BNGL cannot write is refused at load.
 //
-// Every assertion but one is exact: each compares integer counts in one
-// state of the pool.  The one statistical check, the seeded rate, is a
-// mean over 4000 fixed seeds held to 5 standard errors of a closed form.
+// Most assertions are exact: each compares integer counts in one state of
+// the pool.  The seeded rate is a mean over 4000 fixed seeds held to 5
+// standard errors of a closed form, and the checks that each channel of
+// species_zero_count fired by t=100 could fail only with odds below e^-20
+// per run (the slowest, Z2, is made 33 times on average).
 
 #include "rulemonkey/simulator.hpp"
 

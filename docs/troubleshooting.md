@@ -299,6 +299,20 @@ such a model without a word and make the molecule with that component in
 its first declared state, so the run started from initial conditions other
 than the ones the XML gives (issue #209).
 
+### `XML: observable '…': unknown quantity relation '…'`
+
+A pattern of a Species observable carries a `relation` other than the five
+BNG2.pl writes to XML: `==` (BNGL's `=` or `==`), `<`, `<=`, `>` and `>=`.
+
+```
+XML: observable 'O3' (eq0): unknown quantity relation '!='
+```
+
+BNG2.pl writes no other relation (its BNGL parser rejects `R()!=1`), so the
+XML was written or edited by something else; regenerate it with
+`writeXML()`. RM used to load such a pattern and count no species on it
+(issue #218).
+
 ### `rule '…': makes a bond on A(b), which is bound already, at t=…`
 
 The same limit, met during a run. A rule's reactant does not write the
