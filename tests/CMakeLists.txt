@@ -898,6 +898,22 @@ add_test(
     COMMAND component_name_digits_test ${_rulemonkey_test_dir}/cpp/component_name_digits_model.xml
 )
 
+# A rule that makes a molecule whose type declares a component more than
+# once put every state and bond the product lists for those components on
+# the first of them (issue #223): `0 -> A(x~1,x~1)` made A(x~0,x~1), and a
+# product bonding both sites of P(x,x) ended the run.  Runs one rule per
+# shape and checks every complex against BNG2's network species; edited
+# copies take numbered component names and refuse a component listed more
+# times than its type declares it.
+add_executable(add_repeated_components_test cpp/add_repeated_components_test.cpp)
+target_link_libraries(add_repeated_components_test PRIVATE rulemonkey)
+
+add_test(
+    NAME add_repeated_components_test
+    COMMAND add_repeated_components_test
+            ${_rulemonkey_test_dir}/cpp/add_repeated_components_model.xml
+)
+
 # N-ary reactant rules (issues #24, #26): a rule such as `A + A + A -> P` used
 # to collapse its 2nd and 3rd patterns into the engine's single slot-B tail,
 # score zero embeddings, and never fire — with mass still conserved and

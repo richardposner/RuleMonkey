@@ -3401,7 +3401,7 @@ Model load_model(const std::string& xml_path,
               if (added.count(at->first) == 0)
                 throw bad_op(opn, attr("site1", s1), product_end_problem(at->first, at->second));
               op.product_mol_a = at->first;
-              // Convert pattern comp index → type comp index
+              // The type component the <Add> made it (issue #223)
               op.product_comp_a =
                   rule.product_pattern.molecules[at->first].components[at->second].comp_type_index;
             }
@@ -3469,6 +3469,15 @@ Model load_model(const std::string& xml_path,
             op.add_product_mol_idx = pit->second.first;
             auto& prod_mol = rule.product_pattern.molecules[pit->second.first];
             op.add_spec.type_index = prod_mol.type_index;
+            const auto& mtype = model.molecule_types[prod_mol.type_index];
+            // The molecule is made, not matched, so each component the
+            // product lists is one component of it: the k-th of a name is
+            // the type's k-th of that name, as a seed species' are
+            // (seed_component_mapping).  parse_pattern resolved each to the
+            // first of its name, which put every state and bond on that one
+            // (issue #223).  The AddBonds after this <Add> in the rule's
+            // operations read the index set here.
+            std::vector<char> taken(mtype.components.size(), 0);
             for (auto& pc : prod_mol.components) {
               // A component its type does not declare would leave an
               // AddBond to it at type component -1.
@@ -3477,6 +3486,27 @@ Model load_model(const std::string& xml_path,
                              "makes " + prod_mol.type_name + " with a component " +
                                  prod_mol.type_name + "(" + pc.name +
                                  ") its type does not declare");
+              std::string const& cname = mtype.components[pc.comp_type_index].name;
+              int ci = 0;
+              while (ci < static_cast<int>(mtype.components.size()) &&
+                     (taken[ci] != 0 || mtype.components[ci].name != cname))
+                ++ci;
+              if (ci == static_cast<int>(mtype.components.size())) {
+                int listed = 0;
+                for (const auto& other : prod_mol.components)
+                  if (other.comp_type_index >= 0 &&
+                      mtype.components[other.comp_type_index].name == cname)
+                    ++listed;
+                throw bad_op(opn, attr("id", add_id),
+                             "makes " + prod_mol.type_name + " with " + std::to_string(listed) +
+                                 " components " + prod_mol.type_name + "(" + cname +
+                                 "), and its type declares " +
+                                 std::to_string(declared_components(mtype, cname)));
+              }
+              taken[ci] = 1;
+              // Its state index stands: components of one name share one
+              // list of states (unify_equivalent_state_lists).
+              pc.comp_type_index = ci;
               // BNG2 refuses to make a molecule in a wildcard or undeclared
               // state ("May not use wildcard for component state in species").
               if (!pc.required_state.empty() && pc.required_state_index < 0)
@@ -3485,7 +3515,7 @@ Model load_model(const std::string& xml_path,
                                  pc.name + ") in the state \"" + pc.required_state +
                                  "\", which its type does not declare");
               if (!pc.required_state.empty() && pc.required_state_index >= 0)
-                op.add_spec.comp_states.emplace_back(pc.comp_type_index, pc.required_state_index);
+                op.add_spec.comp_states.emplace_back(ci, pc.required_state_index);
             }
             rule.operations.push_back(std::move(op));
 
