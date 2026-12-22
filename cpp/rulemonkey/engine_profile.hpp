@@ -6,10 +6,10 @@
 // Carries the gate constants, sampling cadences, profile-struct
 // definitions, and end-of-run reporting bodies that the engine uses
 // to instrument hot paths during optimization sprints.  Profile-struct
-// instances live as per-Engine members on `Engine::Impl` / `AgentPool`
-// in engine.cpp; nothing in this header has process-wide mutable
-// state.  None of it is part of the runtime contract or the public
-// API — pure dev-time scaffolding.
+// instances live as per-Engine members on `Engine::Impl` in engine.cpp
+// and `AgentPool` in agent_pool.hpp; nothing in this header has
+// process-wide mutable state.  None of it is part of the runtime
+// contract or the public API — pure dev-time scaffolding.
 //
 // In default builds the master macro `RM_DEV_PROFILES` is undefined,
 // every gate is `false`, and every `if constexpr (k*Profile)` block in
@@ -34,8 +34,8 @@
 //      engine.cpp (the report function below traverses by name, not by
 //      order, but the convention keeps grep useful).
 //   3. Add a `MyPhaseProfile my_profile_;` member to the owning class
-//      in engine.cpp (Engine::Impl or AgentPool — pick by call-site
-//      ownership; per-Engine, never global).
+//      (Engine::Impl in engine.cpp or AgentPool in agent_pool.hpp —
+//      pick by call-site ownership; per-Engine, never global).
 //   4. Wrap increments in `if constexpr (kMyPhaseProfile) { ... }` at
 //      every call site.  For chrono, gate on the sample counter:
 //        if constexpr (kMyPhaseProfile) {

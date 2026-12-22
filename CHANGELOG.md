@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`agent_pool_test` checks the molecule pool against a brute-force model
+  (issue #127).** `AgentPool`, which holds the molecules, bonds and complex
+  membership of a run, could be tested only through whole simulations. It
+  moves, unchanged, from `engine.cpp` to the internal header
+  `cpp/rulemonkey/agent_pool.hpp`. The test makes 20,000 random edits to a
+  pool and after each one checks its complexes, cycle counts, type lists,
+  change lists and a save/load round trip against a fresh walk of the bond
+  graph. It is the gate for #132, which rewrites how complexes merge and
+  split. No change in what RuleMonkey computes.
+
 ### Changed
 
 - **The error for a pattern molecule of an undeclared type now says where

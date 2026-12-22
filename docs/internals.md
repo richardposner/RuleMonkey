@@ -266,22 +266,27 @@ refactoring either path, off before benchmarking.
 ## Complex tracking
 
 Each molecule belongs to a complex (a connected component of the
-bond graph). `AgentPool` maintains complex membership and a per-complex
-cycle-bond count; the cycle count is what lets `compute_propensity`
-classify same-complex bond candidates without re-walking the graph.
+bond graph). `AgentPool`, in `cpp/rulemonkey/agent_pool.hpp`, maintains
+complex membership and a per-complex cycle-bond count; the cycle count is
+what lets `compute_propensity` classify same-complex bond candidates
+without re-walking the graph.
 
-- `add_bond` (lines 214–230) — sets bidirectional partners; if endpoints
+- `add_bond` — sets bidirectional partners; if endpoints
   are in different complexes, calls `merge_complexes`; if same,
   increments the cycle count (the new bond closes a cycle).
-- `remove_bond` (lines 233–249) — clears partners, then
+- `remove_bond` — clears partners, then
   `split_complex_if_needed`.
-- `split_complex_if_needed` (lines 458–631) — singleton complexes
-  short-circuit (lines 474–497). Otherwise BFS from `mol_a` within the
-  old complex (lines 516–537), counting half-edges en route. If `mol_b`
-  is reached, the removed bond was a cycle edge — decrement cycle count.
-  If not, it was a tree edge — partition into two pieces and redistribute
-  the cycle count using `edges − vertices + 1` per piece (lines 586–630).
-  The BFS visited-set is reused for the partition; no second walk.
+- `split_complex_if_needed` — singleton complexes short-circuit.
+  Otherwise BFS from `mol_a` within the old complex, counting half-edges
+  en route. If `mol_b` is reached, the removed bond was a cycle edge —
+  decrement cycle count. If not, it was a tree edge — partition into two
+  pieces and redistribute the cycle count using `edges − vertices + 1`
+  per piece. The BFS visited-set is reused for the partition; no second
+  walk.
+
+`agent_pool_test` is the gate: it drives the pool through 20,000 random
+edits and after each one checks the complexes, the cycle counts and the
+change lists the engine drains against a fresh walk of the bond graph.
 
 ### Pool side tables
 
