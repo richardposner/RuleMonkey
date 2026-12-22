@@ -87,6 +87,22 @@ add_test(
     COMMAND seed_build_test ${_rulemonkey_test_dir}/cpp/seed_build_model.xml
 )
 
+# The molecule pool itself (issue #127), driven directly rather than through a
+# simulation: 20,000 random edits, and after each one the complexes, cycle
+# counts, type lists, change lists and a save/load round trip are checked
+# against a plain copy of the bond graph.  Needs PRIVATE access to
+# cpp/rulemonkey/agent_pool.hpp, whose inline functions read gates the
+# library's compile definitions set, so the test takes the same definitions:
+# two versions of one inline function must not meet in one program, and the
+# Debug and ASan builds then run the pool's index self-check here too.
+add_executable(agent_pool_test cpp/agent_pool_test.cpp)
+target_link_libraries(agent_pool_test PRIVATE rulemonkey)
+target_include_directories(agent_pool_test PRIVATE ${_rulemonkey_private_include_dir})
+target_compile_definitions(agent_pool_test PRIVATE
+    $<TARGET_PROPERTY:rulemonkey,COMPILE_DEFINITIONS>)
+
+add_test(NAME agent_pool_test COMMAND agent_pool_test)
+
 # Per-molecule rule tables split by rule shape (issue #71): a rule now carries
 # a narrow row every shape reads and, only where its shape reads one, a second
 # wide row that must stay exactly as long as the first.  The model runs one
