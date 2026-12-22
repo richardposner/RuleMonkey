@@ -61,6 +61,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks every complex of a run against BNG2's network on twelve such rules;
   on main it ends with the two-bond error.
 
+- **A corrupt or truncated state file is refused at load with the file and
+  the fault named (issue #224).** `load_state` read the pool with unchecked
+  `>>` and used every count and id as an index. On the issue's model, four
+  loads of a file cut after its third line gave a bare `ERROR: vector` once
+  and hung until killed three times; a molecule naming component 5 of an
+  empty component table crashed with a segfault. The
+  loader now reads the whole file into a scratch pool first. Every token must
+  be a number of the right kind, and every count, id, state, bond partner and
+  complex member must lie in range. The pool it describes must be
+  consistent: bonds mutual and within one complex, each component on one
+  molecule, complexes connected, free lists matching. A file that fails any
+  of this is not loaded, and the run stops with, e.g.,
+  `State file 'run.st': the file ends before the component-owner count`;
+  as before, the simulator then holds no session until the next
+  `initialize` or a load that succeeds. A random-number generator state
+  that draws only zeros (all its words zero), which would hang the run, is
+  refused too. The file is now written and read in the classic locale, so
+  a host's global C++ locale with digit grouping no longer writes a
+  fingerprint like `5.a8e...`.
+  `docs/troubleshooting.md` has a new entry. New test
+  `state_file_validation_test` saves a run, checks that it reloads and
+  continues exactly as the run that saved it, then refuses the file cut at
+  every line end and every seventh byte, and 59 corrupted variants, and
+  round-trips a file under a grouping, decimal-comma global locale. On
+  `main` the first cut file is refused without the file's name, and a later
+  one ends the test with `ERROR: vector` or hangs it until its 300 s
+  timeout.
+
 - **A seed species with a component or a state its molecule type does not
   declare is refused at load (issue #209).** Seeding dropped a component it
   could not find on the molecule type, and a state the component does not

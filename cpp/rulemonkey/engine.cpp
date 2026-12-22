@@ -132,8 +132,10 @@ bool all_distinct_molecules(const std::vector<int>& mol_assignments, int start, 
 
 // The molecule pool lives in agent_pool.hpp.
 using engine_detail::AgentPool;
+using engine_detail::ClassicStreamScope;
 using engine_detail::ComponentInstance;
 using engine_detail::MoleculeInstance;
+using engine_detail::StateFileReader;
 
 // The molecule pool as the energy-pattern matcher reads it (energy_match.hpp):
 // a component's name is its molecule type's slot name, interned.
@@ -4367,12 +4369,21 @@ struct Engine::Impl {
     std::ifstream is(path);
     if (!is)
       throw std::runtime_error("Cannot open state file for reading: " + path);
-    read_state(is);
+    // A bad file is refused here, naming it, before anything in the engine
+    // changes (issue #224).  The rebuild after it can still refuse a rate
+    // law at the loaded state (issue #147); that error names the rule.
+    try {
+      read_state_contents(is);
+    } catch (const std::runtime_error& e) {
+      throw std::runtime_error("State file '" + path + "': " + e.what());
+    }
+    rebuild_after_load();
   }
 
   // The state file's contents, written to and read from any stream: a file
   // above, or memory for a parameter_scan carry-over chain.
   void write_state(std::ostream& os) const {
+    ClassicStreamScope const classic(os);
     os << std::setprecision(17);
     // V2 (2026-04-30): added schema fingerprint between marker and time.
     os << "RM_STATE_V2\n";
@@ -4386,8 +4397,20 @@ struct Engine::Impl {
   }
 
   void read_state(std::istream& is) {
-    std::string marker;
-    is >> marker;
+    read_state_contents(is);
+    rebuild_after_load();
+  }
+
+  // Parses and checks a whole state file, then replaces the clock, the
+  // event counters, the pool and the RNG with it.  Every field is read with
+  // a check (issue #224): bare `is >> x` reads left a field as it was when
+  // the file ended early, and the pool then sized its tables from
+  // uninitialized counts.  Throws std::runtime_error on any fault, before
+  // anything changes.
+  void read_state_contents(std::istream& is) {
+    ClassicStreamScope const classic(is); // as write_state wrote it
+    StateFileReader in(is);
+    const std::string marker = in.token([] { return "the format marker"; });
     if (marker == "RM_STATE_V1") {
       // V1 has no schema fingerprint; an XML mismatch silently corrupts
       // the loaded run.  Reject loudly: callers should re-save against
@@ -4403,11 +4426,11 @@ struct Engine::Impl {
     // was constructed from, so molecule/component indices in the pool
     // serialization don't refer to the same schema slots.  Refuse
     // rather than silently producing corrupt trajectories.
-    uint64_t saved_fp = 0;
-    is >> std::hex >> saved_fp >> std::dec;
+    uint64_t const saved_fp = in.hex64([] { return "the schema fingerprint"; });
     uint64_t const current_fp = compute_schema_fingerprint(model);
     if (saved_fp != current_fp) {
       std::ostringstream msg;
+      msg.imbue(std::locale::classic()); // no digit grouping in the hex
       msg << "State file schema fingerprint mismatch: saved=" << std::hex << saved_fp
           << " current=" << current_fp << std::dec
           << " — the XML loaded into this simulator does not match the one "
@@ -4416,20 +4439,47 @@ struct Engine::Impl {
       throw std::runtime_error(msg.str());
     }
 
-    is >> current_time;
-    is >> event_count;
-    is >> null_event_count;
-    pool.read_state(is);
-    // The restored pool has all-new complex ids; every cached label is
-    // stale.  pool.read_state already cleared pool.cxs_dirty_; drop the
-    // label cache to match (plan §3.2 step 5 — the load_state trap).
-    cx_label_cache_.clear();
-    is >> rng;
-    is >> marker;
-    if (marker != "END")
-      throw std::runtime_error("State file missing END marker, got: " + marker);
+    constexpr long long kMaxCount = std::numeric_limits<int64_t>::max();
+    double const time = in.real([] { return "the time"; });
+    int64_t const events = in.integer(0, kMaxCount, [] { return "the event count"; });
+    int64_t const null_events = in.integer(0, kMaxCount, [] { return "the null-event count"; });
+    AgentPool::LoadedState loaded = pool.parse_state(is);
+    std::mt19937_64 loaded_rng;
+    if (!(is >> loaded_rng))
+      throw std::runtime_error("the random-number generator state is unreadable or ends early");
+    {
+      // A state whose words are all zero draws 0 forever (so does one with
+      // only the low bits of its first word set, which the recurrence never
+      // reads), and a loop that redraws a zero uniform never ends.  Skip one
+      // block first, since a generator may hold words it has not handed out
+      // yet.  Every draw after that is a new state word through a one-to-one
+      // tempering, so a block of zero draws is a block of zero words and
+      // every later draw is 0 too.  A sound state ends the loop at once.
+      std::mt19937_64 probe = loaded_rng;
+      probe.discard(std::mt19937_64::state_size);
+      bool all_zero = true;
+      for (std::size_t k = 0; k < 2 * std::mt19937_64::state_size && all_zero; ++k)
+        all_zero = (probe() == 0);
+      if (all_zero)
+        throw std::runtime_error("the random-number generator state draws only zeros");
+    }
+    const std::string end = in.token([] { return "the END marker"; });
+    if (end != "END")
+      throw std::runtime_error("State file missing END marker, got: " + end);
 
-    // Rebuild derived state from the restored pool
+    current_time = time;
+    event_count = events;
+    null_event_count = null_events;
+    pool.adopt_state(std::move(loaded));
+    // The restored pool has all-new complex ids; every cached label is
+    // stale.  adopt_state already cleared pool.cxs_dirty_; drop the label
+    // cache to match (plan §3.2 step 5 — the load_state trap).
+    cx_label_cache_.clear();
+    rng = loaded_rng;
+  }
+
+  // Rebuild derived state from the restored pool.
+  void rebuild_after_load() {
     compute_observables();
     init_rule_states();
     init_incremental_observables();
