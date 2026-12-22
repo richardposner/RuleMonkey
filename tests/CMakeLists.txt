@@ -574,6 +574,19 @@ add_test(
     COMMAND undeclared_molecule_type_test ${_rulemonkey_test_dir}/cpp/malformed_bonds_model.xml
 )
 
+# A seed species whose molecule names a component its type does not declare,
+# or gives a component a state the type does not declare for it, is refused
+# at load (issue #209).  Seeding used to drop the component or state without
+# a word, so the molecule started in the component's first state.  Reuses
+# malformed_bonds_model.xml, with one seed component edited per case.
+add_executable(undeclared_seed_component_test cpp/undeclared_seed_component_test.cpp)
+target_link_libraries(undeclared_seed_component_test PRIVATE rulemonkey)
+
+add_test(
+    NAME undeclared_seed_component_test
+    COMMAND undeclared_seed_component_test ${_rulemonkey_test_dir}/cpp/malformed_bonds_model.xml
+)
+
 # A component with more than one bond, A(b!1!2), which BNG2 writes as two
 # <Bond> on one site, is refused (issue #171): at load in a seed species or
 # pattern, and at the firing where a rule whose reactant does not write the

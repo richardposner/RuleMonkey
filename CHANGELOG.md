@@ -20,6 +20,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A seed species with a component or a state its molecule type does not
+  declare is refused at load (issue #209).** Seeding dropped a component it
+  could not find on the molecule type, and a state the component does not
+  declare, without a word. The molecule was then made with that component in
+  its first declared state, so a seed `A(s~9)` for a type that declares
+  `s~0~1` started as `A(s~0)`. BNG2.pl writes no such species, so only
+  hand-edited XML reaches this; the check refuses none of the 306 XML files
+  in the repository. The loader now refuses it as malformed XML, with a message naming
+  the species, the molecule and the component or state: `XML: species 'S2'
+  (A(b!1,s~0).B(a!1)): molecule 'S2_M1' gives component 's' the state '9',
+  but molecule type 'A' declares only s~0~1`. A molecule that names a
+  component more times than its type declares it is refused the same way.
+  New test `undeclared_seed_component_test` edits a seed component of a
+  model BNG2 wrote; it fails on `main`.
+
 - **A seed species with a molecule of a type the model does not declare is
   refused at load (issue #205).** The loader kept the failed type lookup, -1,
   and the run then read molecule type -1 when it made the seed species: a

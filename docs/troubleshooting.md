@@ -251,6 +251,26 @@ exits on this XML too. To run the model here, give the molecule one
 component per bond, `A(b1,b2)` or `A(b,b)`, so that each bond has its own
 site.
 
+### `XML: species '…': molecule '…' has a component '…', which molecule type '…' does not declare` (or `gives component '…' the state '…'`)
+
+A molecule of a seed species names a component that its molecule type does
+not declare, names a component more times than the type declares it, or
+gives a component a state that the type does not declare for it:
+
+```
+XML: species 'S2' (A(b!1,s~0).B(a!1)): molecule 'S2_M1' has a component 'q', which molecule type 'A' does not declare
+XML: species 'S2' (A(b!1,s~0).B(a!1)): molecule 'S2_M2' has 2 components named 'a', but molecule type 'B' declares 1
+XML: species 'S2' (A(b!1,s~0).B(a!1)): molecule 'S2_M1' gives component 's' the state '9', but molecule type 'A' declares only s~0~1
+XML: species 'S2' (A(b!1,s~0).B(a!1)): molecule 'S2_M2' gives component 'a' the state '1', but molecule type 'B' declares no states for it
+```
+
+BNG2.pl writes no such species, so the XML was written or edited by
+something else; regenerate it with `writeXML()`, or correct the species in
+the XML against the `<MoleculeType>` the message names. RM used to load
+such a model without a word and make the molecule with that component in
+its first declared state, so the run started from initial conditions other
+than the ones the XML gives (issue #209).
+
 ### `rule '…': makes a bond on A(b), which is bound already, at t=…`
 
 The same limit, met during a run. A rule's reactant does not write the

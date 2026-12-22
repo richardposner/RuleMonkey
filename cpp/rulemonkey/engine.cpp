@@ -5223,7 +5223,11 @@ struct Engine::Impl {
   // per-copy code this replaced one for one: an unmapped component, a
   // state name the type does not declare, a bond endpoint outside the
   // species, and a component index outside the molecule type are all
-  // dropped rather than diagnosed, exactly as before.
+  // dropped rather than diagnosed.  The loader refuses the first two
+  // (check_seed_components, issue #209) and a bond that names no component
+  // of its species (bond_ends, issue #169), and a mapped component's index
+  // is always within its type, so a model loaded from XML reaches none of
+  // these guards.
   SeedTemplate resolve_seed_template(const SpeciesInit& si, int count) const {
     SeedTemplate tmpl;
     tmpl.count = count;
