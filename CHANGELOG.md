@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The recount of one molecule's row in a rule's tables is now one
+  function (issue #128).** It was written inline in the event loop's
+  `incremental_update`. It is now `refresh_mol_row`, which brings a stored
+  row and its totals up to date, and `compute_mol_row`, which works out what
+  the row should be and changes no stored count. The recount audit (#129)
+  and the site index (#134, #135) need to call them. No change in what
+  RuleMonkey computes.
+
 - **The error for a pattern molecule of an undeclared type now says where
   it is.** The loader refused such a pattern with only `Unknown molecule
   type 'Zed'`, so a model with many rules and observables had to be searched
