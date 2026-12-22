@@ -346,8 +346,15 @@ dirty.
 `fire_rule` marks affected molecules, this function: (1) optionally
 expands affected molecules to whole complexes if any local-rate rules
 exist (lines 4516–4534), (2) maps affected types to candidate rule
-indices (lines 4549–4578), (3) for each candidate, recomputes
-embedding totals via the pattern-matching layer above. Per-rule deltas
+indices (lines 4549–4578), (3) for each candidate, decides which
+molecules' rows could have changed and hands each to `refresh_mol_row`.
+That takes the old row out of the rule's totals, has `compute_mol_row`
+work out the new one via the pattern-matching layer above, adds it back,
+and updates the samplers and per-complex tallies. `compute_mol_row`
+changes no stored count, so it can also be asked what a row should be.
+`rescan_all_molecules_for_rule` is the from-scratch counterpart, for when
+a whole rule has to be priced again, as at session start; the comment above
+it lists how the two differ. Per-rule deltas
 feed `set_rule_propensity` and a running `total_propensity` sum;
 baseline flushes at the loop top (line 6577) absorb FP drift. They come
 every 4,096 events, and sooner when the drift bound of issue #150 says
