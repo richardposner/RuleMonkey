@@ -2898,13 +2898,20 @@ Model load_model(const std::string& xml_path,
           std::unordered_map<std::string, std::pair<int, int>> id_flat;
           auto pat = parse_pattern(pn, model, id_flat, owner);
 
-          // Species observable quantifier
+          // Species observable quantifier.  BNG2 writes one on a
+          // Molecules pattern too, but its Observable::match never reads
+          // it there: `Molecules M {MatchOnce}R()<2` counts every species
+          // with an R.  Dropped, so the engine, which counts a {MatchOnce}
+          // pattern per complex as it does a Species one, cannot apply it
+          // (issue #218).
           auto rel = opt_attr(pn, "relation");
           auto qty = opt_attr(pn, "quantity");
-          if (!rel.empty())
-            pat.relation = rel;
-          if (!qty.empty())
-            pat.quantity = std::stoi(qty);
+          if (obs.type == "Species") {
+            if (!rel.empty())
+              pat.relation = rel;
+            if (!qty.empty())
+              pat.quantity = std::stoi(qty);
+          }
 
           // `{MatchOnce}` (issue #165).
           pat.match_once = xml_flag_set(opt_attr(pn, "matchOnce"));

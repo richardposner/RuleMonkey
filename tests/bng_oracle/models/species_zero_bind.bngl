@@ -1,0 +1,44 @@
+# Species observables whose relation a count of zero satisfies, as complexes
+# join (issue #218): the issue's model, and a rate law reading one.
+#
+# 100 L and 100 R bind at kf.  BNG2 applies the relation to every species
+# (Observable::match), so
+#   NoR       R()<1             counts free L, and Z
+#   AtMost1R  R()<=1            counts every complex: 200 - LR, and Z
+#   NoLR      L(r!1).R(l!1)<1   counts free L, free R and Z; Z is made at
+#                               kz*NoLR, so a rate law reads it
+# RuleMonkey 3.14.0 counted only the complexes a pattern matched: NoR read 0
+# and AtMost1R 100 at every time, NoLR read 0, and Z was never made.  The
+# binding is second order, so the reference is BNG2's network SSA.
+begin model
+begin parameters
+  kf  0.01
+  kz  0.05
+end parameters
+begin molecule types
+  L(r)
+  R(l)
+  Z()
+end molecule types
+begin seed species
+  L(r) 100
+  R(l) 100
+end seed species
+begin observables
+  Species   NoR       R()<1
+  Species   AtMost1R  R()<=1
+  Species   NoLR      L(r!1).R(l!1)<1
+  Molecules LR        L(r!1).R(l!1)
+  Molecules Z_n       Z()
+end observables
+begin functions
+  fz() = kz*NoLR
+end functions
+begin reaction rules
+  Bind: L(r) + R(l) -> L(r!1).R(l!1)  kf
+  MZ:   0 -> Z()                      fz()
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

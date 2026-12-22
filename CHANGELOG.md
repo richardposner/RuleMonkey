@@ -40,6 +40,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A Species observable whose quantity relation a count of zero satisfies
+  counts the complexes it does not match (issue #218).** BNG2 applies the
+  relation of `Species NoR R()<1` (or `R()<=1`, `R()<2`, `R()==0`,
+  `R()>=0`) to every species, so a species with no R counts. RuleMonkey
+  counted only complexes the pattern matched, with no warning: on 100 L and
+  100 R binding, `NoR R()<1` read 0 for BNG2's 100 at t = 0, and
+  `AtMost1R R()<=1` 100 for 200; on the issue's static pool `R()<2` read
+  50 for 55. A rate law reading such an observable ran slow, or never
+  fired. The sample-time walk, the incremental tracker and a local function
+  read through a complex tag now apply the relation to a count of zero, and
+  the first two add the complexes they never visit (those with no molecule
+  of the pattern's type) from the pool's complex count. A local function
+  read through a molecule tag counts 0 at a molecule of another type, as
+  BNG2 does. And the loader drops the relation on a Molecules observable,
+  which BNG2 never reads there: `Molecules M {MatchOnce}R()<2` read 50 for
+  BNG2's 60. Models without such observables run byte-identical. New test
+  `species_zero_count_test` and BNG2-oracle models `species_zero_count` and
+  `species_zero_bind`; all fail on `main`.
+
 - **A seed species with a component or a state its molecule type does not
   declare is refused at load (issue #209).** Seeding dropped a component it
   could not find on the molecule type, and a state the component does not
