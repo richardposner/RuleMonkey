@@ -1447,6 +1447,25 @@ if(TARGET rm_scan)
     set_tests_properties(rm_scan_rejects_bad_spec PROPERTIES WILL_FAIL TRUE)
 endif()
 
+# Strict numeric arguments for both drivers (issue #220): a value with
+# trailing text (`--reps 1e3x`, `n_steps 4x`), a fraction for an integer,
+# a negative seed, `inf` / `nan`, or an out-of-range value must stop the run
+# with a message naming the argument; an integer written as an exact float
+# (`--reps 1e3`) must be that integer.  One CMake script runs every case and
+# checks the exit code, the message and that nothing ran.
+if(TARGET rm_driver AND TARGET rm_scan)
+    add_test(
+        NAME cli_strict_numeric_args
+        COMMAND ${CMAKE_COMMAND}
+            -DRM_DRIVER=$<TARGET_FILE:rm_driver>
+            -DRM_SCAN=$<TARGET_FILE:rm_scan>
+            -DMODEL=${_rulemonkey_test_dir}/reference/nfsim/xml/A_plus_A.xml
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_strict_numeric_args
+            -P ${_rulemonkey_test_dir}/cli/strict_numeric_args.cmake
+    )
+    set_tests_properties(cli_strict_numeric_args PROPERTIES TIMEOUT 600)
+endif()
+
 # BNG2-oracle suite (tests/bng_oracle): models whose reference is BioNetGen's
 # own network expansion rather than an NFsim ensemble, because they pin
 # behaviour NFsim does not have.  Scored by z against the committed BNG2 mean;
