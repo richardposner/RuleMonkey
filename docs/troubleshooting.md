@@ -152,6 +152,34 @@ resolve.  Most common causes:
   `min` / `max`, `pow`, …) are provided by ExprTk; user-defined global
   functions need a matching `<Function>` block in the XML.
 
+### `… reads time(), but RuleMonkey fixes this value when it loads the model, as if time() were 0`
+
+A value that RuleMonkey works out once, when it loads the model, calls
+`time()`. Such values are a parameter's `value` or `expr`, a seed species'
+amount, an energy pattern's energy, and the rate constants of an
+elementary, Michaelis-Menten or Arrhenius rate law:
+
+```
+parameter 'k' (1e-4*time()) reads time(), but RuleMonkey fixes this value when it loads the model, as if time() were 0: to make a rate change with time, write it as a function, such as f() = k*(1+time())
+XML: rule 'RR1' (R1): rate constant (1e-4*(1+time())) reads time(), but RuleMonkey fixes this value when it loads the model, …
+```
+
+RM has no clock when it loads the model, so it used to read `time()` as 0
+there and keep that number for the whole run, without a word: a parameter
+`1e-4*time()` was 0, so its rule never fired (issue #204). BNG2.pl refuses
+`time()` in a parameter and written into a rate law, so the XML was most
+likely written or edited by something else. To make a rate change with time, write it as a
+function and use the function as the rate law, as BNG2.pl requires:
+
+```
+begin functions
+  f() = k*(1+time())
+end functions
+begin reaction rules
+  R1: A(b) + B(a) -> A(b!1).B(a!1) f()
+end reaction rules
+```
+
 ### `XML: rule '…': <StateChange site="…"> names no component of the rule's reactant patterns`
 
 An operation in a rule's `<ListOfOperations>` names an id that no pattern
