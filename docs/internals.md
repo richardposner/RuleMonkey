@@ -431,14 +431,16 @@ the pool and compares it with what the event loop has kept:
 
 Counts must match exactly. Rates and sums of rates may differ by rounding.
 A sum kept by adding and subtracting is also allowed the rounding its own
-writes can have left in it (`RunningSumDrift`), because a sum whose terms
-have all gone back to zero is left holding that rounding. On the first
+writes can have left in it (`RunningSumDrift`), because a sum whose large
+terms have gone is left holding their rounding. On the first
 value that differs the audit prints the rule, the molecule, the field, both
 values and the event count, and aborts.
 
 `kRecountAudit` gates it: on in Debug and ASan builds, out of Release. It
-runs at the end of every `run_ssa` call, except one the molecule limit
-stopped, whose last event is left out of the rules on purpose.
+runs at the end of every `run_ssa` call, with two exceptions: a call the
+molecule limit stopped, whose last event is left out of the rules on
+purpose, and a call of no length in a model with a rate that reads the
+clock.
 `RM_RECOUNT_AUDIT_EVERY=N` in the environment also runs it after every Nth
 event; it is read once, as the engine is built. One audit costs O(rules x
 molecules) and changes nothing in the engine.
@@ -446,7 +448,8 @@ molecules) and changes nothing in the engine.
 It does not cover the `cache_init` flags, a sampler's weights one by one,
 the observables (#172), or the rates of a rule the loader refuses and
 `--ignore-unsupported` lets through (three or more reactants with a local
-rate).
+rate). Another model the loader refuses can fail the audit when run that
+way, since RuleMonkey does not price it correctly.
 
 ## Event trace
 

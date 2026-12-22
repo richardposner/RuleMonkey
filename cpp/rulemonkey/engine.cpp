@@ -2538,17 +2538,18 @@ bool nary_shape_supported(const Rule& rule) {
 // loop runs.  Both types are empty, and every call on them nothing, where the
 // audit is compiled out.
 
-// How far rounding can have moved a running sum since it was last summed
-// afresh: each write is off by at most half a spacing of doubles at the
+// How far rounding can have moved a running sum: each addition, those of the
+// last fresh sum included, is off by at most half a spacing of doubles at the
 // largest value the sum has held, the bound issue #150 puts on
-// total_propensity.  A sum whose terms have all gone back to zero is left
-// holding that rounding, so no tolerance relative to the sum allows for it.
+// total_propensity.  A sum whose large terms have gone is left holding their
+// rounding, so no tolerance relative to the sum allows for it.
 template <bool On> struct RunningSumDrift {
   double high_water = 0;
   int64_t writes = 0;
-  void reset(double sum) {
+  // `sum` was just added up from `terms` terms, none of them negative.
+  void reset(double sum, std::size_t terms) {
     high_water = std::fabs(sum);
-    writes = 0;
+    writes = static_cast<int64_t>(terms);
   }
   void wrote(double sum) {
     high_water = std::max(high_water, std::fabs(sum));
@@ -2559,7 +2560,7 @@ template <bool On> struct RunningSumDrift {
   }
 };
 template <> struct RunningSumDrift<false> {
-  void reset(double /*sum*/) {}
+  void reset(double /*sum*/, std::size_t /*terms*/) {}
   void wrote(double /*sum*/) {}
   // Not static, so that both forms are called alike.
   double bound() const { return 0; } // NOLINT(readability-convert-member-functions-to-static)
@@ -2582,6 +2583,15 @@ template <bool On> struct RecountAuditCadence {
   }
   void end() { running = false; }
   bool in_audit() const { return running; }
+  // The molecule limit stopped this call: the event that passed it is in the
+  // pool and not in the rules, on purpose, so the call ends unaudited.
+  bool limit_stop = false;
+  void stopped_at_limit() { limit_stop = true; }
+  bool due_at_end() {
+    bool const due_now = !limit_stop;
+    limit_stop = false;
+    return due_now;
+  }
   // Lets a harness tell a run that passed the audit from one by a driver that
   // has none.
   void report() const {
@@ -2595,6 +2605,9 @@ template <> struct RecountAuditCadence<false> {
   void end() {}
   // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
   bool in_audit() const { return false; }
+  void stopped_at_limit() {}
+  // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
+  bool due_at_end() { return false; }
   void report() const {}
 };
 
@@ -6311,7 +6324,7 @@ struct Engine::Impl {
                        : 0.0;
       t.rate_sum += e.rep_rate;
     }
-    rs.percx_drift[slot].reset(t.rate_sum);
+    rs.percx_drift[slot].reset(t.rate_sum, t.list.size());
   }
 
   // Effective reactant counts for compute_propensity: the complex count for a
@@ -6697,8 +6710,8 @@ struct Engine::Impl {
       double const rate = evaluate_rate(rule);
       new_propensity = compute_propensity(rs, rule, rate, percx_a(rule_idx), percx_b(rule_idx));
     }
-    rs.local_drift[0].reset(rs.local_propensity_total);
-    rs.local_drift[1].reset(rs.local_propensity_b_total);
+    rs.local_drift[0].reset(rs.local_propensity_total, rs.mol_data.size());
+    rs.local_drift[1].reset(rs.local_propensity_b_total, rs.mol_data.size());
     set_rule_propensity(rs, new_propensity);
   }
 
@@ -12387,12 +12400,6 @@ struct Engine::Impl {
       clock_h = clock_hmax;
     }
 
-    // False once the molecule limit has stopped the run: the event that
-    // passed it is in the pool and not in the rules, on purpose.  A session
-    // that goes on from there starts from those rules, and the audit of that
-    // next call says so.
-    [[maybe_unused]] bool rules_current = true;
-
     // Main SSA loop
     while (clock_elapsed < t_end_el) {
       // Cooperative cancellation: between-event safe point.  Throwing
@@ -12834,7 +12841,7 @@ struct Engine::Impl {
         timing_fire += std::chrono::duration<double>(t2 - t1).count();
         timing_obs += std::chrono::duration<double>(t3 - t2).count();
         ++event_count;
-        rules_current = false;
+        recount_audit_cadence_.stopped_at_limit();
         break;
       }
 
@@ -12870,7 +12877,10 @@ struct Engine::Impl {
     timing_wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - wall_t0).count();
 
     if constexpr (kRecountAudit) {
-      if (rules_current)
+      // A call of no length leaves the clock-driven rules as the call before
+      // priced them, which can be an ulp short of this call's clock.
+      bool const priced = t_end_el > 0 || clock_rules.empty();
+      if (recount_audit_cadence_.due_at_end() && priced)
         audit_rule_state("at the end of the run");
     }
 
