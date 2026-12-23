@@ -7,8 +7,9 @@ anything but the whole trajectory it was asked for (a row at every time of
 the grid, every value finite) is a failure of the model.  Leaving it out of
 the ensemble is not an option: that turned a segfault on half the seeds into
 a five-replicate ensemble that still passed, and a segfault on every seed
-into an "other" the CI gate did not count (issue #221).  A replicate that runs out its time is a failure in
-benchmark_feature_coverage.py and its own TIMEOUT category in the others.
+into an "other" the CI gate did not count (issue #221).  A replicate that
+runs out its time is a failure in benchmark_feature_coverage.py and its own
+TIMEOUT category in the others.
 
 check_columns() is the same rule for the comparison: the runners match RM's
 columns to the reference's by name and score the ones both have, so output
@@ -108,19 +109,25 @@ def check_trajectory(
             return RepFailure(
                 seed, f"exit 0 with {row[ci]} in {headers[ci]} at t={row[0]:g}", tail(stderr)
             )
-    # rm_driver prints times to 17 digits; they sit within 1e-14 of the grid.
-    tol = 1e-6 * max(1.0, abs(t_end))
+    # rm_driver labels row i as i * (t_end / n_steps) and prints 17 digits,
+    # so a row sits within about 3e-16 * t_end of the grid.  The comparisons match
+    # times by round(t, 6) (feature_coverage, benchmark_validate) or to
+    # 1e-9 * t_end (benchmark_full); a row that passed a looser check than
+    # theirs could still match no reference time and go unscored.
+    tol = 1e-12 * max(1.0, abs(t_end))
     last = rows[-1][0]
     if abs(last - t_end) > tol:
         return RepFailure(
-            seed, f"exit 0 with a trajectory that ends at t={last:g}, not {t_end:g}", tail(stderr)
+            seed,
+            f"exit 0 with a trajectory that ends at t={last:.12g}, not {t_end:g}",
+            tail(stderr),
         )
     for i, row in enumerate(rows):
         grid = i * t_end / (want - 1)
         if abs(row[0] - grid) > tol:
             return RepFailure(
                 seed,
-                f"exit 0 with a row at t={row[0]:g} where the grid has t={grid:g}",
+                f"exit 0 with a row at t={row[0]:.12g} where the grid has t={grid:.12g}",
                 tail(stderr),
             )
     return None

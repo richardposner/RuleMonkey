@@ -90,7 +90,7 @@ def replay(
     nan_row: int | None = None,
     garbage_row: int | None = None,
     short_last_row: bool = False,
-    off_grid: bool = False,
+    off_grid: float = 0.0,
     all_at_end: bool = False,
 ) -> str:
     """A driver that prints a reference mean as an rm_driver trajectory.
@@ -98,8 +98,8 @@ def replay(
     rename: prefix every observable with X_, so none matches the reference.
     nan_row, garbage_row: print nan, or a word, for the first observable on
     that row.  short_last_row: leave the last value off the last row.
-    off_grid: move every row but the first and last 1e-3 later in time and
-    double its values, which only a comparison of those rows would see.
+    off_grid: move every row but the first and last this much later in time
+    and double its values, which only a comparison of those rows would see.
     all_at_end: print every row at the last time."""
     with open(mean_tsv) as f:
         lines = [line.rstrip("\n") for line in f if line.strip()]
@@ -115,7 +115,7 @@ def replay(
         rows[-1] = rows[-1][:-1]
     if off_grid:
         for row in rows[1:-1]:
-            row[:] = [repr(float(row[0]) + 1e-3)] + [repr(2 * float(v)) for v in row[1:]]
+            row[:] = [repr(float(row[0]) + off_grid)] + [repr(2 * float(v)) for v in row[1:]]
     if all_at_end:
         for row in rows:
             row[0] = rows[-1][0]
@@ -132,10 +132,12 @@ NAN = replay("nan", fc_ref(FC_MODEL), nan_row=1)  # A_total at t = 2
 GARBAGE = replay("garbage", fc_ref(FC_MODEL), garbage_row=1)
 SHORT_ROW = replay("short_row", fc_ref(FC_MODEL), short_last_row=True)
 CORPUS_RENAMED = replay("corpus_renamed", CORPUS_REF, rename=True)
-OFF_GRID = replay("off_grid", fc_ref(FC_MODEL), off_grid=True)
+# Off the grid by more than check_trajectory allows (1e-12 * t_end) and by
+# more than the comparisons match times to (round(t, 6); 1e-9 * t_end).
+OFF_GRID = replay("off_grid", fc_ref(FC_MODEL), off_grid=1e-9)  # t_end 200
 CORPUS_REPLAY = replay("corpus_replay", CORPUS_REF)
-OFF_GRID_CORPUS = replay("off_grid_corpus", CORPUS_REF, off_grid=True)
-OFF_GRID_NO_INVARIANTS = replay("off_grid_ni", fc_ref(FC_NO_INVARIANTS), off_grid=True)
+OFF_GRID_CORPUS = replay("off_grid_corpus", CORPUS_REF, off_grid=5e-6)  # t_end 10
+OFF_GRID_NO_INVARIANTS = replay("off_grid_ni", fc_ref(FC_NO_INVARIANTS), off_grid=5e-5)
 ALL_AT_END = replay("all_at_end", fc_ref(FC_MODEL), all_at_end=True)
 ORACLE_RENAMED = replay("oracle_renamed", ORACLE_REF, rename=True)
 ORACLE_NAN = replay("oracle_nan", ORACLE_REF, nan_row=2)
@@ -288,13 +290,13 @@ def test_fc_nan_fails() -> None:
 
 
 def test_fc_rows_off_the_time_grid_fail() -> None:
-    """The comparison matches RM's rows to the reference's by time, so rows
-    1e-3 off the grid, at double the values, matched only t = 0 and t_end.
-    Before the fix: `RM: 4/4 OK, tz=0.00->PASS`, exit 0."""
+    """The comparison matches RM's rows to the reference's by round(t, 6),
+    so rows 5e-5 off the grid, at double the values, matched only t = 0 and
+    t_end.  Before the fix: `RM: 4/4 OK, tz=0.00->PASS`, exit 0."""
     rc, out, report = run_fc(OFF_GRID_NO_INVARIANTS, reps=4, model=FC_NO_INVARIANTS)
     assert "TOTAL: 0 PASS / 1 FAIL / 0 other" in out, out[-2000:]
     assert rc == 1, (rc, out[-2000:])
-    assert "seed 42: exit 0 with a row at t=1.001 where the grid has t=1" in report, report
+    assert "seed 42: exit 0 with a row at t=1.00005 where the grid has t=1" in report, report
 
 
 def test_fc_timed_out_rep_fails_the_model() -> None:
@@ -518,7 +520,7 @@ def test_fc_rep_reports_why() -> None:
         (SHORT_ROW, "exit 0 with 6 values on the row at t=200, under 7 columns", False),
         # This parser skips a row it cannot read; the row count catches it.
         (GARBAGE, "exit 0 with 100 trajectory rows of 101", False),
-        (OFF_GRID, "exit 0 with a row at t=2.001 where the grid has t=2", False),
+        (OFF_GRID, "exit 0 with a row at t=2.000000001 where the grid has t=2", False),
         (ALL_AT_END, "exit 0 with a row at t=200 where the grid has t=0", False),
         (BAD_BYTES, "exit 134", False),
         (stand_in("silent", "exit 0"), "exit 0 with no output", False),
@@ -626,21 +628,38 @@ def test_full_rows_off_the_time_grid_fail() -> None:
     rc, out, report = run_full(OFF_GRID_CORPUS)
     assert "PASS: 0  FAIL: 1  TIMEOUT: 0  SKIP: 0" in out, out[-2000:]
     assert rc == 1, (rc, out[-2000:])
-    assert "seed 42: exit 0 with a row at t=0.101 where the grid has t=0.1" in out, out[-2000:]
+    assert "seed 42: exit 0 with a row at t=0.100005 where the grid has t=0.1" in out, out[-2000:]
 
 
 def test_full_refuses_to_start_on_nothing_to_test() -> None:
-    """--reps 0 used to file the model as a TIMEOUT and a misspelled model
-    name as a SKIP, both with exit 0; a driver missing or named on PATH
-    exited 1 with the same message."""
+    """--reps 0 used to file the model as a TIMEOUT, a misspelled model name
+    as a SKIP, and a tier with no model in the corpus as nothing at all, each
+    with exit 0; a driver missing or named on PATH exited 1."""
     needs_python_310("benchmark_full.py")
-    rc, out = run("benchmark_full.py", REPLAY, CORPUS_MODEL, "--reps", "0", "--no-verify-manifest")
+    report = ["--no-verify-manifest", "--output", os.path.join(_SCRATCH, "start.md")]
+    rc, out = run("benchmark_full.py", REPLAY, CORPUS_MODEL, "--reps", "0", *report)
     assert rc == 2 and "--reps must be at least 1" in out, (rc, out[-2000:])
-    rc, out = run("benchmark_full.py", REPLAY, "A_plus_AA", "--no-verify-manifest")
+    rc, out = run("benchmark_full.py", REPLAY, "A_plus_AA", *report)
     assert rc == 2 and "A_plus_AA" in out and "not in" in out, (rc, out[-2000:])
     missing = os.path.join(_SCRATCH, "no_such_driver")
-    rc, out = run("benchmark_full.py", missing, CORPUS_MODEL, "--no-verify-manifest")
+    rc, out = run("benchmark_full.py", missing, CORPUS_MODEL, *report)
     assert rc == 2 and "no executable rm_driver" in out, (rc, out[-2000:])
+    # The smoke tier lists nfsim-corpus models only.
+    basic = os.path.join(REPO_ROOT, "tests", "reference", "basicmodels")
+    rc, out = run("benchmark_full.py", REPLAY, "--ref-dir", basic, "--tier", "smoke", *report)
+    assert rc == 2 and "no models selected" in out, (rc, out[-2000:])
+
+
+def test_basicmodels_batch_takes_the_ids_it_has() -> None:
+    """The corpus has no r27 or r28.  A range runs the ids it has; a range
+    with none exits 2 rather than passing on nothing."""
+    needs_python_310("basicmodels.py")
+    report = ["--no-verify-manifest", "--output", os.path.join(_SCRATCH, "batch.md")]
+    rc, out = run("basicmodels.py", KILL, "--batch", "26..28", "--reps", "1", *report)
+    assert "PASS: 0  FAIL: 1  TIMEOUT: 0  SKIP: 0" in out, out[-2000:]
+    assert rc == 1 and "r26" in out, (rc, out[-2000:])
+    rc, out = run("basicmodels.py", KILL, "--batch", "27..28", *report)
+    assert rc == 2 and "--batch 27..28 names no model" in out, (rc, out[-2000:])
 
 
 def test_full_driver_named_on_path_runs() -> None:
@@ -701,7 +720,7 @@ SHORT_OR_GARBLED = [
     (TRUNCATED, "exit 0 with 3 trajectory rows of 101"),
     (NAN, "exit 0 with nan in A_total at t=2"),
     (SHORT_ROW, "exit 0 with 6 values on the row at t=200, under 7 columns"),
-    (OFF_GRID, "exit 0 with a row at t=2.001 where the grid has t=2"),
+    (OFF_GRID, "exit 0 with a row at t=2.000000001 where the grid has t=2"),
     (ALL_AT_END, "exit 0 with a row at t=200 where the grid has t=0"),
     (GARBAGE, "unparseable output"),
     (BAD_BYTES, "exit 134"),
@@ -789,7 +808,32 @@ def test_validate_rows_off_the_time_grid_fail() -> None:
     rc, out = run("benchmark_validate.py", OFF_GRID_CORPUS, CORPUS_MODEL)
     assert "PASS: 0  FAIL: 1  SKIP: 0" in out, out[-2000:]
     assert rc == 1, (rc, out[-2000:])
-    assert f"{CORPUS_MODEL}: seed 42: exit 0 with a row at t=0.101" in out, out[-2000:]
+    assert f"{CORPUS_MODEL}: seed 42: exit 0 with a row at t=0.100005" in out, out[-2000:]
+
+
+def test_validate_refuses_to_start_on_nothing_to_test() -> None:
+    """A misspelled model name used to be a SKIP, exit 0."""
+    rc, out = run("benchmark_validate.py", REPLAY, "A_plus_AA")
+    assert rc == 2 and "not in" in out and "A_plus_AA" in out, (rc, out[-2000:])
+    rc, out = run("benchmark_validate.py", REPLAY, CORPUS_MODEL, "--reps", "0")
+    assert rc == 2 and "--reps must be at least 1" in out, (rc, out[-2000:])
+
+
+def test_refactor_equivalence_stat_nan_fails() -> None:
+    """Stat mode compares two drivers' ensembles by z.  A NaN made z NaN,
+    and NaN >= the threshold is false: PASS."""
+    import refactor_equivalence as re_
+
+    def gdat(*rows: str) -> str:
+        return "# time\tA\tB\n" + "".join(r + "\n" for r in rows)
+
+    ref = [gdat("0\t1\t5", f"1\t{2 + i}\t5", f"2\t{3 + i}\t5") for i in range(3)]
+    new = [gdat("0\t1\t5", f"1\t{2 + i}\t5", f"2\t{3 + i}\t5") for i in range(3)]
+    assert re_.compare_ensembles(ref, new)["verdict"] == "PASS"
+    new[1] = gdat("0\t1\t5", "1\tnan\t5", "2\t4\t5")
+    res = re_.compare_ensembles(ref, new)
+    assert res["verdict"] == "FAIL", res
+    assert res["detail"] == "new output has nan in A at t=1", res
 
 
 def run_oracle(driver: str) -> tuple[int, str]:
@@ -876,6 +920,7 @@ TESTS = [
     test_full_rows_off_the_time_grid_fail,
     test_full_refuses_to_start_on_nothing_to_test,
     test_full_driver_named_on_path_runs,
+    test_basicmodels_batch_takes_the_ids_it_has,
     test_full_rep_timeout_stays_a_timeout,
     test_full_rep_reports_why,
     test_basicmodels_crash_fails_the_run,
@@ -884,6 +929,8 @@ TESTS = [
     test_validate_header_only_is_a_fail,
     test_validate_unmatched_columns_fail,
     test_validate_rows_off_the_time_grid_fail,
+    test_validate_refuses_to_start_on_nothing_to_test,
+    test_refactor_equivalence_stat_nan_fails,
     test_bng_oracle_replay_passes,
     test_bng_oracle_header_only_fails,
     test_bng_oracle_nan_fails,

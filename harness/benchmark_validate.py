@@ -17,11 +17,13 @@ Usage:
 
 A model FAILs when its max z reaches the threshold; when an RM rep crashed,
 exited nonzero, or printed anything but the n_steps + 1 evenly spaced rows
-from 0 to t_end it was asked for, in finite numbers; or when RM's output gave the comparison
-nothing to score (no column for a reference observable).  A rep that runs
-out of time is reported as TIMEOUT and counted under SKIP, like a model with
-no XML or no NFsim ensemble.  The run exits 1 when any model FAILed, 0
-otherwise; at the default of 1 rep a large z is more often noise.
+from 0 to t_end it was asked for, in finite numbers; or when RM's output
+gave the comparison nothing to score (no column for a reference
+observable).  A rep that runs out of time is reported as TIMEOUT and
+counted under SKIP, like a model with no XML or no NFsim ensemble.  The run
+exits 1 when any model FAILed, 0 otherwise (at the default of 1 rep a large
+z is more often noise), and 2 before it starts on --reps below 1 or a model
+name not in sim_params.tsv.
 """
 
 import concurrent.futures
@@ -291,7 +293,15 @@ def main():
         idx = args.index("--reps")
         n_reps = int(args[idx + 1])
         args = args[:idx] + args[idx + 2 :]
+    if n_reps < 1:
+        print(f"ERROR: --reps must be at least 1 (got {n_reps})", file=sys.stderr)
+        sys.exit(2)
 
+    # A misspelled name used to be a SKIP, and the run passed on nothing.
+    unknown = [m for m in args if m not in sim_params]
+    if unknown:
+        print(f"ERROR: not in {PARAMS}: {', '.join(unknown)}", file=sys.stderr)
+        sys.exit(2)
     models = args if args else sorted(sim_params.keys())
     model_timeouts = load_timeouts()
 

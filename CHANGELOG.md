@@ -77,31 +77,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on it as well as on the FAIL count. `benchmark_full.py` (and
   `basicmodels.py` through it) and `benchmark_validate.py` had filed a
   crashed rep as a TIMEOUT and exited 0; a crash is now a FAIL and those
-  runs exit 1 on any FAIL. `benchmark_full.py` exits 2 before it starts on
-  `--reps` below 1, a model name not in `sim_params.tsv` or a missing
-  `rm_driver`, where it had filed the first as a TIMEOUT and the second as
-  a SKIP and exited 0. All three runners, and `tests/bng_oracle/check.py`,
-  scored only what a run printed: the rows it had, matched to the
-  reference's by time (by position in `check.py`), the columns whose names
-  matched the reference's, and values that compare against a threshold. A
-  driver that printed the header alone passed; one asked for `t_end` 0
-  passed all 90 feature_coverage models; rows 0.001 off the time grid at
-  double the values passed feature_coverage and `benchmark_validate.py`;
-  output with every observable renamed passed feature_coverage at tz 0
-  (unless the model declares an invariant) and was a SKIP in
-  `benchmark_full.py`; a NaN passed `benchmark_validate.py` and `check.py`.
-  A rep that exits 0 with anything but the `n_steps + 1` evenly spaced rows
-  from 0 to `t_end` (`check.py`: that many rows, the last at `t_end`), with
-  a row short of a value, or with a value that is not finite, is now a
-  failed rep, and output with no column for an observable of the reference
-  fails its model. Stderr that is not UTF-8 is decoded with replacement; it
-  used to make a rep fail with no reason given, or end a
-  `benchmark_validate.py` run with `UnicodeDecodeError`.
-  `tests/harness/test_rep_failures.py` (ctest `rep_failures_test`) runs each
-  harness with stand-in drivers that die on a signal, exit 1 or 134, hang,
-  print no rows or a cut-short trajectory, or replay a reference with its
-  observables renamed, its rows off the time grid, a NaN, a short row or a
-  word in it.
+  runs exit 1 on any FAIL. Both exit 2 before they start on `--reps` below
+  1 or a model name not in `sim_params.tsv` (`benchmark_full.py` had filed
+  them as a TIMEOUT and a SKIP, exit 0), and `benchmark_full.py` also on a
+  missing `rm_driver` or a run that selects no model; `basicmodels.py
+  --batch` runs the ids in its range that the corpus has. All three
+  runners, and `tests/bng_oracle/check.py`, scored only what a run printed:
+  the rows it had, matched to the reference's by time (by position in
+  `check.py`), the columns whose names matched the reference's, and values
+  that compare against a threshold. A driver that printed the header alone
+  passed; one asked for `t_end` 0 passed all 90 feature_coverage models;
+  rows 0.001 off the time grid at double the values passed feature_coverage
+  and `benchmark_validate.py`; output with every observable renamed passed
+  feature_coverage at tz 0 (unless the model declares an invariant) and was
+  a SKIP in `benchmark_full.py`; a NaN passed `benchmark_validate.py`,
+  `check.py` and `refactor_equivalence.py --mode stat`. A rep that exits 0
+  with anything but the `n_steps + 1` rows at `i * t_end / n_steps` (to
+  1e-12 of `max(1, t_end)`; `check.py`: that many rows, the last at
+  `t_end`), with a row short of a value, or with a value that is not
+  finite, is now a failed rep; output with no column for an observable of
+  the reference fails its model; and a value that is not finite in either
+  driver's output fails the model in `refactor_equivalence.py --mode stat`.
+  Stderr that is not UTF-8 is decoded with replacement; it used to make a
+  rep fail with no reason given, or end a `benchmark_validate.py` run with
+  `UnicodeDecodeError`. `tests/harness/test_rep_failures.py` (ctest
+  `rep_failures_test`) runs each harness with stand-in drivers that die on
+  a signal, exit 1 or 134, hang, print no rows or a cut-short trajectory,
+  or replay a reference with its observables renamed, its rows off the time
+  grid, a NaN, a short row or a word in it.
 
 - **A seed species with a component or a state its molecule type does not
   declare is refused at load (issue #209).** Seeding dropped a component it

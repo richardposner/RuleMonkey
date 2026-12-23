@@ -916,7 +916,8 @@ def run_rm_rep(xml_path, t_end, n_steps, seed, rm_flags=None, timeout=30):
     Returns (headers, rows, stderr, wall_s), or a RepFailure saying why the
     rep produced no trajectory: a signal, a nonzero exit, the timeout, or
     output that is not the n_steps + 1 evenly spaced rows from 0 to t_end it
-    was asked for, in finite numbers.  The caller fails the model on any of these (issue #221).
+    was asked for, in finite numbers.  The caller fails the model on any of
+    these (issue #221).
     """
     cmd = [RM_DRIVER, xml_path, str(t_end), str(n_steps), str(seed)]
     if rm_flags:

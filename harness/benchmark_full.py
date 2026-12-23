@@ -45,8 +45,8 @@ ran out of time is a TIMEOUT.  A model whose output has no column for an
 observable of the NFsim reference is a FAIL too: nothing scored is not a
 pass.  The run exits 1 when any model FAILed, 0 otherwise (a TIMEOUT
 included), and 2 before running anything when there is no rm_driver,
---reps is below 1, or a model named on the command line is not in
-sim_params.tsv.
+--reps is below 1, a model named on the command line is not in
+sim_params.tsv, or no model is selected.
 """
 
 import bisect
@@ -957,6 +957,11 @@ def main():
             )
     else:
         models = sorted(sim_params.keys())
+    # A run over no models (a tier none of whose models is in this corpus,
+    # as with basicmodels.py --tier smoke) printed all zeros and exited 0.
+    if not models:
+        print(f"ERROR: no models selected from {PARAMS}", file=sys.stderr)
+        sys.exit(2)
 
     # Sort fastest-first using NFsim time as proxy, unknown models last
     # (RM-specific slow models will still be slow, but this gets fast ones done first)
