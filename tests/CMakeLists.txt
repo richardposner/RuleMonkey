@@ -311,7 +311,7 @@ add_test(
 # folded into a parameter, and requires the two to agree on the trajectory
 # (the skip is exact) AND on the wall time (the skip is free).  The twin also
 # covers the other direction: add_molecules moves the observable from outside
-# the event loop, where the value cache is the only thing watching.
+# the event loop, and the rates have to follow.
 add_executable(local_fcn_rescan_gate_test cpp/local_fcn_rescan_gate_test.cpp)
 target_link_libraries(local_fcn_rescan_gate_test PRIVATE rulemonkey)
 
@@ -877,6 +877,22 @@ target_link_libraries(deleted_local_rate_test PRIVATE rulemonkey)
 add_test(
     NAME deleted_local_rate_test
     COMMAND deleted_local_rate_test ${_rulemonkey_test_dir}/cpp/deleted_local_rate_model.xml
+)
+
+# Local rates after a paused session's add_molecules, add_species and
+# remove_species (issues #238, #239).  The calls priced a molecule in a reused
+# slot from the deleted molecule's observable entry, add_molecules skipped a
+# local rate that reads a global observable, and an event that brought that
+# observable back to its value before the call left the rates stale.  Means
+# against closed forms, and checks that hold at every seed.
+add_executable(session_local_rate_test cpp/session_local_rate_test.cpp)
+target_link_libraries(session_local_rate_test PRIVATE rulemonkey)
+
+add_test(
+    NAME session_local_rate_test
+    COMMAND session_local_rate_test
+        ${_rulemonkey_test_dir}/cpp/deleted_local_rate_model.xml
+        ${_rulemonkey_test_dir}/cpp/session_global_rate_model.xml
 )
 
 # A Fixed-species clamp that deletes its surplus erased the deleted molecules

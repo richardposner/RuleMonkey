@@ -1,0 +1,43 @@
+# Fixture for session_local_rate_test: a local rate that also reads a global
+# observable.  Each U flips at f(x) = kf*Vol*Uphos(x), where Vol counts every
+# V in the system and Uphos(x), read at x, is 1 for every U here.  No rule
+# has V beside U, so the flip rate moves only through Vol.  At a fixed Vol,
+#
+#   U(m~1) is Binomial(NU, 1 - exp(-kf*Vol*t))
+#
+# V is deleted at kdel and made from S at kconv, both off by default, so an
+# event can bring Vol back to a value it had before.
+begin model
+begin parameters
+  NU    400
+  NV    0
+  kf    0.001
+  kdel  0
+  kconv 0
+end parameters
+begin molecule types
+  V()
+  S()
+  U(m~0~1,p~0~1)
+end molecule types
+begin seed species
+  V() NV
+  U(m~0,p~1) NU
+end seed species
+begin observables
+  Molecules Vol   V()
+  Molecules Uphos U(p~1)
+  Molecules U1    U(m~1)
+end observables
+begin functions
+  f(x) = kf*Vol*Uphos(x)
+end functions
+begin reaction rules
+  Rflip: %x:U(m~0) -> %x:U(m~1)  f(x)
+  Rdel:  V() -> 0    kdel DeleteMolecules
+  Rconv: S() -> V()  kconv
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

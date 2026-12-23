@@ -50,6 +50,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Local rates are right after `add_molecules`, `add_species`,
+  `remove_species` and `set_species_count` (issues #238, #239).** These
+  calls change the molecules of a paused session and then have to bring
+  every rule's rates up to date. For a rule with a local-function rate they
+  could leave old rates in place, with no warning, in three ways. `rm_driver`
+  does not make these calls and was not affected.
+  - A molecule added in the slot of a deleted one was priced from the deleted
+    molecule's observable counts. With 500 `A(s~0)` added to a model that
+    deletes `A` and flips it at `k1*Aloc(x)`, `A(s~1)` 0.05 later was 26.7
+    for 46.0.
+  - `add_molecules` skipped a rule whose local rate also reads a global
+    observable. With `V` raised from 0 to 400, a rule at `kf*Vol*Uphos(x)`
+    never fired, for 220.3 of 400.
+  - Such a rule also kept its old rates when the next event brought the
+    observable back to its value before the call. After one `V` was added
+    with `add_species` and then deleted, every `U` went on to flip with no
+    `V` in the system; after `remove_species` took the only `V` and a rule
+    made another, the rest never flipped.
+
+  If the added molecules make the local rate of a rule that reads a global
+  observable negative or not finite, `add_molecules` now throws, as
+  `add_species` already did, instead of the next event.
+
 - **A binding rule between two reactant patterns of one molecule type, on
   one site name, runs at the rate BNG2 gives it (issue #215).** RuleMonkey
   priced such a rule from per-molecule classes of binding sites (matching
