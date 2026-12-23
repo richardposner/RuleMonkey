@@ -415,6 +415,28 @@ add_test(
         ${_rulemonkey_test_dir}/models/feature_coverage/xml/ft_mm_ratelaw.xml
 )
 
+# A truncated or corrupt state file fails at load with an error naming the
+# file and the fault (issue #224).  load_state used the counts and ids it
+# read unchecked: a file cut short hung or failed with `vector`, and an id
+# out of range segfaulted.  The test loads every prefix of a saved file and
+# one corruption per check the reader makes (ids out of range, a bond that is
+# not mutual, a complex its bonds do not connect, free lists that miss a
+# slot, ...), and checks the round trip still matches the in-process run.
+# The model has bonds, component states and free slots.  Run under the asan
+# preset too, where an unchecked index is a heap-buffer-overflow.
+add_executable(state_file_validation_test cpp/state_file_validation_test.cpp)
+target_link_libraries(state_file_validation_test PRIVATE rulemonkey)
+
+add_test(
+    NAME state_file_validation_test
+    COMMAND state_file_validation_test
+        ${_rulemonkey_test_dir}/cpp/state_file_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/state_file_validation
+)
+# On main a cut file can hang the load; fail in minutes, not at the
+# default ctest timeout.
+set_tests_properties(state_file_validation_test PROPERTIES TIMEOUT 300)
+
 # Public-API coverage: surface-area regressions on getters and behavioral
 # methods that aren't otherwise exercised by the parity tests.  Pins down
 # step_to / has_session / get_observable_values / parameter_names /

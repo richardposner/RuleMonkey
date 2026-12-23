@@ -32,6 +32,7 @@
 #include <memory>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -425,6 +426,24 @@ int run() {
         error = pool_mismatch(*restored, g, pieces, n_types);
       if (error.empty() && take_snapshot(*restored, g).complex_of != after.complex_of)
         error = "read_state changed a complex id";
+      // A refused read leaves the pool as it was (issue #224): cut the file
+      // after a line near its middle and read it into the live pool.
+      if (error.empty() && edits % kReloadEvery == 0) {
+        const std::string text = saved.str();
+        std::istringstream cut(text.substr(0, text.find('\n', text.size() / 2) + 1));
+        bool refused = false;
+        try {
+          pool->read_state(cut);
+        } catch (const std::runtime_error&) {
+          refused = true;
+        }
+        std::stringstream again;
+        pool->write_state(again);
+        if (!refused)
+          error = "read_state took a file cut after a line near its middle";
+        else if (again.str() != text)
+          error = "a refused read_state changed the pool";
+      }
       if (edits % kReloadEvery == 0)
         pool = std::move(restored);
       before = std::move(after);
