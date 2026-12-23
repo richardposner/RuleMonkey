@@ -78,8 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `basicmodels.py` through it) and `benchmark_validate.py` had filed a
   crashed rep as a TIMEOUT and exited 0; a crash is now a FAIL and those
   runs exit 1 on any FAIL. Both exit 2 before they start on `--reps` below
-  1 or a model name not in `sim_params.tsv` (`benchmark_full.py` had filed
-  them as a TIMEOUT and a SKIP, exit 0), and `benchmark_full.py` also on a
+  1 or a model name not in `sim_params.tsv` (both had filed them as a
+  TIMEOUT and a SKIP, exit 0), and `benchmark_full.py` also on a
   missing `rm_driver` or a run that selects no model; `basicmodels.py
   --batch` runs the ids in its range that the corpus has. All three
   runners, and `tests/bng_oracle/check.py`, scored only what a run printed:

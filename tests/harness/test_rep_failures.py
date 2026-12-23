@@ -132,8 +132,10 @@ NAN = replay("nan", fc_ref(FC_MODEL), nan_row=1)  # A_total at t = 2
 GARBAGE = replay("garbage", fc_ref(FC_MODEL), garbage_row=1)
 SHORT_ROW = replay("short_row", fc_ref(FC_MODEL), short_last_row=True)
 CORPUS_RENAMED = replay("corpus_renamed", CORPUS_REF, rename=True)
-# Off the grid by more than check_trajectory allows (1e-12 * t_end) and by
-# more than the comparisons match times to (round(t, 6); 1e-9 * t_end).
+# Off the grid by more than check_trajectory allows (1e-12 * max(1, t_end)).
+# The 5e-6 and 5e-5 shifts are also more than the comparisons match times to
+# (round(t, 6); 1e-9 * t_end), so on main those rows met no reference time;
+# the 1e-9 shift is not, and checks only check_trajectory.
 OFF_GRID = replay("off_grid", fc_ref(FC_MODEL), off_grid=1e-9)  # t_end 200
 CORPUS_REPLAY = replay("corpus_replay", CORPUS_REF)
 OFF_GRID_CORPUS = replay("off_grid_corpus", CORPUS_REF, off_grid=5e-6)  # t_end 10
@@ -570,6 +572,34 @@ def test_exit_reason() -> None:
     assert exit_reason(134) == "exit 134"
 
 
+def test_check_trajectory_takes_real_grids() -> None:
+    """rm_driver labels row i as t_start + i * dt with dt = t_end / n_steps and
+    prints 17 digits, so a label can differ from i * t_end / n_steps in the last
+    bits (3 * (10 / 100) is 0.30000000000000004).  The grid check must take
+    every such trajectory, on the grids the corpora use and on a sweep of
+    others, and still name an offset that 12 digits would not show."""
+    from _rep_failure import check_trajectory
+
+    grids = [(10, 100), (0.94, 12), (126, 20), (5000, 10), (4000, 40), (10, 10000)]
+    grids += [(t, n) for t in (0.94, 1, 3, 7, 10, 126, 200, 5000) for n in range(1, 121)]
+    for t_end, n_steps in grids:
+        dt = t_end / n_steps
+        rows = [[float(f"{0.0 + i * dt:.17g}"), 1.0] for i in range(n_steps + 1)]
+        rep = check_trajectory(1, rows, str(t_end), str(n_steps), ["time", "A"])
+        assert rep is None, (t_end, n_steps, rep)
+
+    rows = [[i * 2.0, 1.0] for i in range(101)]
+    rows[50][0] += 3e-10
+    rep = check_trajectory(1, rows, "200", "100", ["time", "A"])
+    assert rep.reason == "exit 0 with a row at t=100.0000000003 where the grid has t=100.0", rep
+    rows[50][0] = 100.0
+    rows[-1][0] += 3e-10
+    rep = check_trajectory(1, rows, "200", "100", ["time", "A"])
+    assert rep.reason == "exit 0 with a trajectory that ends at t=200.0000000003, not 200.0", rep
+    rep = check_trajectory(1, [[0, 1], [617283.5, 1], [1234567.001, 1]], "1234567", "2", ["t", "A"])
+    assert rep.reason == "exit 0 with a trajectory that ends at t=1234567.001, not 1234567", rep
+
+
 def test_check_columns() -> None:
     from _rep_failure import check_columns
 
@@ -913,6 +943,7 @@ TESTS = [
     test_ci_step_fails_on_the_runner_exit_status,
     test_fc_rep_reports_why,
     test_exit_reason,
+    test_check_trajectory_takes_real_grids,
     test_check_columns,
     test_fc_untested_models_fail_the_run,
     test_full_crash_is_a_fail_not_a_timeout,

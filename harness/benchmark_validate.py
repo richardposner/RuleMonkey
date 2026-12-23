@@ -316,11 +316,6 @@ def main():
     crashes = []
 
     for model in models:
-        if model not in sim_params:
-            print(f"{model:<50s} {'':>8s} {'':.<25s} {'SKIP':.<8s}")
-            n_skip += 1
-            continue
-
         t_end, n_steps = sim_params[model]
         model_timeout = model_timeouts.get(model, DEFAULT_TIMEOUT)
         obs_results, status = validate_model(model, t_end, n_steps, n_reps, model_timeout)

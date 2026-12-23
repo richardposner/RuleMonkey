@@ -113,24 +113,32 @@ def check_trajectory(
     # so a row sits within about 3e-16 * t_end of the grid.  The comparisons match
     # times by round(t, 6) (feature_coverage, benchmark_validate) or to
     # 1e-9 * t_end (benchmark_full); a row that passed a looser check than
-    # theirs could still match no reference time and go unscored.
+    # theirs could still match no reference time and go unscored.  (From
+    # t_end 5e5 up this tolerance reaches round(t, 6)'s half step; the
+    # longest model in the corpora runs to 5000.)
     tol = 1e-12 * max(1.0, abs(t_end))
     last = rows[-1][0]
     if abs(last - t_end) > tol:
+        got, grid = _two_times(last, t_end)
         return RepFailure(
-            seed,
-            f"exit 0 with a trajectory that ends at t={last:.12g}, not {t_end:g}",
-            tail(stderr),
+            seed, f"exit 0 with a trajectory that ends at t={got}, not {grid}", tail(stderr)
         )
     for i, row in enumerate(rows):
         grid = i * t_end / (want - 1)
         if abs(row[0] - grid) > tol:
+            got, grid = _two_times(row[0], grid)
             return RepFailure(
-                seed,
-                f"exit 0 with a row at t={row[0]:.12g} where the grid has t={grid:.12g}",
-                tail(stderr),
+                seed, f"exit 0 with a row at t={got} where the grid has t={grid}", tail(stderr)
             )
     return None
+
+
+def _two_times(got: float, grid: float) -> tuple[str, str]:
+    """Two times to 12 digits, or in full where 12 digits would print them alike."""
+    a, b = f"{got:.12g}", f"{grid:.12g}"
+    if a == b:
+        return repr(got), repr(grid)
+    return a, b
 
 
 def check_columns(rm_headers: list[str], ref_headers: list[str]) -> str | None:
