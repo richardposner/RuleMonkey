@@ -346,10 +346,14 @@ void test_corruptions(Fixture& f) {
   // Counts of the saved pool: one past its last molecule and component.
   long long n_mol = 0;
   long long n_comp = 0;
+  // Members of the first complex written.  The complexes come out of a hash
+  // map, so which one is first depends on the standard library.
+  long long first_complex_size = 0;
   {
     S const s = S::parse(f.good);
     n_mol = static_cast<long long>(s.molecules.size());
     n_comp = static_cast<long long>(s.components.size());
+    first_complex_size = s.complexes.at(0).at(1);
   }
 
   // Whole-file faults.
@@ -505,7 +509,8 @@ void test_corruptions(Fixture& f) {
   f.expect_refused([](S& s) { s.add_member(0, s.complexes[0][2]); }, "complex_member_twice",
                    " twice");
   f.expect_refused([n_mol](S& s) { s.add_member(0, n_mol); }, "complex_member_range",
-                   "member 1 is " + std::to_string(n_mol) + ", outside [0, ");
+                   "member " + std::to_string(first_complex_size) + " is " + std::to_string(n_mol) +
+                       ", outside [0, ");
   f.expect_refused(
       [](S& s) {
         s.complexes.push_back({s.next_complex, 0});
