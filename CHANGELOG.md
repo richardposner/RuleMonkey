@@ -43,44 +43,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A rule whose context reactant is joined by `.` fires, at BNG2's rate
   (issue #216).** A reactant pattern the rule does not transform, whose
   molecules its own bonds do not all join, means those molecules anywhere in
-  one complex: `E(s~1).E(s~0) + S(x~p) -> E(s~1).E(s~0) + S(x~u)`.
-  RuleMonkey counted it one reaction per matching complex, as BNG2 does, but
-  drew it by walking the pattern's bonds out of the seed molecule, which
-  never reaches a molecule no bond leads to. Every draw was a null event and
-  the rule never fired: S(x~p) stayed at 500 for BNG2's 370.4 at t = 10,
-  with 154 null events and no firing in a run. The same held with the
-  context in the second reactant slot, for `E(s~1).E()`, and for a pattern
-  mixing bonded and unbonded molecules (`A(b!1).B(a!1).C()`). A
-  unimolecular rule placed the `.`-joined molecules only after committing to
-  one bond, so `A(b!1).B(a!1).B(x~p) -> A(b!1).B(a!1).B(x~p) + P()` on an A
-  bonded to a B(x~u) and a B(x~p) dead-ended on half its draws (88.7 P for
-  BNG2's 120 at t = 20). Both samplers now draw such a pattern over its
-  complete embeddings at the seed, which place the `.`-joined molecules
-  anywhere in the complex; where every embedding fires the same reaction
-  they stop at the first. The count had gaps of its own, hidden while the draw
-  failed. It read zero when the other reactant held a bond
-  (`E(s~1).E(s~0) + T(y!1).U(y!1)`), checking that bond against a slot it
-  had not placed. It followed the first of two symmetric sites and missed a
-  match through the second: `A(b!1).B(a!1,c!2).C(b!2,s~1).D()` on a B(c,c)
-  whose first c holds a C(s~0) never fired. It went stale when a state
-  flipped more bonds from the seed than the deepest rule pattern reaches,
-  when the flipped molecule's type seeds no rule, and in the second slot
-  whenever a bond changed, because only the first slot's patterns asked for
-  whole-complex recounts: 55 for BNG2's 78 on E-scaffold-scaffold-E whose Es
-  flip, 0 for 76 where the flipping molecule is no rule's seed type, and a
-  complex that lost its E(s~0) kept drawing null events. Such a slot is now
-  counted by the walk the draw uses. A bond change in the complex of any
-  pattern its own bonds leave in pieces, in either slot, recounts the whole
-  complex, and so does a state change on a component a piece the seed's
-  bonds do not reach tests the state of. The same staleness hit such a
-  pattern with a reaction center: `K(Y~U).K(Y~U) -> K(Y~U).K(Y~P)` with
-  `K(Y~P) -> K(Y~U)`, on 40 K-X-X-K, held 20.7 K(Y~P) at t = 20 for BNG2's
-  26.7, and is now right too. Under `-no-bscb`, with both reactants in one
-  complex, the draw takes an embedding of the `.`-joined slot that avoids the
-  other reactant, where a random pick rejected on overlap fired the pair at
-  half its rate on a trimer holding one of each. A rule with no pattern its
+  one complex: `E(s~1).E(s~0) + S(x~p) -> E(s~1).E(s~0) + S(x~u)`. RuleMonkey
+  counted it one reaction per matching complex, as BNG2 does, but drew it by
+  walking the pattern's bonds out of the seed molecule, which never reaches a
+  molecule no bond leads to. Every draw was a null event and the rule never
+  fired: S(x~p) stayed at 500 for BNG2's 370.4 at t = 10, with 154 null events
+  and no firing in a run. The same held with the context in the second
+  reactant slot, for `E(s~1).E()`, and for a pattern mixing bonded and
+  unbonded molecules (`A(b!1).B(a!1).C()`). A unimolecular rule placed the
+  `.`-joined molecules only after committing to one bond, so
+  `A(b!1).B(a!1).B(x~p) -> A(b!1).B(a!1).B(x~p) + P()` on an A bonded to a
+  B(x~u) and a B(x~p) dead-ended on half its draws (88.7 P for BNG2's 120 at
+  t = 20). Both samplers now draw such a pattern over its complete embeddings
+  at the seed, which place the `.`-joined molecules anywhere in the complex;
+  where every embedding fires the same reaction they stop at the first. The
+  count had gaps of its own, hidden while the draw failed. It read zero when
+  the other reactant held a bond (`E(s~1).E(s~0) + T(y!1).U(y!1)`), checking
+  that bond against a slot it had not placed. It followed the first of two
+  symmetric sites and missed a match through the second:
+  `A(b!1).B(a!1,c!2).C(b!2,s~1).D()` on a B(c,c) whose first c holds a C(s~0)
+  never fired. It went stale when a state flipped more bonds from the seed
+  than the deepest rule pattern reaches, when the flipped molecule's type
+  seeds no rule, and in the second slot whenever a bond changed, because only
+  the first slot's patterns asked for whole-complex recounts: 55 for BNG2's 78
+  on E-scaffold-scaffold-E whose Es flip, 0 for 76 where the flipping molecule
+  is no rule's seed type, and a complex that lost its E(s~0) kept drawing null
+  events. Such a slot is now counted by the walk the draw uses. A bond change
+  in the complex of any pattern its own bonds leave in pieces, in either slot,
+  recounts the whole complex, and so does a state change on a component a
+  piece the seed's bonds do not reach tests the state of. An event recorded
+  the components it wrote in 64 bits and dropped a write past the 64th, so a
+  flip there asked for no recount; such a write now marks the molecule changed
+  whole. The same staleness hit such a pattern with a reaction center:
+  `K(Y~U).K(Y~U) -> K(Y~U).K(Y~P)` with `K(Y~P) -> K(Y~U)`, on 40 K-X-X-K,
+  held 20.7 K(Y~P) at t = 20 for BNG2's 26.7, and is now right too. Under
+  `-no-bscb`, with both reactants in one complex, the draw takes an embedding
+  of the `.`-joined slot at its seed that avoids the other reactant, where a
+  random pick rejected on overlap fired the pair at half its rate on a trimer
+  holding one of each; a pair whose only such embedding is seeded at another
+  molecule of the complex is still a null event. A rule with no pattern its
   own bonds leave in pieces runs as before, draw for draw. The bng_oracle
-  model `context_dot_joined` now scores twenty channels against BNG2's
+  model `context_dot_joined` now scores twenty-one channels against BNG2's
   network and new model `context_dot_joined_b` three in the second slot;
   `dot_context_test` requires that both make no null event, and checks the
   `-no-bscb` pair against its closed form. All fail on `main`.

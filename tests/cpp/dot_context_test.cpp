@@ -231,7 +231,8 @@ int main(int argc, char* argv[]) {
                       {"R_dot_A",    "R_dot_B",     "R_any_A",   "R_mixed_A", "R_mixed_seed",
                        "R_hub_B",    "R_syn_dot",   "R_syn_hub", "R_flip_A",  "R_flip_B",
                        "R_flip_uni", "R_bond_A",    "R_bond_B",  "R_scaf_A",  "R_scaf_uni",
-                       "R_piece_A",  "R_piece_uni", "R_sym_A",   "R_sym_uni", "R_cen_uni"},
+                       "R_piece_A",  "R_piece_uni", "R_sym_A",   "R_sym_uni", "R_cen_uni",
+                       "R_wide_uni"},
                       err_path);
     test_oracle_model("context_dot_joined_b", oracle_b_xml, {"R_part_B", "R_flip_B", "R_cen_B"},
                       err_path);

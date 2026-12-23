@@ -244,6 +244,80 @@
           </ComponentType>
         </ListOfComponentTypes>
       </MoleculeType>
+      <MoleculeType id="Ez">
+        <ListOfComponentTypes>
+          <ComponentType id="c0"/>
+          <ComponentType id="c1"/>
+          <ComponentType id="c2"/>
+          <ComponentType id="c3"/>
+          <ComponentType id="c4"/>
+          <ComponentType id="c5"/>
+          <ComponentType id="c6"/>
+          <ComponentType id="c7"/>
+          <ComponentType id="c8"/>
+          <ComponentType id="c9"/>
+          <ComponentType id="c10"/>
+          <ComponentType id="c11"/>
+          <ComponentType id="c12"/>
+          <ComponentType id="c13"/>
+          <ComponentType id="c14"/>
+          <ComponentType id="c15"/>
+          <ComponentType id="c16"/>
+          <ComponentType id="c17"/>
+          <ComponentType id="c18"/>
+          <ComponentType id="c19"/>
+          <ComponentType id="c20"/>
+          <ComponentType id="c21"/>
+          <ComponentType id="c22"/>
+          <ComponentType id="c23"/>
+          <ComponentType id="c24"/>
+          <ComponentType id="c25"/>
+          <ComponentType id="c26"/>
+          <ComponentType id="c27"/>
+          <ComponentType id="c28"/>
+          <ComponentType id="c29"/>
+          <ComponentType id="c30"/>
+          <ComponentType id="c31"/>
+          <ComponentType id="c32"/>
+          <ComponentType id="c33"/>
+          <ComponentType id="c34"/>
+          <ComponentType id="c35"/>
+          <ComponentType id="c36"/>
+          <ComponentType id="c37"/>
+          <ComponentType id="c38"/>
+          <ComponentType id="c39"/>
+          <ComponentType id="c40"/>
+          <ComponentType id="c41"/>
+          <ComponentType id="c42"/>
+          <ComponentType id="c43"/>
+          <ComponentType id="c44"/>
+          <ComponentType id="c45"/>
+          <ComponentType id="c46"/>
+          <ComponentType id="c47"/>
+          <ComponentType id="c48"/>
+          <ComponentType id="c49"/>
+          <ComponentType id="c50"/>
+          <ComponentType id="c51"/>
+          <ComponentType id="c52"/>
+          <ComponentType id="c53"/>
+          <ComponentType id="c54"/>
+          <ComponentType id="c55"/>
+          <ComponentType id="c56"/>
+          <ComponentType id="c57"/>
+          <ComponentType id="c58"/>
+          <ComponentType id="c59"/>
+          <ComponentType id="c60"/>
+          <ComponentType id="c61"/>
+          <ComponentType id="c62"/>
+          <ComponentType id="d"/>
+          <ComponentType id="s">
+            <ListOfAllowedStates>
+              <AllowedState id="0"/>
+              <AllowedState id="1"/>
+            </ListOfAllowedStates>
+          </ComponentType>
+        </ListOfComponentTypes>
+      </MoleculeType>
       <MoleculeType id="Kk">
         <ListOfComponentTypes>
           <ComponentType id="x"/>
@@ -260,6 +334,7 @@
       <MoleculeType id="Pw"/>
       <MoleculeType id="Px"/>
       <MoleculeType id="Py"/>
+      <MoleculeType id="Pz"/>
       <MoleculeType id="Qh"/>
       <MoleculeType id="Qi"/>
       <MoleculeType id="Qj"/>
@@ -297,6 +372,12 @@
         </ListOfComponentTypes>
       </MoleculeType>
       <MoleculeType id="Scw">
+        <ListOfComponentTypes>
+          <ComponentType id="a"/>
+          <ComponentType id="b"/>
+        </ListOfComponentTypes>
+      </MoleculeType>
+      <MoleculeType id="Scz">
         <ListOfComponentTypes>
           <ComponentType id="a"/>
           <ComponentType id="b"/>
@@ -1346,6 +1427,165 @@
           <Bond id="S53_B1" site1="S53_M1_C2" site2="S53_M3_C1"/>
           <Bond id="S53_B2" site1="S53_M2_C2" site2="S53_M4_C1"/>
           <Bond id="S53_B3" site1="S53_M3_C2" site2="S53_M4_C2"/>
+        </ListOfBonds>
+      </Species>
+      <Species id="S54"  concentration="N1" name="Ez(c0,c1,c10,c11,c12,c13,c14,c15,c16,c17,c18,c19,c2,c20,c21,c22,c23,c24,c25,c26,c27,c28,c29,c3,c30,c31,c32,c33,c34,c35,c36,c37,c38,c39,c4,c40,c41,c42,c43,c44,c45,c46,c47,c48,c49,c5,c50,c51,c52,c53,c54,c55,c56,c57,c58,c59,c6,c60,c61,c62,c7,c8,c9,d!1,s~0).Ez(c0,c1,c10,c11,c12,c13,c14,c15,c16,c17,c18,c19,c2,c20,c21,c22,c23,c24,c25,c26,c27,c28,c29,c3,c30,c31,c32,c33,c34,c35,c36,c37,c38,c39,c4,c40,c41,c42,c43,c44,c45,c46,c47,c48,c49,c5,c50,c51,c52,c53,c54,c55,c56,c57,c58,c59,c6,c60,c61,c62,c7,c8,c9,d!2,s~0).Scz(a!1,b!3).Scz(a!2,b!3)">
+        <ListOfMolecules>
+          <Molecule id="S54_M1" name="Ez">
+            <ListOfComponents>
+              <Component id="S54_M1_C1" name="c0" numberOfBonds="0"/>
+              <Component id="S54_M1_C2" name="c1" numberOfBonds="0"/>
+              <Component id="S54_M1_C3" name="c10" numberOfBonds="0"/>
+              <Component id="S54_M1_C4" name="c11" numberOfBonds="0"/>
+              <Component id="S54_M1_C5" name="c12" numberOfBonds="0"/>
+              <Component id="S54_M1_C6" name="c13" numberOfBonds="0"/>
+              <Component id="S54_M1_C7" name="c14" numberOfBonds="0"/>
+              <Component id="S54_M1_C8" name="c15" numberOfBonds="0"/>
+              <Component id="S54_M1_C9" name="c16" numberOfBonds="0"/>
+              <Component id="S54_M1_C10" name="c17" numberOfBonds="0"/>
+              <Component id="S54_M1_C11" name="c18" numberOfBonds="0"/>
+              <Component id="S54_M1_C12" name="c19" numberOfBonds="0"/>
+              <Component id="S54_M1_C13" name="c2" numberOfBonds="0"/>
+              <Component id="S54_M1_C14" name="c20" numberOfBonds="0"/>
+              <Component id="S54_M1_C15" name="c21" numberOfBonds="0"/>
+              <Component id="S54_M1_C16" name="c22" numberOfBonds="0"/>
+              <Component id="S54_M1_C17" name="c23" numberOfBonds="0"/>
+              <Component id="S54_M1_C18" name="c24" numberOfBonds="0"/>
+              <Component id="S54_M1_C19" name="c25" numberOfBonds="0"/>
+              <Component id="S54_M1_C20" name="c26" numberOfBonds="0"/>
+              <Component id="S54_M1_C21" name="c27" numberOfBonds="0"/>
+              <Component id="S54_M1_C22" name="c28" numberOfBonds="0"/>
+              <Component id="S54_M1_C23" name="c29" numberOfBonds="0"/>
+              <Component id="S54_M1_C24" name="c3" numberOfBonds="0"/>
+              <Component id="S54_M1_C25" name="c30" numberOfBonds="0"/>
+              <Component id="S54_M1_C26" name="c31" numberOfBonds="0"/>
+              <Component id="S54_M1_C27" name="c32" numberOfBonds="0"/>
+              <Component id="S54_M1_C28" name="c33" numberOfBonds="0"/>
+              <Component id="S54_M1_C29" name="c34" numberOfBonds="0"/>
+              <Component id="S54_M1_C30" name="c35" numberOfBonds="0"/>
+              <Component id="S54_M1_C31" name="c36" numberOfBonds="0"/>
+              <Component id="S54_M1_C32" name="c37" numberOfBonds="0"/>
+              <Component id="S54_M1_C33" name="c38" numberOfBonds="0"/>
+              <Component id="S54_M1_C34" name="c39" numberOfBonds="0"/>
+              <Component id="S54_M1_C35" name="c4" numberOfBonds="0"/>
+              <Component id="S54_M1_C36" name="c40" numberOfBonds="0"/>
+              <Component id="S54_M1_C37" name="c41" numberOfBonds="0"/>
+              <Component id="S54_M1_C38" name="c42" numberOfBonds="0"/>
+              <Component id="S54_M1_C39" name="c43" numberOfBonds="0"/>
+              <Component id="S54_M1_C40" name="c44" numberOfBonds="0"/>
+              <Component id="S54_M1_C41" name="c45" numberOfBonds="0"/>
+              <Component id="S54_M1_C42" name="c46" numberOfBonds="0"/>
+              <Component id="S54_M1_C43" name="c47" numberOfBonds="0"/>
+              <Component id="S54_M1_C44" name="c48" numberOfBonds="0"/>
+              <Component id="S54_M1_C45" name="c49" numberOfBonds="0"/>
+              <Component id="S54_M1_C46" name="c5" numberOfBonds="0"/>
+              <Component id="S54_M1_C47" name="c50" numberOfBonds="0"/>
+              <Component id="S54_M1_C48" name="c51" numberOfBonds="0"/>
+              <Component id="S54_M1_C49" name="c52" numberOfBonds="0"/>
+              <Component id="S54_M1_C50" name="c53" numberOfBonds="0"/>
+              <Component id="S54_M1_C51" name="c54" numberOfBonds="0"/>
+              <Component id="S54_M1_C52" name="c55" numberOfBonds="0"/>
+              <Component id="S54_M1_C53" name="c56" numberOfBonds="0"/>
+              <Component id="S54_M1_C54" name="c57" numberOfBonds="0"/>
+              <Component id="S54_M1_C55" name="c58" numberOfBonds="0"/>
+              <Component id="S54_M1_C56" name="c59" numberOfBonds="0"/>
+              <Component id="S54_M1_C57" name="c6" numberOfBonds="0"/>
+              <Component id="S54_M1_C58" name="c60" numberOfBonds="0"/>
+              <Component id="S54_M1_C59" name="c61" numberOfBonds="0"/>
+              <Component id="S54_M1_C60" name="c62" numberOfBonds="0"/>
+              <Component id="S54_M1_C61" name="c7" numberOfBonds="0"/>
+              <Component id="S54_M1_C62" name="c8" numberOfBonds="0"/>
+              <Component id="S54_M1_C63" name="c9" numberOfBonds="0"/>
+              <Component id="S54_M1_C64" name="d" numberOfBonds="1"/>
+              <Component id="S54_M1_C65" name="s" state="0" numberOfBonds="0"/>
+            </ListOfComponents>
+          </Molecule>
+          <Molecule id="S54_M2" name="Ez">
+            <ListOfComponents>
+              <Component id="S54_M2_C1" name="c0" numberOfBonds="0"/>
+              <Component id="S54_M2_C2" name="c1" numberOfBonds="0"/>
+              <Component id="S54_M2_C3" name="c10" numberOfBonds="0"/>
+              <Component id="S54_M2_C4" name="c11" numberOfBonds="0"/>
+              <Component id="S54_M2_C5" name="c12" numberOfBonds="0"/>
+              <Component id="S54_M2_C6" name="c13" numberOfBonds="0"/>
+              <Component id="S54_M2_C7" name="c14" numberOfBonds="0"/>
+              <Component id="S54_M2_C8" name="c15" numberOfBonds="0"/>
+              <Component id="S54_M2_C9" name="c16" numberOfBonds="0"/>
+              <Component id="S54_M2_C10" name="c17" numberOfBonds="0"/>
+              <Component id="S54_M2_C11" name="c18" numberOfBonds="0"/>
+              <Component id="S54_M2_C12" name="c19" numberOfBonds="0"/>
+              <Component id="S54_M2_C13" name="c2" numberOfBonds="0"/>
+              <Component id="S54_M2_C14" name="c20" numberOfBonds="0"/>
+              <Component id="S54_M2_C15" name="c21" numberOfBonds="0"/>
+              <Component id="S54_M2_C16" name="c22" numberOfBonds="0"/>
+              <Component id="S54_M2_C17" name="c23" numberOfBonds="0"/>
+              <Component id="S54_M2_C18" name="c24" numberOfBonds="0"/>
+              <Component id="S54_M2_C19" name="c25" numberOfBonds="0"/>
+              <Component id="S54_M2_C20" name="c26" numberOfBonds="0"/>
+              <Component id="S54_M2_C21" name="c27" numberOfBonds="0"/>
+              <Component id="S54_M2_C22" name="c28" numberOfBonds="0"/>
+              <Component id="S54_M2_C23" name="c29" numberOfBonds="0"/>
+              <Component id="S54_M2_C24" name="c3" numberOfBonds="0"/>
+              <Component id="S54_M2_C25" name="c30" numberOfBonds="0"/>
+              <Component id="S54_M2_C26" name="c31" numberOfBonds="0"/>
+              <Component id="S54_M2_C27" name="c32" numberOfBonds="0"/>
+              <Component id="S54_M2_C28" name="c33" numberOfBonds="0"/>
+              <Component id="S54_M2_C29" name="c34" numberOfBonds="0"/>
+              <Component id="S54_M2_C30" name="c35" numberOfBonds="0"/>
+              <Component id="S54_M2_C31" name="c36" numberOfBonds="0"/>
+              <Component id="S54_M2_C32" name="c37" numberOfBonds="0"/>
+              <Component id="S54_M2_C33" name="c38" numberOfBonds="0"/>
+              <Component id="S54_M2_C34" name="c39" numberOfBonds="0"/>
+              <Component id="S54_M2_C35" name="c4" numberOfBonds="0"/>
+              <Component id="S54_M2_C36" name="c40" numberOfBonds="0"/>
+              <Component id="S54_M2_C37" name="c41" numberOfBonds="0"/>
+              <Component id="S54_M2_C38" name="c42" numberOfBonds="0"/>
+              <Component id="S54_M2_C39" name="c43" numberOfBonds="0"/>
+              <Component id="S54_M2_C40" name="c44" numberOfBonds="0"/>
+              <Component id="S54_M2_C41" name="c45" numberOfBonds="0"/>
+              <Component id="S54_M2_C42" name="c46" numberOfBonds="0"/>
+              <Component id="S54_M2_C43" name="c47" numberOfBonds="0"/>
+              <Component id="S54_M2_C44" name="c48" numberOfBonds="0"/>
+              <Component id="S54_M2_C45" name="c49" numberOfBonds="0"/>
+              <Component id="S54_M2_C46" name="c5" numberOfBonds="0"/>
+              <Component id="S54_M2_C47" name="c50" numberOfBonds="0"/>
+              <Component id="S54_M2_C48" name="c51" numberOfBonds="0"/>
+              <Component id="S54_M2_C49" name="c52" numberOfBonds="0"/>
+              <Component id="S54_M2_C50" name="c53" numberOfBonds="0"/>
+              <Component id="S54_M2_C51" name="c54" numberOfBonds="0"/>
+              <Component id="S54_M2_C52" name="c55" numberOfBonds="0"/>
+              <Component id="S54_M2_C53" name="c56" numberOfBonds="0"/>
+              <Component id="S54_M2_C54" name="c57" numberOfBonds="0"/>
+              <Component id="S54_M2_C55" name="c58" numberOfBonds="0"/>
+              <Component id="S54_M2_C56" name="c59" numberOfBonds="0"/>
+              <Component id="S54_M2_C57" name="c6" numberOfBonds="0"/>
+              <Component id="S54_M2_C58" name="c60" numberOfBonds="0"/>
+              <Component id="S54_M2_C59" name="c61" numberOfBonds="0"/>
+              <Component id="S54_M2_C60" name="c62" numberOfBonds="0"/>
+              <Component id="S54_M2_C61" name="c7" numberOfBonds="0"/>
+              <Component id="S54_M2_C62" name="c8" numberOfBonds="0"/>
+              <Component id="S54_M2_C63" name="c9" numberOfBonds="0"/>
+              <Component id="S54_M2_C64" name="d" numberOfBonds="1"/>
+              <Component id="S54_M2_C65" name="s" state="0" numberOfBonds="0"/>
+            </ListOfComponents>
+          </Molecule>
+          <Molecule id="S54_M3" name="Scz">
+            <ListOfComponents>
+              <Component id="S54_M3_C1" name="a" numberOfBonds="1"/>
+              <Component id="S54_M3_C2" name="b" numberOfBonds="1"/>
+            </ListOfComponents>
+          </Molecule>
+          <Molecule id="S54_M4" name="Scz">
+            <ListOfComponents>
+              <Component id="S54_M4_C1" name="a" numberOfBonds="1"/>
+              <Component id="S54_M4_C2" name="b" numberOfBonds="1"/>
+            </ListOfComponents>
+          </Molecule>
+        </ListOfMolecules>
+        <ListOfBonds>
+          <Bond id="S54_B1" site1="S54_M1_C64" site2="S54_M3_C1"/>
+          <Bond id="S54_B2" site1="S54_M2_C64" site2="S54_M4_C1"/>
+          <Bond id="S54_B3" site1="S54_M3_C2" site2="S54_M4_C2"/>
         </ListOfBonds>
       </Species>
     </ListOfSpecies>
@@ -3318,6 +3558,131 @@
           <StateChange site="RR34_RP1_M1_C1" finalState="U"/>
         </ListOfOperations>
       </ReactionRule>
+      <ReactionRule id="RR35" name="R_wide_uni" symmetry_factor="1">
+        <ListOfReactantPatterns>
+          <ReactantPattern id="RR35_RP1">
+            <ListOfMolecules>
+              <Molecule id="RR35_RP1_M1" name="Ez">
+                <ListOfComponents>
+                  <Component id="RR35_RP1_M1_C1" name="s" state="1" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+              <Molecule id="RR35_RP1_M2" name="Ez">
+                <ListOfComponents>
+                  <Component id="RR35_RP1_M2_C1" name="s" state="0" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+        </ListOfReactantPatterns>
+        <ListOfProductPatterns>
+          <ProductPattern id="RR35_PP1">
+            <ListOfMolecules>
+              <Molecule id="RR35_PP1_M1" name="Ez">
+                <ListOfComponents>
+                  <Component id="RR35_PP1_M1_C1" name="s" state="1" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+              <Molecule id="RR35_PP1_M2" name="Ez">
+                <ListOfComponents>
+                  <Component id="RR35_PP1_M2_C1" name="s" state="0" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ProductPattern>
+          <ProductPattern id="RR35_PP2">
+            <ListOfMolecules>
+              <Molecule id="RR35_PP2_M1" name="Pz"/>
+            </ListOfMolecules>
+          </ProductPattern>
+        </ListOfProductPatterns>
+        <RateLaw id="RR35_RateLaw" type="Ele" totalrate="0">
+          <ListOfRateConstants>
+            <RateConstant value="ksyn"/>
+          </ListOfRateConstants>
+        </RateLaw>
+        <Map>
+          <MapItem sourceID="RR35_RP1_M1" targetID="RR35_PP1_M1"/>
+          <MapItem sourceID="RR35_RP1_M1_C1" targetID="RR35_PP1_M1_C1"/>
+          <MapItem sourceID="RR35_RP1_M2" targetID="RR35_PP1_M2"/>
+          <MapItem sourceID="RR35_RP1_M2_C1" targetID="RR35_PP1_M2_C1"/>
+        </Map>
+        <ListOfOperations>
+          <Add id="RR35_PP2_M1"/>
+        </ListOfOperations>
+      </ReactionRule>
+      <ReactionRule id="RR36" name="R_z_state" symmetry_factor="1">
+        <ListOfReactantPatterns>
+          <ReactantPattern id="RR36_RP1">
+            <ListOfMolecules>
+              <Molecule id="RR36_RP1_M1" name="Ez">
+                <ListOfComponents>
+                  <Component id="RR36_RP1_M1_C1" name="s" state="0" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+        </ListOfReactantPatterns>
+        <ListOfProductPatterns>
+          <ProductPattern id="RR36_PP1">
+            <ListOfMolecules>
+              <Molecule id="RR36_PP1_M1" name="Ez">
+                <ListOfComponents>
+                  <Component id="RR36_PP1_M1_C1" name="s" state="1" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ProductPattern>
+        </ListOfProductPatterns>
+        <RateLaw id="RR36_RateLaw" type="Ele" totalrate="0">
+          <ListOfRateConstants>
+            <RateConstant value="kf"/>
+          </ListOfRateConstants>
+        </RateLaw>
+        <Map>
+          <MapItem sourceID="RR36_RP1_M1" targetID="RR36_PP1_M1"/>
+          <MapItem sourceID="RR36_RP1_M1_C1" targetID="RR36_PP1_M1_C1"/>
+        </Map>
+        <ListOfOperations>
+          <StateChange site="RR36_RP1_M1_C1" finalState="1"/>
+        </ListOfOperations>
+      </ReactionRule>
+      <ReactionRule id="RR37" name="_reverse_R_z_state" direction="-1" symmetry_factor="1">
+        <ListOfReactantPatterns>
+          <ReactantPattern id="RR37_RP1">
+            <ListOfMolecules>
+              <Molecule id="RR37_RP1_M1" name="Ez">
+                <ListOfComponents>
+                  <Component id="RR37_RP1_M1_C1" name="s" state="1" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+        </ListOfReactantPatterns>
+        <ListOfProductPatterns>
+          <ProductPattern id="RR37_PP1">
+            <ListOfMolecules>
+              <Molecule id="RR37_PP1_M1" name="Ez">
+                <ListOfComponents>
+                  <Component id="RR37_PP1_M1_C1" name="s" state="0" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ProductPattern>
+        </ListOfProductPatterns>
+        <RateLaw id="RR37_RateLaw" type="Ele" totalrate="0">
+          <ListOfRateConstants>
+            <RateConstant value="kf"/>
+          </ListOfRateConstants>
+        </RateLaw>
+        <Map>
+          <MapItem sourceID="RR37_RP1_M1" targetID="RR37_PP1_M1"/>
+          <MapItem sourceID="RR37_RP1_M1_C1" targetID="RR37_PP1_M1_C1"/>
+        </Map>
+        <ListOfOperations>
+          <StateChange site="RR37_RP1_M1_C1" finalState="0"/>
+        </ListOfOperations>
+      </ReactionRule>
     </ListOfReactionRules>
     <ListOfObservables>
       <Observable id="O1" name="Dot_A" type="Molecules" output="1">
@@ -3552,36 +3917,45 @@
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O21" name="Mixed_h" type="Species" output="1">
+      <Observable id="O21" name="Wide_uni" type="Molecules" output="1">
         <ListOfPatterns>
-          <Pattern id="O21_P1" matchOnce="1" automorphisms="1">
+          <Pattern id="O21_P1" automorphisms="1">
             <ListOfMolecules>
-              <Molecule id="O21_P1_M1" name="Eh">
+              <Molecule id="O21_P1_M1" name="Pz"/>
+            </ListOfMolecules>
+          </Pattern>
+        </ListOfPatterns>
+      </Observable>
+      <Observable id="O22" name="Mixed_h" type="Species" output="1">
+        <ListOfPatterns>
+          <Pattern id="O22_P1" matchOnce="1" automorphisms="1">
+            <ListOfMolecules>
+              <Molecule id="O22_P1_M1" name="Eh">
                 <ListOfComponents>
-                  <Component id="O21_P1_M1_C1" name="s" state="1" numberOfBonds="0"/>
+                  <Component id="O22_P1_M1_C1" name="s" state="1" numberOfBonds="0"/>
                 </ListOfComponents>
               </Molecule>
-              <Molecule id="O21_P1_M2" name="Eh">
+              <Molecule id="O22_P1_M2" name="Eh">
                 <ListOfComponents>
-                  <Component id="O21_P1_M2_C1" name="s" state="0" numberOfBonds="0"/>
+                  <Component id="O22_P1_M2_C1" name="s" state="0" numberOfBonds="0"/>
                 </ListOfComponents>
               </Molecule>
             </ListOfMolecules>
           </Pattern>
         </ListOfPatterns>
       </Observable>
-      <Observable id="O22" name="Mixed_j" type="Species" output="1">
+      <Observable id="O23" name="Mixed_j" type="Species" output="1">
         <ListOfPatterns>
-          <Pattern id="O22_P1" matchOnce="1" automorphisms="1">
+          <Pattern id="O23_P1" matchOnce="1" automorphisms="1">
             <ListOfMolecules>
-              <Molecule id="O22_P1_M1" name="Ej">
+              <Molecule id="O23_P1_M1" name="Ej">
                 <ListOfComponents>
-                  <Component id="O22_P1_M1_C1" name="s" state="1" numberOfBonds="0"/>
+                  <Component id="O23_P1_M1_C1" name="s" state="1" numberOfBonds="0"/>
                 </ListOfComponents>
               </Molecule>
-              <Molecule id="O22_P1_M2" name="Ej">
+              <Molecule id="O23_P1_M2" name="Ej">
                 <ListOfComponents>
-                  <Component id="O22_P1_M2_C1" name="s" state="0" numberOfBonds="0"/>
+                  <Component id="O23_P1_M2_C1" name="s" state="0" numberOfBonds="0"/>
                 </ListOfComponents>
               </Molecule>
             </ListOfMolecules>

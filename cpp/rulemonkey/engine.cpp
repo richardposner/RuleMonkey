@@ -2503,17 +2503,6 @@ std::vector<NaryPartition> build_nary_partitions(int n) {
   return out;
 }
 
-// Is every molecule of the pattern sub-range [start, end) reachable from
-// `start` along the pattern's own bonds?  A `.`-joined reactant whose
-// molecules are *not* bonded to each other — `A(x).B(y)` with no shared bond
-// label — means "these molecules, anywhere in the same complex".  The n-ary
-// sampler places a slot's non-seed molecules by walking bonds out of the
-// seed (resolve_pattern_context), so it cannot realize such a draw, while
-// the count would still be non-zero: the rule would hold propensity and
-// null-event every firing.  That is the silent inertness of #24 again, so
-// the shape is refused rather than run.  The two-slot samplers ask the same
-// question of a pure-context slot, which they draw a different way when the
-// answer is no (issue #216; see RuleState::ctx_walk_a).
 // Which molecules of the slot [start, end) of `pat` the slot's own bonds
 // join to molecule `from`, as flags indexed like pat.molecules.
 std::vector<char> slot_bonded_to(const Pattern& pat, int start, int end, int from) {
@@ -2535,6 +2524,17 @@ std::vector<char> slot_bonded_to(const Pattern& pat, int start, int end, int fro
   return seen;
 }
 
+// Is every molecule of the pattern sub-range [start, end) reachable from
+// `start` along the pattern's own bonds?  A `.`-joined reactant whose
+// molecules are *not* bonded to each other — `A(x).B(y)` with no shared bond
+// label — means "these molecules, anywhere in the same complex".  The n-ary
+// sampler places a slot's non-seed molecules by walking bonds out of the
+// seed (resolve_pattern_context), so it cannot realize such a draw, while
+// the count would still be non-zero: the rule would hold propensity and
+// null-event every firing.  That is the silent inertness of #24 again, so
+// the shape is refused rather than run.  The two-slot samplers ask the same
+// question of a pure-context slot, which they draw a different way when the
+// answer is no (issue #216; see RuleState::ctx_walk_a).
 bool nary_slot_connected(const Pattern& pat, int start, int end) {
   if (end - start <= 1)
     return true;
@@ -3500,9 +3500,11 @@ struct Engine::Impl {
   // Per molecule type: the components whose state change, on a molecule
   // the event changed, expands the event to whole complexes (bit ci for
   // component ci; all bits for a type with more than 64 components, which
-  // then expands on any change).  Set for the pieces of a disjoint slot that
-  // its seed's bonds do not reach and that test a state: such a piece can
-  // sit anywhere in the seed's complex (issue #216).
+  // then expands on any change the event makes to such a molecule --
+  // mark_comp marks every bit for a component past the 64th).  Set for the
+  // pieces of a disjoint slot that its seed's bonds do not reach and that
+  // test a state: such a piece can sit anywhere in the seed's complex
+  // (issue #216).
   std::vector<uint64_t> cx_state_mask_;
   // Reusable cache for local rate values (persists bucket storage across steps)
   std::unordered_map<int, double> local_rate_cache;
@@ -5095,8 +5097,11 @@ struct Engine::Impl {
           rs.embedding_correction_b = 1.0;
           rs.pat_adj_b = build_pattern_adjacency(rule.reactant_pattern, start_b, end_b);
           // Slot B's count depends on the whole complex the same way slot A's
-          // does when its molecules are not all bonded (issue #216).
-          if (!nary_slot_connected(rule.reactant_pattern, start_b, end_b))
+          // does when its molecules are not all bonded (issue #216).  Two-slot
+          // rules only: past two slots, [start_b, end_b) runs on through every
+          // later slot, and the n-ary path refuses a disconnected slot anyway.
+          if (rule.reactant_pattern_starts.size() == 2 &&
+              !nary_slot_connected(rule.reactant_pattern, start_b, end_b))
             rs.needs_complex_expansion = true;
           {
             std::string fm_reason;
@@ -5320,7 +5325,10 @@ struct Engine::Impl {
         continue;
       any_needs_complex_expansion_ = true;
       const Rule& rule = model.rules[ri];
-      for (int slot = 0; slot < 2; ++slot) {
+      // Past two slots slot_end(rule, 1) runs on through every later slot;
+      // the n-ary path refuses a disconnected slot, so only A is looked at.
+      int const n_slots = rule.reactant_pattern_starts.size() > 2 ? 1 : 2;
+      for (int slot = 0; slot < n_slots; ++slot) {
         int const begin = slot_begin(rule, slot);
         int const end = slot_end(rule, slot);
         if (begin < 0 || end - begin <= 1 || nary_slot_connected(rule.reactant_pattern, begin, end))
@@ -9670,8 +9678,8 @@ struct Engine::Impl {
       // any embedding fires the same reaction and the walk stops at the first
       // -- unless the other reactant sits in the same complex (possible only
       // without -bscb), where an embedding through its molecules would use
-      // one molecule twice: the walk then collects them all, and the draw
-      // takes the first that avoids the other reactant (below).
+      // one molecule twice: the walk then collects all of those at the seed,
+      // and the draw takes the first that avoids the other reactant (below).
       bool const walk_a = rs.ctx_walk_a;
       bool const walk_b = rs.ctx_walk_b;
       bool const walk_first = pool.complex_of(mol_a) != pool.complex_of(mol_b);
@@ -9824,9 +9832,13 @@ struct Engine::Impl {
       // Both reactants in one complex, a walked slot among them: the pair is
       // one reaction, priced once, and it fires when some embedding of the
       // walked slot avoids the other reactant's molecules.  Lay down the
-      // first that does (the first pair, when both slots are walked); a null
-      // event only when none does.  Picking one at random and rejecting it on
-      // overlap would fire such a pair at a fraction of its rate.
+      // first at the drawn seed that does (the first pair, when both slots
+      // are walked); a null event only when none does.  Picking one at random
+      // and rejecting it on overlap would fire such a pair at a fraction of
+      // its rate.  The search stays at the drawn seed -- for a per-complex
+      // slot, the complex's representative -- so a pair whose only
+      // injective embedding is seeded elsewhere in the complex, or whose
+      // other reactant is the representative itself, is still a null event.
       if (!walk_first && (walk_a || walk_b)) {
         auto avoids = [&](const std::vector<int>& emb, int pb, int pe, int ob, int oe) {
           for (int p = pb; p < pe; ++p)
@@ -10614,8 +10626,10 @@ struct Engine::Impl {
   // Resolve a full multi-molecule match for a unimolecular rule.
   // Given the seed molecule (seed_mol_id at pattern position rs.seed_pat_a),
   // draw one of the reaction instances count_multi_mol_fast counted for it.
-  // A pure-context pattern has no instances to tell apart and keeps the BFS
-  // below, the same logic as count_multi_molecule_embeddings.
+  // A pure-context pattern has no instances to tell apart: one its own
+  // bonds do not join is drawn over its complete embeddings (ctx_walk_a,
+  // issue #216), and a connected one keeps the BFS below, the same logic as
+  // count_multi_molecule_embeddings.
   ReactionMatch select_multi_mol_unimolecular(const Rule& rule, const RuleState& rs,
                                               int seed_mol_id) {
     auto& pat = rule.reactant_pattern;
@@ -10827,6 +10841,9 @@ struct Engine::Impl {
       return match;
 
     // Handle unassigned (disjoint) pattern molecules not reachable via bonds.
+    // No rule reaches here with one since issue #216: a disjoint pattern with
+    // a reaction center is drawn over its instances above, and a disjoint
+    // pure-context one over its complete embeddings (ctx_walk_a).
     {
       std::vector<int> unassigned;
       for (int mi = 0; mi < n_pat_mols; ++mi) {
@@ -11345,8 +11362,10 @@ struct Engine::Impl {
       auto& mol = pool.molecule(mid);
       for (int i = 0; i < static_cast<int>(mol.comp_ids.size()); ++i) {
         if (mol.comp_ids[i] == comp_id) {
-          if (i < 64)
-            mark_mol(mid, uint64_t{1} << i);
+          // A component past the mask's 64 bits marks them all: the change
+          // has to reach the whole-complex trigger (cx_state_mask_), and a
+          // rule over such a type keeps no per-molecule cache to lose.
+          mark_mol(mid, i < 64 ? uint64_t{1} << i : ~uint64_t{0});
           return;
         }
       }

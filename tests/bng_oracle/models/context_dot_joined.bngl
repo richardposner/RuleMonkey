@@ -59,6 +59,10 @@
 #                Ks flip back: a disjoint pattern with a reaction center,
 #                its second K three bonds from the first.  A flip of one K
 #                left the other's count stale, and the rule ran slow
+#   Wide_uni     Scaf_uni again, on Ez-Scz-Scz-Ez where Ez's state
+#                component s comes 65th: an event records the components it
+#                writes in a 64-bit mask, and a write past the 64th marked
+#                nothing, so a flip of s never asked for the recount
 begin model
 begin parameters
   N0     500       # substrate per catalytic channel
@@ -127,6 +131,10 @@ begin molecule types
   Sy()
   Kk(x,Y~U~P)
   Xk(k,x)
+  # Wide_uni: c0..c62 and d put s at index 64
+  Ez(c0,c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c17,c18,c19,c20,c21,c22,c23,c24,c25,c26,c27,c28,c29,c30,c31,c32,c33,c34,c35,c36,c37,c38,c39,c40,c41,c42,c43,c44,c45,c46,c47,c48,c49,c50,c51,c52,c53,c54,c55,c56,c57,c58,c59,c60,c61,c62,d,s~0~1)
+  Scz(a,b)
+  Pz()
   Qy()
   Py()
 end molecule types
@@ -201,6 +209,8 @@ begin seed species
   Sy()                                                         S0
   # Cen_uni: both Ks unphosphorylated
   Kk(x!1,Y~U).Xk(k!1,x!2).Xk(x!2,k!3).Kk(x!3,Y~U)   N1
+  # Wide_uni: both Es start in s~0
+  Ez(c0,c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c17,c18,c19,c20,c21,c22,c23,c24,c25,c26,c27,c28,c29,c30,c31,c32,c33,c34,c35,c36,c37,c38,c39,c40,c41,c42,c43,c44,c45,c46,c47,c48,c49,c50,c51,c52,c53,c54,c55,c56,c57,c58,c59,c60,c61,c62,d!1,s~0).Scz(a!1,b!2).Scz(a!3,b!2).Ez(c0,c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c17,c18,c19,c20,c21,c22,c23,c24,c25,c26,c27,c28,c29,c30,c31,c32,c33,c34,c35,c36,c37,c38,c39,c40,c41,c42,c43,c44,c45,c46,c47,c48,c49,c50,c51,c52,c53,c54,c55,c56,c57,c58,c59,c60,c61,c62,d!3,s~0)   N1
 end seed species
 begin observables
   Molecules Dot_A       Sa(x~p)
@@ -223,6 +233,7 @@ begin observables
   Molecules Sym_A       Qy()
   Molecules Sym_uni     Py()
   Molecules Cen_uni     Kk(Y~P)
+  Molecules Wide_uni    Pz()
   # the dynamic catalysts themselves, so a drift in them is legible apart
   # from the rate they drive
   Species   Mixed_h     Eh(s~1).Eh(s~0)
@@ -262,6 +273,8 @@ begin reaction rules
                 Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy() + Py()  ksyn
   R_cen_uni:    Kk(Y~U).Kk(Y~U) -> Kk(Y~U).Kk(Y~P)  kf
   R_k_back:     Kk(Y~P) -> Kk(Y~U)  kf
+  R_wide_uni:   Ez(s~1).Ez(s~0) -> Ez(s~1).Ez(s~0) + Pz()  ksyn
+  R_z_state:    Ez(s~0) <-> Ez(s~1)  kf, kf
 end reaction rules
 end model
 
