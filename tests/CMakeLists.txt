@@ -158,9 +158,17 @@ add_test(
 
 # Homodimer rate parity: small-N steady state of A+A<->AA must match the
 # chemical-master-equation analytic mean.  Pins down the same_components
-# branch in compute_propensity (deflated `(ab²−ab_sq)/2`) plus the
+# branch in compute_propensity (`(a·b − Σ count_a·count_b)·sf`) plus the
 # retry-until-distinct sampler against the CME — a regression in either
-# would shift the equilibrium population by O(1/N).
+# would shift the equilibrium population by O(1/N).  The same against the
+# CME for same-site rules whose two patterns differ (issue #215), where
+# BNG2's symmetry factor 1 makes every ordered pair a reaction, and for a
+# molecule holding a site for each pattern, which must not pair with itself.
+# Two arms run whole complexes to an analytic mean: one whose two reactants
+# are both counted on the first molecule of each complex, though they bind
+# on different ones, and one whose bond is made inside a reactant with a
+# same-type pure-context partner, which the loader keeps off the same-site
+# path.
 add_executable(homodimer_rate_test cpp/homodimer_rate_test.cpp)
 target_link_libraries(homodimer_rate_test PRIVATE rulemonkey)
 
@@ -168,6 +176,7 @@ add_test(
     NAME homodimer_rate_test
     COMMAND homodimer_rate_test
         ${_rulemonkey_test_dir}/reference/nfsim/xml/A_plus_A.xml
+        ${_rulemonkey_test_dir}/cpp/same_site_asym_model.xml
 )
 
 # DOR1 rate parity (issue #34): a bimolecular rule with ONE tagged reactant
@@ -302,7 +311,7 @@ add_test(
 # folded into a parameter, and requires the two to agree on the trajectory
 # (the skip is exact) AND on the wall time (the skip is free).  The twin also
 # covers the other direction: add_molecules moves the observable from outside
-# the event loop, where the value cache is the only thing watching.
+# the event loop, and the rates have to follow.
 add_executable(local_fcn_rescan_gate_test cpp/local_fcn_rescan_gate_test.cpp)
 target_link_libraries(local_fcn_rescan_gate_test PRIVATE rulemonkey)
 
@@ -405,6 +414,28 @@ add_test(
         ${_rulemonkey_test_dir}/reference/nfsim/xml/A_plus_A.xml
         ${_rulemonkey_test_dir}/models/feature_coverage/xml/ft_mm_ratelaw.xml
 )
+
+# A truncated or corrupt state file fails at load with an error naming the
+# file and the fault (issue #224).  load_state used the counts and ids it
+# read unchecked: a file cut short hung or failed with `vector`, and an id
+# out of range segfaulted.  The test loads every prefix of a saved file and
+# one corruption per check the reader makes (ids out of range, a bond that is
+# not mutual, a complex its bonds do not connect, free lists that miss a
+# slot, ...), and checks the round trip still matches the in-process run.
+# The model has bonds, component states and free slots.  Run under the asan
+# preset too, where an unchecked index is a heap-buffer-overflow.
+add_executable(state_file_validation_test cpp/state_file_validation_test.cpp)
+target_link_libraries(state_file_validation_test PRIVATE rulemonkey)
+
+add_test(
+    NAME state_file_validation_test
+    COMMAND state_file_validation_test
+        ${_rulemonkey_test_dir}/cpp/state_file_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/state_file_validation
+)
+# On main a cut file can hang the load; fail in minutes, not at the
+# default ctest timeout.
+set_tests_properties(state_file_validation_test PROPERTIES TIMEOUT 300)
 
 # Public-API coverage: surface-area regressions on getters and behavioral
 # methods that aren't otherwise exercised by the parity tests.  Pins down
@@ -846,6 +877,22 @@ target_link_libraries(deleted_local_rate_test PRIVATE rulemonkey)
 add_test(
     NAME deleted_local_rate_test
     COMMAND deleted_local_rate_test ${_rulemonkey_test_dir}/cpp/deleted_local_rate_model.xml
+)
+
+# Local rates after a paused session's add_molecules, add_species and
+# remove_species (issues #238, #239).  The calls priced a molecule in a reused
+# slot from the deleted molecule's observable entry, add_molecules skipped a
+# local rate that reads a global observable, and an event that brought that
+# observable back to its value before the call left the rates stale.  Means
+# against closed forms, and checks that hold at every seed.
+add_executable(session_local_rate_test cpp/session_local_rate_test.cpp)
+target_link_libraries(session_local_rate_test PRIVATE rulemonkey)
+
+add_test(
+    NAME session_local_rate_test
+    COMMAND session_local_rate_test
+        ${_rulemonkey_test_dir}/cpp/deleted_local_rate_model.xml
+        ${_rulemonkey_test_dir}/cpp/session_global_rate_model.xml
 )
 
 # A Fixed-species clamp that deletes its surplus erased the deleted molecules
@@ -1550,4 +1597,18 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/harness/event_trace_width.py --self-test
     )
     set_tests_properties(event_trace_width_selftest PROPERTIES TIMEOUT 60)
+
+    # A crashing rm_driver fails the parity harnesses (issue #221): the
+    # feature_coverage CI gate used to drop a rep that segfaulted, exited
+    # nonzero or timed out and pass the model on the reps left, or call a
+    # model with none left "other" and exit 0; benchmark_full, basicmodels
+    # and benchmark_validate filed the crash as a TIMEOUT.  Stand-in sh
+    # drivers in RM_DRIVER's place, so no rm_driver and POSIX only.
+    if(NOT WIN32)
+        add_test(
+            NAME rep_failures_test
+            COMMAND ${Python3_EXECUTABLE} ${_rulemonkey_test_dir}/harness/test_rep_failures.py
+        )
+        set_tests_properties(rep_failures_test PROPERTIES TIMEOUT 300)
+    endif()
 endif()

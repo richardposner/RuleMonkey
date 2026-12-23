@@ -1,0 +1,29 @@
+# State-file validation model (issue #224): a bond, a component with
+# states, and synthesis plus degradation so the saved pool has free
+# molecule and component slots.
+begin model
+begin parameters
+ks 20
+kd 0.2
+end parameters
+begin molecule types
+A(b,s~u~p)
+B(a)
+end molecule types
+begin seed species
+A(b,s~u) 100
+B(a) 100
+end seed species
+begin observables
+Molecules AB A(b!1).B(a!1)
+Molecules Ap A(s~p)
+Molecules Btot B()
+end observables
+begin reaction rules
+A(b)+B(a) <-> A(b!1).B(a!1) 0.01, 0.1
+A(s~u) <-> A(s~p) 1, 1
+0 -> B(a) ks
+B(a) -> 0 kd
+end reaction rules
+end model
+writeXML()

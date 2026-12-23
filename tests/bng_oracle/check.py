@@ -63,6 +63,7 @@ MODELS = {
     "observable_match_once": {"t_end": 100, "n_steps": 2, "seeds": 96, "z": 4.0},
     "local_two_tags": {"t_end": 2, "n_steps": 2, "seeds": 96, "z": 4.0},
     "local_two_tags_bare": {"t_end": 2, "n_steps": 2, "seeds": 48, "z": 4.0},
+    "same_site_binding": {"t_end": 1, "n_steps": 2, "seeds": 24},
     "context_dot_joined": {"t_end": 20, "n_steps": 2, "seeds": 48},
     "context_dot_joined_b": {"t_end": 20, "n_steps": 2, "seeds": 48},
 }
@@ -82,7 +83,8 @@ def run_driver(driver: str, xml: str, t_end, n_steps, seed: int, flags=()):
     proc = subprocess.run(
         [driver, xml, str(t_end), str(n_steps), str(seed), *flags],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",  # a crash can leave bytes that are not UTF-8
         timeout=300,
     )
     if proc.returncode != 0:
@@ -97,10 +99,24 @@ def run_driver(driver: str, xml: str, t_end, n_steps, seed: int, flags=()):
                 header = line.lstrip("# ").split("\t")
             continue
         parts = line.split("\t")
-        # rm_driver prints a trailing wall-time line with a single field.
+        # A line with one field is no trajectory row (rm_driver prints its
+        # CPU time on stderr); the row count below catches a missing row.
         if len(parts) < 2:
             continue
         rows.append([float(v) for v in parts])
+    # The comparison scores only the rows a run printed, so a run cut short
+    # (or a header and nothing else) would pass; and a NaN compares false
+    # against the threshold, so it would pass too (issue #221).  Rows are
+    # scored by position, so the row count and the last time are the check.
+    for row in rows:
+        if not all(map(math.isfinite, row)):
+            raise SystemExit(f"rm_driver printed a value that is not finite on {xml} seed {seed}")
+    want = int(n_steps) + 1
+    if len(rows) != want or abs(rows[-1][0] - float(t_end)) > 1e-6 * max(1.0, float(t_end)):
+        got = f"{len(rows)} rows" + (f" ending at t={rows[-1][0]:g}" if rows else "")
+        raise SystemExit(
+            f"rm_driver printed {got} on {xml} seed {seed}; expected {want} ending at t={t_end}"
+        )
     return header, rows
 
 
@@ -121,6 +137,10 @@ def check_model(driver: str, model: str, spec: dict) -> tuple[bool, str]:
     n_rows = min(len(r) for r in runs)
     # Column i of the reference is named ref_header[i]; find it in RM's output.
     col_of = {name: i for i, name in enumerate(rm_header)}
+    # An observable RM did not print would be scored on nothing and pass.
+    missing = [name for name in ref_header[1:] if name not in col_of]
+    if missing:
+        return False, f"RM output has no column for {', '.join(missing)}"
     worst = (0.0, "")
     for ci, name in enumerate(ref_header):
         if ci == 0 or name not in col_of:
