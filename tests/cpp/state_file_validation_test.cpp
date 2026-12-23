@@ -253,6 +253,9 @@ void test_round_trip(Fixture& f) {
         "round trip: the loaded continuation differs from the in-process one");
   check(tail_a.event_count == tail_b.event_count, "round trip: event counts differ");
 
+  // The file is written in binary mode: LF line ends on every platform.
+  check(f.good.find('\r') == std::string::npos, "the saved file has CR line ends");
+
   // The editor must write the file back byte for byte, or a corruption
   // below would change more than it means to.
   const StateFile s = StateFile::parse(f.good);
@@ -361,6 +364,9 @@ void test_corruptions(Fixture& f) {
   f.expect_refused([](S& s) { s.time = "1x"; }, "time_text", "the time is '1x'");
   f.expect_refused([](S& s) { s.time = "nan"; }, "time_nan", "the time is");
   f.expect_refused([](S& s) { s.time = "1e999"; }, "time_overflow", "the time is");
+  // Read in binary mode, so Ctrl-Z is a byte of the token, not the end of
+  // the file as in a Windows text-mode stream.
+  f.expect_refused([](S& s) { s.time = "5\x1a"; }, "time_ctrl_z", "the time is");
   f.expect_refused([](S& s) { s.events = "-5"; }, "events_negative", "the event count is -5");
   f.expect_refused([](S& s) { s.null_events = "2.5"; }, "null_events_fraction",
                    "the null-event count is '2.5'");
@@ -577,6 +583,18 @@ void test_corruptions(Fixture& f) {
       "rng_low_bits", "the random-number generator state draws only zeros");
   f.expect_refused([](S& s) { s.end = "FIN"; }, "end_marker", "END marker");
   f.expect_refused([](S& s) { s.rng += " 7"; }, "rng_long", "END marker");
+
+  // A file with CRLF line ends, as Windows wrote before the file was opened
+  // in binary mode, still loads.
+  {
+    std::string crlf;
+    for (char const c : f.good) {
+      if (c == '\n')
+        crlf += '\r';
+      crlf += c;
+    }
+    check(f.load(crlf, "crlf").empty(), "a file with CRLF line ends does not load");
+  }
 
   // A good file still loads after all of the above.
   check(f.load(f.good, "good_again").empty(), "the saved file no longer loads");

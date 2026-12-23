@@ -4356,8 +4356,11 @@ struct Engine::Impl {
 
   // --- State save / restore ---
 
+  // Binary mode: the file has LF line ends on every platform, and a
+  // Ctrl-Z byte is not the end of it on Windows.  A CRLF file still reads,
+  // since CR is whitespace between tokens.
   void save_state_to(const std::string& path) const {
-    std::ofstream os(path);
+    std::ofstream os(path, std::ios::binary);
     if (!os)
       throw std::runtime_error("Cannot open state file for writing: " + path);
     write_state(os);
@@ -4366,7 +4369,7 @@ struct Engine::Impl {
   }
 
   void load_state_from(const std::string& path) {
-    std::ifstream is(path);
+    std::ifstream is(path, std::ios::binary);
     if (!is)
       throw std::runtime_error("Cannot open state file for reading: " + path);
     // A bad file is refused here, naming it, before anything in the engine
@@ -4445,8 +4448,16 @@ struct Engine::Impl {
     int64_t const null_events = in.integer(0, kMaxCount, [] { return "the null-event count"; });
     AgentPool::LoadedState loaded = pool.parse_state(is);
     std::mt19937_64 loaded_rng;
-    if (!(is >> loaded_rng))
-      throw std::runtime_error("the random-number generator state is unreadable or ends early");
+    const char* const rng_unreadable =
+        "the random-number generator state is unreadable or ends early";
+    try {
+      if (!(is >> loaded_rng))
+        throw std::runtime_error(rng_unreadable);
+    } catch (const std::invalid_argument&) {
+      // MSVC's <random> throws ("input stream corrupted") where libc++ and
+      // libstdc++ set failbit.
+      throw std::runtime_error(rng_unreadable);
+    }
     {
       // A state whose words are all zero draws 0 forever (so does one with
       // only the low bits of its first word set, which the recurrence never

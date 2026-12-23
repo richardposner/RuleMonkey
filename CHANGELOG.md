@@ -79,12 +79,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that draws only zeros (all its words zero), which would hang the run, is
   refused too. The file is now written and read in the classic locale, so
   a host's global C++ locale with digit grouping no longer writes a
-  fingerprint like `5.a8e...`.
+  fingerprint like `5.a8e...`, and in binary mode, so Windows writes LF line
+  ends like other platforms (CRLF files still load) and a Ctrl-Z byte no
+  longer ends the file there.
   `docs/troubleshooting.md` has a new entry. New test
   `state_file_validation_test` saves a run, checks that it reloads and
   continues exactly as the run that saved it, then refuses the file cut at
-  every line end and every seventh byte, and 59 corrupted variants, and
-  round-trips a file under a grouping, decimal-comma global locale. On
+  every line end and every seventh byte, and 60 corrupted variants, loads a
+  CRLF copy, and round-trips a file under a grouping, decimal-comma global
+  locale. On
   `main` the first cut file is refused without the file's name, and a later
   one ends the test with `ERROR: vector` or hangs it until its 300 s
   timeout.
