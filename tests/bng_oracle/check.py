@@ -63,6 +63,7 @@ MODELS = {
     "observable_match_once": {"t_end": 100, "n_steps": 2, "seeds": 96, "z": 4.0},
     "local_two_tags": {"t_end": 2, "n_steps": 2, "seeds": 96, "z": 4.0},
     "local_two_tags_bare": {"t_end": 2, "n_steps": 2, "seeds": 48, "z": 4.0},
+    "same_site_binding": {"t_end": 1, "n_steps": 2, "seeds": 24},
 }
 
 Z_THRESHOLD = 6.0

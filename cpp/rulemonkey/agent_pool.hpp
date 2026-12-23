@@ -22,15 +22,23 @@
 #include "model.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <ios>
 #include <istream>
 #include <limits>
+#include <locale>
 #include <ostream>
 #include <queue>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -48,6 +56,108 @@ struct MoleculeInstance {
   std::vector<int> comp_ids; // global component indices
   int complex_id = -1;
   bool active = false;
+};
+
+// Puts a stream in the classic locale and default number formatting for
+// as long as it lives, then gives the stream back its own.  A state file is
+// written and read this way whatever the host's global locale: digit
+// grouping or a decimal comma would write `5.a8e...` for a fingerprint and
+// `5,5` for a time, which no reader takes (issue #224).  Only the stream's
+// own locale changes, not its buffer's.  libstdc++ keeps the number facets
+// it found when the stream was made, so there a custom `num_put`/`num_get`
+// in the global locale still applies; the standard ones read the grouping
+// and decimal point from the stream's locale and so follow this scope.
+class ClassicStreamScope {
+public:
+  explicit ClassicStreamScope(std::ios_base& s)
+      : s_(&s), locale_(s.imbue(std::locale::classic())), flags_(s.flags()),
+        precision_(s.precision()) {
+    s.flags(std::ios_base::dec | std::ios_base::skipws);
+  }
+  ClassicStreamScope(const ClassicStreamScope&) = delete;
+  ClassicStreamScope& operator=(const ClassicStreamScope&) = delete;
+  ClassicStreamScope(ClassicStreamScope&&) = delete;
+  ClassicStreamScope& operator=(ClassicStreamScope&&) = delete;
+  ~ClassicStreamScope() {
+    s_->flags(flags_);
+    s_->precision(precision_);
+    s_->imbue(locale_);
+  }
+
+private:
+  std::ios_base* s_;
+  std::locale locale_;
+  std::ios_base::fmtflags flags_;
+  std::streamsize precision_;
+};
+
+// Reads the whitespace-separated tokens of a state file (issue #224).  Each
+// read takes one whole token and checks it, so a file that ends early, a
+// garbled number or a value out of range is an error naming the field,
+// never an uninitialized count or a numeric prefix taken for the number.
+// `what` is a callable returning the field's description; it is called only
+// to build an error, so a well-formed file pays nothing for it.
+class StateFileReader {
+public:
+  explicit StateFileReader(std::istream& is) : is_(&is) {}
+
+  template <typename What> std::string token(const What& what) {
+    std::string tok;
+    if (!(*is_ >> tok))
+      throw std::runtime_error("the file ends before " + std::string(what()));
+    return tok;
+  }
+
+  // An integer in [lo, hi].
+  template <typename What> long long integer(long long lo, long long hi, const What& what) {
+    const std::string tok = token(what);
+    long long v = 0;
+    const char* const first = tok.data();
+    const char* const last = first + tok.size();
+    const auto [end, ec] = std::from_chars(first, last, v);
+    if (ec == std::errc::result_out_of_range)
+      throw std::runtime_error(std::string(what()) + " is " + tok + ", out of range");
+    if (ec != std::errc() || end != last)
+      throw std::runtime_error(std::string(what()) + " is '" + tok + "', not an integer");
+    if (v < lo || v > hi)
+      throw std::runtime_error(std::string(what()) + " is " + tok + ", outside [" +
+                               std::to_string(lo) + ", " + std::to_string(hi) + "]");
+    return v;
+  }
+
+  // A 64-bit value written in hexadecimal.
+  template <typename What> std::uint64_t hex64(const What& what) {
+    const std::string tok = token(what);
+    std::uint64_t v = 0;
+    const char* const first = tok.data();
+    const char* const last = first + tok.size();
+    const auto [end, ec] = std::from_chars(first, last, v, 16);
+    if (ec != std::errc() || end != last)
+      throw std::runtime_error(std::string(what()) + " is '" + tok +
+                               "', not a 64-bit hexadecimal number");
+    return v;
+  }
+
+  // A finite real number.
+  template <typename What> double real(const What& what) {
+    const std::string tok = token(what);
+    // Through a stream in the classic locale, as written: strtod would
+    // follow the embedding program's LC_NUMERIC.
+    std::istringstream in(tok);
+    in.imbue(std::locale::classic());
+    double v = 0;
+    in >> v;
+    if (!in || in.peek() != std::char_traits<char>::eof())
+      throw std::runtime_error(std::string(what()) + " is '" + tok + "', not a number");
+    // libc++ and libstdc++ already fail `>>` on inf, nan and overflow;
+    // this is for a library that returns an infinity instead.
+    if (!std::isfinite(v))
+      throw std::runtime_error(std::string(what()) + " is " + tok + ", not finite");
+    return v;
+  }
+
+private:
+  std::istream* is_;
 };
 
 class AgentPool {
@@ -414,52 +524,156 @@ public:
     os << "\n";
   }
 
-  void read_state(std::istream& is) {
-    int n;
-    is >> n;
-    molecules_.resize(n);
-    for (int i = 0; i < n; ++i) {
-      auto& m = molecules_[i];
-      int ncomps, active_int;
-      is >> m.type_index >> m.complex_id >> active_int >> ncomps;
-      m.active = (active_int != 0);
-      m.comp_ids.resize(ncomps);
-      for (int j = 0; j < ncomps; ++j)
-        is >> m.comp_ids[j];
+  // What parse_state read and checked, held apart from the pool so that a
+  // bad file leaves the pool as it was (issue #224).
+  struct LoadedState {
+    std::vector<MoleculeInstance> molecules;
+    std::vector<ComponentInstance> components;
+    std::vector<int> comp_to_mol;
+    std::unordered_map<int, std::vector<int>> complex_members;
+    int next_complex_id = 0;
+    std::vector<int> free_mol_ids;
+    std::vector<int> free_comp_ids;
+  };
+
+  // Reads the pool's part of a state file (as write_state writes it) and
+  // checks it against the model and against itself (issue #224).  It used
+  // to read with bare `is >> x`: a file that ended early left a count
+  // uninitialized and resized a table to it (a hang or `vector` error), and
+  // an id was used to index a table unchecked (a segfault).  Now every
+  // count and id is range-checked as it is read, and then:
+  //   * an active molecule lists exactly its type's components, each in a
+  //     state that component declares (-1 where it declares none), and no
+  //     component is listed twice; an inactive one lists none;
+  //   * the owner table agrees with the molecules, and an unused component
+  //     has no state and no bond;
+  //   * every bond is mutual, not to itself, and inside one complex;
+  //   * every complex is non-empty and connected, holds only active
+  //     molecules that name it, and every active molecule is in exactly
+  //     the complex it names;
+  //   * the complex-id counter is past every live complex, so a new complex
+  //     cannot take a live id;
+  //   * the free lists hold exactly the unused molecule and component slots,
+  //     once each.
+  // Throws std::runtime_error saying what is wrong.  The pool is unchanged.
+  LoadedState parse_state(std::istream& is) const {
+    StateFileReader in(is);
+    LoadedState s;
+    constexpr long long kMaxCount = std::numeric_limits<int>::max();
+    // A count is only a claim until its entries have been read: reserve no
+    // more than this up front, so a corrupt count cannot allocate.
+    constexpr long long kReserveCap = 1 << 16;
+    auto const n_types = static_cast<long long>(model_.molecule_types.size());
+    auto reserve = [&](auto& v, long long n) {
+      v.reserve(static_cast<std::size_t>(std::min(n, kReserveCap)));
+    };
+    auto str = [](long long v) { return std::to_string(v); };
+
+    // Molecules: type, complex id, active flag, component count, ids.
+    long long const n_mol = in.integer(0, kMaxCount, [] { return "the molecule count"; });
+    reserve(s.molecules, n_mol);
+    for (long long i = 0; i < n_mol; ++i) {
+      auto mol = [&] { return "molecule " + str(i); };
+      MoleculeInstance m;
+      m.type_index =
+          static_cast<int>(in.integer(-1, n_types - 1, [&] { return mol() + "'s molecule type"; }));
+      m.complex_id = static_cast<int>(in.integer(std::numeric_limits<int>::min(), kMaxCount,
+                                                 [&] { return mol() + "'s complex id"; }));
+      m.active = in.integer(0, 1, [&] { return mol() + "'s active flag"; }) == 1;
+      long long const n_comps =
+          in.integer(0, kMaxCount, [&] { return mol() + "'s component count"; });
+      if (m.active) {
+        if (m.type_index < 0)
+          throw std::runtime_error(mol() + " is active but has no molecule type");
+        const auto& mt = model_.molecule_types[static_cast<std::size_t>(m.type_index)];
+        if (n_comps != static_cast<long long>(mt.components.size()))
+          throw std::runtime_error(mol() + " (" + mt.name + ") lists " + str(n_comps) +
+                                   " components, but " + mt.name + " declares " +
+                                   str(static_cast<long long>(mt.components.size())));
+      } else if (n_comps != 0) {
+        throw std::runtime_error(mol() + " is not active but lists " + str(n_comps) +
+                                 " components");
+      }
+      m.comp_ids.reserve(static_cast<std::size_t>(n_comps));
+      for (long long j = 0; j < n_comps; ++j)
+        m.comp_ids.push_back(static_cast<int>(in.integer(
+            0, kMaxCount - 1, [&] { return mol() + "'s component " + str(j) + " id"; })));
+      s.molecules.push_back(std::move(m));
     }
-    is >> n;
-    components_.resize(n);
-    for (int i = 0; i < n; ++i)
-      is >> components_[i].state_index >> components_[i].bond_partner;
-    is >> n;
-    comp_to_mol_.resize(n);
-    for (int i = 0; i < n; ++i)
-      is >> comp_to_mol_[i];
-    is >> n;
-    complex_members_.clear();
-    // read_state replaces the whole pool: every prior dirty mark refers to
-    // a complex id that no longer exists.  Clearing the set here pairs with
-    // the wholesale cx_label_cache_ clear in Engine::Impl::load_state_from.
+
+    // Components: state index, bond partner.
+    long long const n_comp = in.integer(0, kMaxCount, [] { return "the component count"; });
+    reserve(s.components, n_comp);
+    for (long long c = 0; c < n_comp; ++c) {
+      ComponentInstance ci;
+      ci.state_index = static_cast<int>(
+          in.integer(-1, kMaxCount, [&] { return "component " + str(c) + "'s state"; }));
+      ci.bond_partner = static_cast<int>(
+          in.integer(-1, n_comp - 1, [&] { return "component " + str(c) + "'s bond partner"; }));
+      s.components.push_back(ci);
+    }
+
+    // The owner of each component.
+    long long const n_owner = in.integer(0, kMaxCount, [] { return "the component-owner count"; });
+    if (n_owner != n_comp)
+      throw std::runtime_error("the component-owner count is " + str(n_owner) +
+                               ", but the file has " + str(n_comp) + " components");
+    reserve(s.comp_to_mol, n_comp);
+    for (long long c = 0; c < n_comp; ++c)
+      s.comp_to_mol.push_back(static_cast<int>(
+          in.integer(-1, n_mol - 1, [&] { return "the owner of component " + str(c); })));
+
+    // Complexes: id, member count, member ids.  At most one per molecule.
+    long long const n_cx = in.integer(0, n_mol, [] { return "the complex count"; });
+    for (long long k = 0; k < n_cx; ++k) {
+      auto cplx = [&] { return "complex entry " + str(k); };
+      auto const cx =
+          static_cast<int>(in.integer(0, kMaxCount - 1, [&] { return cplx() + "'s complex id"; }));
+      long long const nm = in.integer(1, n_mol, [&] { return cplx() + "'s member count"; });
+      auto [it, inserted] = s.complex_members.try_emplace(cx);
+      if (!inserted)
+        throw std::runtime_error("complex " + str(cx) + " appears twice");
+      auto& members = it->second;
+      reserve(members, nm);
+      for (long long j = 0; j < nm; ++j)
+        members.push_back(static_cast<int>(in.integer(
+            0, n_mol - 1, [&] { return "complex " + str(cx) + "'s member " + str(j); })));
+    }
+
+    s.next_complex_id =
+        static_cast<int>(in.integer(0, kMaxCount, [] { return "the next complex id"; }));
+
+    long long const n_free_mol = in.integer(0, n_mol, [] { return "the free-molecule count"; });
+    reserve(s.free_mol_ids, n_free_mol);
+    for (long long k = 0; k < n_free_mol; ++k)
+      s.free_mol_ids.push_back(static_cast<int>(
+          in.integer(0, n_mol - 1, [&] { return "free-molecule entry " + str(k); })));
+
+    long long const n_free_comp = in.integer(0, n_comp, [] { return "the free-component count"; });
+    reserve(s.free_comp_ids, n_free_comp);
+    for (long long k = 0; k < n_free_comp; ++k)
+      s.free_comp_ids.push_back(static_cast<int>(
+          in.integer(0, n_comp - 1, [&] { return "free-component entry " + str(k); })));
+
+    check_loaded_state(s);
+    return s;
+  }
+
+  // Replaces the pool with a state parse_state returned, and rebuilds what
+  // is derived from it.
+  void adopt_state(LoadedState s) {
+    molecules_ = std::move(s.molecules);
+    components_ = std::move(s.components);
+    comp_to_mol_ = std::move(s.comp_to_mol);
+    complex_members_ = std::move(s.complex_members);
+    next_complex_id_ = s.next_complex_id;
+    free_mol_ids_ = std::move(s.free_mol_ids);
+    free_comp_ids_ = std::move(s.free_comp_ids);
+    // The pool is replaced whole: every prior dirty mark refers to a
+    // complex id that no longer exists.  Clearing the set here pairs with
+    // the wholesale cx_label_cache_ clear in Engine::Impl::read_state.
     cxs_dirty_.clear();
     cx_edits_.clear();
-    for (int i = 0; i < n; ++i) {
-      int cx, nm;
-      is >> cx >> nm;
-      auto& members = complex_members_[cx];
-      members.resize(nm);
-      for (int j = 0; j < nm; ++j)
-        is >> members[j];
-    }
-    is >> next_complex_id_;
-    is >> n;
-    free_mol_ids_.resize(n);
-    for (int i = 0; i < n; ++i)
-      is >> free_mol_ids_[i];
-    is >> n;
-    free_comp_ids_.resize(n);
-    for (int i = 0; i < n; ++i)
-      is >> free_comp_ids_[i];
-
     // Rebuild type_mol_index (and its position side table, plus the live
     // molecule tally) from loaded molecules
     type_mol_index_.clear();
@@ -499,7 +713,184 @@ public:
     }
   }
 
+  void read_state(std::istream& is) { adopt_state(parse_state(is)); }
+
 private:
+  // The cross-checks parse_state documents; the ranges were checked as the
+  // values were read.
+  void check_loaded_state(const LoadedState& s) const {
+    auto str = [](long long v) { return std::to_string(v); };
+    auto const n_mol = static_cast<int>(s.molecules.size());
+    auto const n_comp = static_cast<int>(s.components.size());
+
+    // Each active molecule's components: in range and listed once, then
+    // owned by it and in a state their component declares.
+    auto site = [&](int i, std::size_t j) {
+      const auto& mt = model_.molecule_types[static_cast<std::size_t>(
+          s.molecules[static_cast<std::size_t>(i)].type_index)];
+      return "molecule " + str(i) + " (" + mt.name + ") component " + mt.components[j].name;
+    };
+    std::vector<int> listed_by(static_cast<std::size_t>(n_comp), -1);
+    for (int i = 0; i < n_mol; ++i) {
+      const auto& m = s.molecules[static_cast<std::size_t>(i)];
+      for (std::size_t j = 0; j < m.comp_ids.size(); ++j) { // none if inactive
+        int const cid = m.comp_ids[j];
+        if (cid >= n_comp)
+          throw std::runtime_error(site(i, j) + " has id " + str(cid) + ", but the file has only " +
+                                   str(n_comp) + " components");
+        auto const ucid = static_cast<std::size_t>(cid);
+        if (listed_by[ucid] != -1)
+          throw std::runtime_error("component " + str(cid) + " is listed by molecule " +
+                                   str(listed_by[ucid]) + " and again by " + site(i, j));
+        listed_by[ucid] = i;
+      }
+    }
+    for (int i = 0; i < n_mol; ++i) {
+      const auto& m = s.molecules[static_cast<std::size_t>(i)];
+      if (!m.active)
+        continue;
+      const auto& mt = model_.molecule_types[static_cast<std::size_t>(m.type_index)];
+      for (std::size_t j = 0; j < m.comp_ids.size(); ++j) {
+        auto const ucid = static_cast<std::size_t>(m.comp_ids[j]);
+        if (s.comp_to_mol[ucid] != i)
+          throw std::runtime_error(site(i, j) + " is component " + str(m.comp_ids[j]) +
+                                   ", but the owner table gives it to molecule " +
+                                   str(s.comp_to_mol[ucid]));
+        int const state = s.components[ucid].state_index;
+        auto const n_states = static_cast<int>(mt.components[j].allowed_states.size());
+        if (n_states == 0 ? state != -1 : (state < 0 || state >= n_states))
+          throw std::runtime_error(
+              site(i, j) + " has state " + str(state) + ", but " + mt.components[j].name +
+              " declares " +
+              (n_states == 0 ? std::string("no states") : str(n_states) + " states"));
+      }
+    }
+
+    // The owner table names no molecule that does not list the component,
+    // and an unused component carries no state or bond.
+    for (int c = 0; c < n_comp; ++c) {
+      auto const uc = static_cast<std::size_t>(c);
+      int const owner = s.comp_to_mol[uc];
+      if (owner >= 0 && listed_by[uc] != owner)
+        throw std::runtime_error("the owner table gives component " + str(c) + " to molecule " +
+                                 str(owner) + ", which does not list it");
+      if (owner < 0 && (s.components[uc].state_index != -1 || s.components[uc].bond_partner != -1))
+        throw std::runtime_error("component " + str(c) +
+                                 " belongs to no molecule but has a state or a bond");
+    }
+
+    // Bonds: mutual, not to the same component, inside one complex.
+    for (int c = 0; c < n_comp; ++c) {
+      int const p = s.components[static_cast<std::size_t>(c)].bond_partner;
+      if (p < 0)
+        continue;
+      if (p == c)
+        throw std::runtime_error("component " + str(c) + " is bonded to itself");
+      int const back = s.components[static_cast<std::size_t>(p)].bond_partner;
+      if (back != c)
+        throw std::runtime_error("component " + str(c) + " is bonded to component " + str(p) +
+                                 ", whose bond partner is " + str(back));
+      int const mol_c = s.comp_to_mol[static_cast<std::size_t>(c)];
+      int const mol_p = s.comp_to_mol[static_cast<std::size_t>(p)];
+      int const cx_c = s.molecules[static_cast<std::size_t>(mol_c)].complex_id;
+      int const cx_p = s.molecules[static_cast<std::size_t>(mol_p)].complex_id;
+      if (cx_c != cx_p)
+        throw std::runtime_error("the bond between components " + str(c) + " and " + str(p) +
+                                 " joins molecule " + str(mol_c) + " in complex " + str(cx_c) +
+                                 " to molecule " + str(mol_p) + " in complex " + str(cx_p));
+    }
+
+    // Complexes: members active, naming the complex, each in one complex,
+    // connected by bonds; every active molecule in its complex; the id
+    // counter past every live id.
+    std::vector<int> seen_in(static_cast<std::size_t>(n_mol), -1);
+    long long max_cx = -1;
+    for (const auto& [cx, members] : s.complex_members) {
+      max_cx = std::max<long long>(max_cx, cx);
+      for (int const mid : members) {
+        auto const um = static_cast<std::size_t>(mid);
+        const auto& m = s.molecules[um];
+        if (!m.active)
+          throw std::runtime_error("complex " + str(cx) + " lists molecule " + str(mid) +
+                                   ", which is not active");
+        if (m.complex_id != cx)
+          throw std::runtime_error("complex " + str(cx) + " lists molecule " + str(mid) +
+                                   ", which names complex " + str(m.complex_id));
+        if (seen_in[um] != -1)
+          throw std::runtime_error("complex " + str(cx) + " lists molecule " + str(mid) + " twice");
+        seen_in[um] = cx;
+      }
+    }
+    for (int i = 0; i < n_mol; ++i) {
+      const auto& m = s.molecules[static_cast<std::size_t>(i)];
+      if (m.active && seen_in[static_cast<std::size_t>(i)] == -1)
+        throw std::runtime_error("molecule " + str(i) + " names complex " + str(m.complex_id) +
+                                 ", which does not list it");
+    }
+    if (s.next_complex_id <= max_cx)
+      throw std::runtime_error("the next complex id is " + str(s.next_complex_id) +
+                               ", but complex " + str(max_cx) + " is live");
+    std::vector<int> stack;
+    std::vector<char> reached(static_cast<std::size_t>(n_mol), 0);
+    for (const auto& [cx, members] : s.complex_members) {
+      std::size_t n_reached = 1;
+      reached[static_cast<std::size_t>(members.front())] = 1;
+      stack.assign(1, members.front());
+      while (!stack.empty()) {
+        int const mid = stack.back();
+        stack.pop_back();
+        for (int const cid : s.molecules[static_cast<std::size_t>(mid)].comp_ids) {
+          int const p = s.components[static_cast<std::size_t>(cid)].bond_partner;
+          if (p < 0)
+            continue;
+          int const other = s.comp_to_mol[static_cast<std::size_t>(p)];
+          if (reached[static_cast<std::size_t>(other)] == 0) {
+            reached[static_cast<std::size_t>(other)] = 1;
+            ++n_reached;
+            stack.push_back(other);
+          }
+        }
+      }
+      if (n_reached != members.size())
+        throw std::runtime_error("complex " + str(cx) + " lists " +
+                                 str(static_cast<long long>(members.size())) +
+                                 " molecules, but its bonds connect only " +
+                                 str(static_cast<long long>(n_reached)) + " of them");
+    }
+
+    // Free lists: exactly the unused slots, once each.
+    std::vector<char> on_list(static_cast<std::size_t>(n_mol), 0);
+    for (int const mid : s.free_mol_ids) {
+      auto const um = static_cast<std::size_t>(mid);
+      if (s.molecules[um].active)
+        throw std::runtime_error("the free-molecule list names molecule " + str(mid) +
+                                 ", which is active");
+      if (on_list[um] != 0)
+        throw std::runtime_error("the free-molecule list names molecule " + str(mid) + " twice");
+      on_list[um] = 1;
+    }
+    for (int i = 0; i < n_mol; ++i)
+      if (!s.molecules[static_cast<std::size_t>(i)].active &&
+          on_list[static_cast<std::size_t>(i)] == 0)
+        throw std::runtime_error("molecule " + str(i) +
+                                 " is not active but is not on the free-molecule list");
+    on_list.assign(static_cast<std::size_t>(n_comp), 0);
+    for (int const cid : s.free_comp_ids) {
+      auto const uc = static_cast<std::size_t>(cid);
+      if (s.comp_to_mol[uc] >= 0)
+        throw std::runtime_error("the free-component list names component " + str(cid) +
+                                 ", which belongs to molecule " + str(s.comp_to_mol[uc]));
+      if (on_list[uc] != 0)
+        throw std::runtime_error("the free-component list names component " + str(cid) + " twice");
+      on_list[uc] = 1;
+    }
+    for (int c = 0; c < n_comp; ++c)
+      if (s.comp_to_mol[static_cast<std::size_t>(c)] < 0 &&
+          on_list[static_cast<std::size_t>(c)] == 0)
+        throw std::runtime_error("component " + str(c) +
+                                 " belongs to no molecule but is not on the free-component list");
+  }
+
   void merge_complexes(int cx_keep, int cx_merge) {
     auto& keep = complex_members_[cx_keep];
     auto& merge = complex_members_[cx_merge];

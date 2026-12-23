@@ -1,0 +1,235 @@
+# Two reactant patterns of one molecule type binding one site name (issue #215).
+#
+# A pair of matches on two different molecules is one reaction when the rule
+# is symmetric under swapping its reactants, and two otherwise, since either
+# molecule can be reactant 1.  BNG2 writes symmetry_factor 0.5 for the first
+# and 1 for the second.  RuleMonkey 3.14.3 priced such a rule from per-
+# molecule classes of binding sites (matching reactant 1 only, 2 only, or
+# both) and halved the both-both pairs whatever BNG2 wrote, so rules of the
+# second kind ran slow by up to 2x (Afree(1) = 498 on A1, for BNG2's 333);
+# and the classes disagree with the matches the sampler draws from when a
+# molecule has more matches than binding sites, or when the patterns are
+# seeded on different molecules (A14-A19, A24).
+#
+#   A1   The issue's rule, `A1(a,b~P) + A1(a)`, on 1000 A1(b~P), every one of
+#        which matches both patterns.  A1free(1) read 498 for 333.3.
+#   A2   The same rule on 500 b~P and 500 b~U, so pairs of every kind.  A2free
+#        read 600 for 553.  A2Pb and A2Ub, the bound b~P and b~U, pin which
+#        pairs fire: PP pairs (both sites "both") and PU pairs (a "both" site
+#        and a reactant-2-only one), in BNG2's proportion.
+#   A3   Isomorphic patterns that the product tells apart:
+#        `A3(a,b~P) + A3(a,b~P) -> A3(a!1,b~U).A3(a!1,b~P)`.  BNG2 writes 1:
+#        either molecule can be the one that turns U.  Read 498 for 333.3.
+#   A4   The symmetric rule, `A4(a,b~P) + A4(a,b~P)`, which BNG2 writes 0.5:
+#        the control that must not move.  500 on both.
+#   A5   `A5(a,b~P) + A5(a,b~U)`: no site matches both patterns.  Right before
+#        the fix as well.
+#   A6   A two-molecule reactant pattern, `A6(a,c!1).B6(x!1) + A6(a)`, over
+#        A6-B6 dimers (both) and free A6 (reactant 2 only).  Read 516 for 479.
+#   A7   Two-molecule patterns on both sides that differ in B7's state.  Read
+#        516 for 479.
+#   A8   A pattern counted from a molecule other than the one that binds
+#        (the rule turns B8's y, so B8 is in the reaction center and first in
+#        the pattern): RuleMonkey sees no site matching both.  Right before
+#        the fix as well.
+#   A9   A global function rate law, `f9()`, which reaches the same propensity
+#        with the function's value as the rate.  Read 600 for 553, as A2.
+#   A10  A local function on reactant 1, `%x::A10(a,b~P)`, which takes the
+#        per-molecule path and was right before the fix.
+#   A11  Unbinding, `A11(a!1,b~P).A11(a!1) -> A11(a,b~P) + A11(a)` (symmetry
+#        factor 1; two matches on a PP dimer), a one-reactant rule the fix
+#        does not touch.
+#   A12  A bond made inside one reactant pattern, `A12(a,b~P).A12(a) + C12()`,
+#        between two A12 that a linker holds in one complex, with C12 as
+#        context.  Factor 1: two reactions on a PP complex, one on a PU.
+#        Right before the fix.
+#   A13  The same with the symmetric `A13(a,b~P).A13(a,b~P)` (factor 0.5): one
+#        reaction per complex.  RuleMonkey took the bond's two ends for the
+#        two reactants, dropped the factor, and ran it at twice the rate:
+#        A13free(1) read 80 for 221.
+#   A14  Both patterns seeded on B14, which holds two A14 on repeated sites x,
+#        and binding on an A14: one match of reactant 1 and two of reactant 2
+#        per complex.  Right before the fix (B14P(1) 136.4); pricing it from
+#        binding-site classes with factor 1 ran it at twice its rate.
+#   A15  Isomorphic patterns written in two molecule orders,
+#        `A15(..).B15(..) + B15(..).A15(..)` (factor 0.5): seeded on A15 and
+#        on B15, so no site matched both, and the factor was never applied.
+#        A15free(1) read 335 for 500.
+#   A16  The same written in one order: the control.
+#   A17  The same-type case of A15, `A17(b~P,c!1).A17(a,c!1) +
+#        A17(a,c!1).A17(b~P,c!1)` on P-U dimers.  Read 1332 for 1500.
+#   A18  Two matches of reactant 1 per binding site, `A18(a,b~P) + A18(a)` on
+#        A18(a,b~P,b~P): either b can turn U.  Read 501 for 200.
+#   A19  The same through two B19 on repeated sites of A19.  Read 502 for 200.
+#   A20  Two bonds, `A20(a,b) + A20(a,c)`.  Read 499 for 333.
+#   A21  Two bonds, symmetric: the control.
+#   A22  Two bonds, `A22(a,b,s~P) + A22(a,b)` on 500 s~P and 500 s~U.  Read
+#        600 for 553.
+#   A23  `exclude_reactants(2,X23)` on `A23(a,b~P) + A23(a)`, half the A23
+#        holding an X23.  Read 691 for 553.
+#   A24  The symmetric rule with two matches of each reactant per binding
+#        site, `A24(a,b~P) + A24(a,b~P) -> A24(a!1,b~U).A24(a!1,b~U)` on
+#        A24(a,b~P,b~P) (factor 0.5): four reactions per pair of molecules.
+#        Read 499 for 200.
+#
+# At these populations the BNG2 ODE is the mean of the SSA to within the
+# check's resolution at 24 seeds (the gap is ~1/N).
+begin model
+begin parameters
+  k   0.001
+  ku  0.5
+  kc  0.01
+end parameters
+begin molecule types
+  A1(a,b~P~U)
+  A2(a,b~P~U)
+  A3(a,b~P~U)
+  A4(a,b~P~U)
+  A5(a,b~P~U)
+  A6(a,c)
+  B6(x)
+  A7(a,c)
+  B7(x,y~P~U)
+  A8(a,c)
+  B8(x,y~P~U)
+  A9(a,b~P~U)
+  A10(a,b~P~U)
+  A11(a,b~P~U)
+  A12(a,l,b~P~U)
+  L12(x,y)
+  C12(c)
+  A13(a,l,b~P~U)
+  L13(x,y)
+  C13(c)
+  B14(x,x,y~P~U,z~P~U)
+  A14(a,c,s~P~U)
+  A15(a,c)
+  B15(x,y~P~U)
+  A16(a,c)
+  B16(x,y~P~U)
+  A17(a,b~P~U,c)
+  A18(a,b~P~U,b~P~U)
+  A19(a,c,c)
+  B19(x,y~P~U)
+  A20(a,b,c)
+  A21(a,b)
+  A22(a,b,s~P~U)
+  A23(a,b~P~U,x)
+  X23(y)
+  A24(a,b~P~U,b~P~U)
+end molecule types
+begin seed species
+  A1(a,b~P)                 1000
+  A2(a,b~P)                  500
+  A2(a,b~U)                  500
+  A3(a,b~P)                 1000
+  A4(a,b~P)                 1000
+  A5(a,b~P)                  500
+  A5(a,b~U)                  500
+  A6(a,c!1).B6(x!1)          400
+  A6(a,c)                    400
+  A7(a,c!1).B7(x!1,y~P)      400
+  A7(a,c!1).B7(x!1,y~U)      400
+  B8(x!1,y~P).A8(c!1,a)      400
+  A8(a,c)                    400
+  A9(a,b~P)                  500
+  A9(a,b~U)                  500
+  A10(a,b~P)                 500
+  A10(a,b~U)                 500
+  A11(a!1,b~P).A11(a!1,b~P)  300
+  A11(a!1,b~P).A11(a!1,b~U)  300
+  A12(a,l!1,b~P).L12(x!1,y!2).A12(a,l!2,b~P)  300
+  A12(a,l!1,b~P).L12(x!1,y!2).A12(a,l!2,b~U)  300
+  C12(c)                     100
+  A13(a,l!1,b~P).L13(x!1,y!2).A13(a,l!2,b~P)  300
+  C13(c)                     100
+  B14(x!1,x!2,y~P,z~P).A14(c!1,a,s~P).A14(c!2,a,s~U)  300
+  A15(a,c!1).B15(x!1,y~P)    1000
+  A16(a,c!1).B16(x!1,y~P)    1000
+  A17(a,b~P,c!1).A17(a,b~U,c!1)  1000
+  A18(a,b~P,b~P)             1000
+  A19(a,c!1,c!2).B19(x!1,y~P).B19(x!2,y~P)  1000
+  A20(a,b,c)                 1000
+  A21(a,b)                   1000
+  A22(a,b,s~P)                500
+  A22(a,b,s~U)                500
+  A23(a,b~P,x)                500
+  A23(a,b~P,x!1).X23(y!1)     500
+  A24(a,b~P,b~P)             1000
+end seed species
+begin observables
+  Molecules A1free   A1(a)
+  Molecules A2free   A2(a)
+  Molecules A2Pb     A2(a!+,b~P)
+  Molecules A2Ub     A2(a!+,b~U)
+  Molecules A3free   A3(a)
+  Molecules A3U      A3(b~U)
+  Molecules A4free   A4(a)
+  Molecules A5free   A5(a)
+  Molecules A6free   A6(a)
+  Molecules A6Bfree  A6(a,c!1).B6(x!1)
+  Molecules A7free   A7(a)
+  Molecules A7Pfree  A7(a,c!1).B7(x!1,y~P)
+  Molecules A8free   A8(a)
+  Molecules B8P      B8(y~P)
+  Molecules A9free   A9(a)
+  Molecules A9Pfree  A9(a,b~P)
+  Molecules A9tot    A9()
+  Molecules A10free  A10(a)
+  Molecules A10Pfree A10(a,b~P)
+  Molecules A10P     A10(b~P)
+  Molecules A11free  A11(a)
+  Molecules A12free  A12(a)
+  Molecules A13free  A13(a)
+  Molecules B14P     B14(y~P)
+  Molecules A15free  A15(a)
+  Molecules A16free  A16(a)
+  Molecules A17free  A17(a)
+  Molecules A18free  A18(a)
+  Molecules A19free  A19(a)
+  Molecules A20free  A20(a)
+  Molecules A21free  A21(a)
+  Molecules A22free  A22(a)
+  Molecules A22Pfree A22(a,s~P)
+  Molecules A23free  A23(a)
+  Molecules A23Xfree A23(a,x!+)
+  Molecules A24free  A24(a)
+end observables
+begin functions
+  f9()     = k*A9tot/1000
+  f10(x)   = k*A10P(x)
+end functions
+begin reaction rules
+  R1:  A1(a,b~P) + A1(a) -> A1(a!1,b~P).A1(a!1)  k
+  R2:  A2(a,b~P) + A2(a) -> A2(a!1,b~P).A2(a!1)  k
+  R3:  A3(a,b~P) + A3(a,b~P) -> A3(a!1,b~U).A3(a!1,b~P)  k
+  R4:  A4(a,b~P) + A4(a,b~P) -> A4(a!1,b~P).A4(a!1,b~P)  k
+  R5:  A5(a,b~P) + A5(a,b~U) -> A5(a!1,b~P).A5(a!1,b~U)  k
+  R6:  A6(a,c!1).B6(x!1) + A6(a) -> A6(a!2,c!1).B6(x!1).A6(a!2)  k
+  R7:  A7(a,c!1).B7(x!1,y~P) + A7(a,c!1).B7(x!1) -> A7(a!2,c!1).B7(x!1,y~P).A7(a!2,c!3).B7(x!3)  k
+  R8:  B8(x!1,y~P).A8(c!1,a) + A8(a) -> B8(x!1,y~U).A8(c!1,a!2).A8(a!2)  k
+  R9:  A9(a,b~P) + A9(a) -> A9(a!1,b~P).A9(a!1)  f9()
+  R10: %x::A10(a,b~P) + A10(a) -> A10(a!1,b~P).A10(a!1)  f10(x)
+  R11: A11(a!1,b~P).A11(a!1) -> A11(a,b~P) + A11(a)  ku
+  R12: A12(a,b~P).A12(a) + C12() -> A12(a!3,b~P).A12(a!3) + C12()  kc
+  R13: A13(a,b~P).A13(a,b~P) + C13() -> A13(a!3,b~P).A13(a!3,b~P) + C13()  kc
+  R14: B14(x!1,y~P,z~P).A14(c!1,a,s~P) + B14(x!1,y~P,z~P).A14(c!1,a) -> \
+       B14(x!1,y~U,z~U).A14(c!1,a!2,s~P).B14(x!3,y~U,z~U).A14(c!3,a!2)  k
+  R15: A15(a,c!1).B15(x!1,y~P) + B15(x!1,y~P).A15(a,c!1) -> \
+       A15(a!2,c!1).B15(x!1,y~U).B15(x!3,y~U).A15(a!2,c!3)  k
+  R16: A16(a,c!1).B16(x!1,y~P) + A16(a,c!1).B16(x!1,y~P) -> \
+       A16(a!2,c!1).B16(x!1,y~U).A16(a!2,c!3).B16(x!3,y~U)  k
+  R17: A17(b~P,c!1).A17(a,c!1) + A17(a,c!1).A17(b~P,c!1) -> \
+       A17(b~U,c!1).A17(a!2,c!1).A17(a!2,c!3).A17(b~U,c!3)  k
+  R18: A18(a,b~P) + A18(a) -> A18(a!1,b~U).A18(a!1)  k
+  R19: A19(a,c!1).B19(x!1,y~P) + A19(a) -> A19(a!3,c!1).B19(x!1,y~U).A19(a!3)  k
+  R20: A20(a,b) + A20(a,c) -> A20(a!1,b!2).A20(a!1,c!2)  k
+  R21: A21(a,b) + A21(a,b) -> A21(a!1,b!2).A21(a!1,b!2)  k
+  R22: A22(a,b,s~P) + A22(a,b) -> A22(a!1,b!2,s~P).A22(a!1,b!2)  k
+  R23: A23(a,b~P) + A23(a) -> A23(a!1,b~P).A23(a!1)  k  exclude_reactants(2,X23)
+  R24: A24(a,b~P) + A24(a,b~P) -> A24(a!1,b~U).A24(a!1,b~U)  k
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

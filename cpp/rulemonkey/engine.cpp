@@ -132,8 +132,10 @@ bool all_distinct_molecules(const std::vector<int>& mol_assignments, int start, 
 
 // The molecule pool lives in agent_pool.hpp.
 using engine_detail::AgentPool;
+using engine_detail::ClassicStreamScope;
 using engine_detail::ComponentInstance;
 using engine_detail::MoleculeInstance;
+using engine_detail::StateFileReader;
 
 // The molecule pool as the energy-pattern matcher reads it (energy_match.hpp):
 // a component's name is its molecule type's slot name, interned.
@@ -2626,12 +2628,12 @@ struct RuleState {
   double a_only_total = 0;
   double b_only_total = 0;
   double ab_both_total = 0;
-  // Σ ab_both(m)² over molecules.  Tracked only for `same_components` rules
-  // so the homodimer propensity formula can deflate `ab²/2` to the analytic
-  // `(ab² − ab_sq)/2`, removing the null-event self-pair waste that the
-  // sampler previously paid via unconditional `mol_a == mol_b` rejection.
-  // Other rules leave it at 0 and skip the bookkeeping.
-  double ab_both_sq_total = 0;
+  // Σ count_a(m)·count_b(m) over molecules: the ordered pairs of matches in
+  // which one molecule would be both reactants.  Tracked only for
+  // `same_components` rules, whose propensity takes these pairs off
+  // analytically (see compute_propensity) so that the sampler can redraw
+  // instead of paying null events for them.  Other rules leave it at 0.
+  double self_pair_total = 0;
   double propensity = 0;
   bool has_local_rates = false;        // rule uses local functions
   double local_propensity_total = 0.0; // sum of per-mol local_propensity (S1, A side)
@@ -2886,13 +2888,13 @@ double nary_distinct_sum(const NaryState& ns) {
 // function product, MM" as the affected set.  BNG2.pl's network expansion
 // has always applied it.  RM follows BNG2.
 //
-// The homodimer branch of compute_propensity deliberately does NOT apply it
-// (its `/2` already is the 0.5, and multiplying would double-count).  The
-// local paths have no such implicit halving: for a DOR pair the propensity
-// is the *ordered* distinct-pair sum, and 0.5 converts it to unordered.  The
-// MM branch is the third case: it applies the factor to the count of the
-// reactant the rule transforms, inside the law rather than to the finished
-// propensity, because the law is not linear in that count (see there).
+// The same-site branch of compute_propensity applies it the same way, to
+// an ordered count of pairs of distinct molecules (issue #215), and so do
+// the local paths: for a DOR pair the propensity is the *ordered*
+// distinct-pair sum, and 0.5 converts it to unordered.  The MM branch
+// differs: it applies the factor to the count of the reactant the rule
+// transforms, inside the law rather than to the finished propensity,
+// because the law is not linear in that count (see there).
 double dor_symmetry(const Rule& rule) { return rule.symmetry_factor; }
 
 // Compute propensity for a rule given its accumulated state.
@@ -3045,25 +3047,29 @@ double compute_propensity(const RuleState& rs, const Rule& rule, double rate, do
   double const a_eff = a_used;
   double const b_eff = b_used;
   if (!rule.same_components) {
-    // Heterodimer (A+B different types, or A+A with different bond-target
-    // component names).  symmetry_factor is 1 in BNGL.  After the sampler
-    // rejects mol_a==mol_b cases (no-op for true heterodimer; ~1/N for
-    // same-type asymmetric self-binding), effective rate = N(N-1)*k.
+    // Heterodimer: A+B of different types, A+A with different bond-target
+    // component names, or a bond made inside one reactant pattern (which
+    // the loader keeps off the same-site branch below; issue #215).  The
+    // factor is BNG2's: 0.5, for one, on a symmetric pattern whose bond is
+    // made inside it, as `A(a).A(a) + C()`.  After the sampler rejects
+    // mol_a==mol_b cases (no-op for true heterodimer; ~1/N for same-type
+    // asymmetric self-binding), effective rate = N(N-1)*k.
     return (a_eff * b_eff) * rate * rule.symmetry_factor;
-  } // Homodimer (A+A, same type and same bond-target component).  The
-  // analytic propensity is `Σ_{m1<m2} ab(m1)·ab(m2) · k`, which equals
-  // `(ab² − Σ ab(m)²) / 2 · k` — i.e., the ordered self-pair contribution
-  // `Σ ab(m)²` is subtracted before halving.  We track `ab_both_sq_total`
-  // (the sum of squares) incrementally so this deflated form is exact and
-  // the bimolecular sampler does NOT need to null-event self-pairs; it
-  // retries until `mol_a != mol_b` instead, saving SSA cycles at small N.
-  // Symmetry_factor=0.5 emitted by BNG2 is already implicit in the /2 —
-  // don't multiply it in (would be a double 0.5).
-  double const ao = rs.a_only_total / ca;
-  double const bo = rs.b_only_total / cb;
-  double const ab = rs.ab_both_total / ca; // ab_both counted from A perspective
-  double const ab_sq = rs.ab_both_sq_total / (ca * ca);
-  return ((ao * b_eff) + (ab * bo) + (((ab * ab) - ab_sq) / 2.0)) * rate;
+  } // Same type, same bond-target component (A+A on one site).  The sampler
+  // draws reactant 1 by count_a and reactant 2 by count_b, takes one of each
+  // molecule's matches, and redraws until the two molecules differ: it fires
+  // every ordered pair of matches on two distinct molecules with equal
+  // weight.  The propensity counts the same pairs, `a·b − Σ count_a(m)·
+  // count_b(m)`, times BNG2's symmetry_factor, which is 0.5 when the rule
+  // is symmetric under swapping its reactants (the two orders of a pair are
+  // one reaction) and 1 otherwise (they are two).  The old form priced the
+  // pairs from per-molecule binding-site classes with a fixed 1/2 on the
+  // pairs of sites that match both patterns, which ran every factor-1 rule
+  // with such pairs at up to half rate, and disagreed with the sampler
+  // wherever a molecule's matches outnumber its binding sites (issue #215).
+  // Taking the self-pairs off here rather than as null events saves SSA
+  // cycles at small N.
+  return ((a_eff * b_eff) - (rs.self_pair_total / (ca * cb))) * rate * rule.symmetry_factor;
 }
 
 // ===========================================================================
@@ -4436,8 +4442,11 @@ struct Engine::Impl {
 
   // --- State save / restore ---
 
+  // Binary mode: the file has LF line ends on every platform, and a
+  // Ctrl-Z byte is not the end of it on Windows.  A CRLF file still reads,
+  // since CR is whitespace between tokens.
   void save_state_to(const std::string& path) const {
-    std::ofstream os(path);
+    std::ofstream os(path, std::ios::binary);
     if (!os)
       throw std::runtime_error("Cannot open state file for writing: " + path);
     write_state(os);
@@ -4446,15 +4455,24 @@ struct Engine::Impl {
   }
 
   void load_state_from(const std::string& path) {
-    std::ifstream is(path);
+    std::ifstream is(path, std::ios::binary);
     if (!is)
       throw std::runtime_error("Cannot open state file for reading: " + path);
-    read_state(is);
+    // A bad file is refused here, naming it, before anything in the engine
+    // changes (issue #224).  The rebuild after it can still refuse a rate
+    // law at the loaded state (issue #147); that error names the rule.
+    try {
+      read_state_contents(is);
+    } catch (const std::runtime_error& e) {
+      throw std::runtime_error("State file '" + path + "': " + e.what());
+    }
+    rebuild_after_load();
   }
 
   // The state file's contents, written to and read from any stream: a file
   // above, or memory for a parameter_scan carry-over chain.
   void write_state(std::ostream& os) const {
+    ClassicStreamScope const classic(os);
     os << std::setprecision(17);
     // V2 (2026-04-30): added schema fingerprint between marker and time.
     os << "RM_STATE_V2\n";
@@ -4468,8 +4486,20 @@ struct Engine::Impl {
   }
 
   void read_state(std::istream& is) {
-    std::string marker;
-    is >> marker;
+    read_state_contents(is);
+    rebuild_after_load();
+  }
+
+  // Parses and checks a whole state file, then replaces the clock, the
+  // event counters, the pool and the RNG with it.  Every field is read with
+  // a check (issue #224): bare `is >> x` reads left a field as it was when
+  // the file ended early, and the pool then sized its tables from
+  // uninitialized counts.  Throws std::runtime_error on any fault, before
+  // anything changes.
+  void read_state_contents(std::istream& is) {
+    ClassicStreamScope const classic(is); // as write_state wrote it
+    StateFileReader in(is);
+    const std::string marker = in.token([] { return "the format marker"; });
     if (marker == "RM_STATE_V1") {
       // V1 has no schema fingerprint; an XML mismatch silently corrupts
       // the loaded run.  Reject loudly: callers should re-save against
@@ -4485,11 +4515,11 @@ struct Engine::Impl {
     // was constructed from, so molecule/component indices in the pool
     // serialization don't refer to the same schema slots.  Refuse
     // rather than silently producing corrupt trajectories.
-    uint64_t saved_fp = 0;
-    is >> std::hex >> saved_fp >> std::dec;
+    uint64_t const saved_fp = in.hex64([] { return "the schema fingerprint"; });
     uint64_t const current_fp = compute_schema_fingerprint(model);
     if (saved_fp != current_fp) {
       std::ostringstream msg;
+      msg.imbue(std::locale::classic()); // no digit grouping in the hex
       msg << "State file schema fingerprint mismatch: saved=" << std::hex << saved_fp
           << " current=" << current_fp << std::dec
           << " — the XML loaded into this simulator does not match the one "
@@ -4498,20 +4528,55 @@ struct Engine::Impl {
       throw std::runtime_error(msg.str());
     }
 
-    is >> current_time;
-    is >> event_count;
-    is >> null_event_count;
-    pool.read_state(is);
-    // The restored pool has all-new complex ids; every cached label is
-    // stale.  pool.read_state already cleared pool.cxs_dirty_; drop the
-    // label cache to match (plan §3.2 step 5 — the load_state trap).
-    cx_label_cache_.clear();
-    is >> rng;
-    is >> marker;
-    if (marker != "END")
-      throw std::runtime_error("State file missing END marker, got: " + marker);
+    constexpr long long kMaxCount = std::numeric_limits<int64_t>::max();
+    double const time = in.real([] { return "the time"; });
+    int64_t const events = in.integer(0, kMaxCount, [] { return "the event count"; });
+    int64_t const null_events = in.integer(0, kMaxCount, [] { return "the null-event count"; });
+    AgentPool::LoadedState loaded = pool.parse_state(is);
+    std::mt19937_64 loaded_rng;
+    const char* const rng_unreadable =
+        "the random-number generator state is unreadable or ends early";
+    try {
+      if (!(is >> loaded_rng))
+        throw std::runtime_error(rng_unreadable);
+    } catch (const std::invalid_argument&) {
+      // MSVC's <random> throws ("input stream corrupted") where libc++ and
+      // libstdc++ set failbit.
+      throw std::runtime_error(rng_unreadable);
+    }
+    {
+      // A state whose words are all zero draws 0 forever (so does one with
+      // only the low bits of its first word set, which the recurrence never
+      // reads), and a loop that redraws a zero uniform never ends.  Skip one
+      // block first, since a generator may hold words it has not handed out
+      // yet.  Every draw after that is a new state word through a one-to-one
+      // tempering, so a block of zero draws is a block of zero words and
+      // every later draw is 0 too.  A sound state ends the loop at once.
+      std::mt19937_64 probe = loaded_rng;
+      probe.discard(std::mt19937_64::state_size);
+      bool all_zero = true;
+      for (std::size_t k = 0; k < 2 * std::mt19937_64::state_size && all_zero; ++k)
+        all_zero = (probe() == 0);
+      if (all_zero)
+        throw std::runtime_error("the random-number generator state draws only zeros");
+    }
+    const std::string end = in.token([] { return "the END marker"; });
+    if (end != "END")
+      throw std::runtime_error("State file missing END marker, got: " + end);
 
-    // Rebuild derived state from the restored pool
+    current_time = time;
+    event_count = events;
+    null_event_count = null_events;
+    pool.adopt_state(std::move(loaded));
+    // The restored pool has all-new complex ids; every cached label is
+    // stale.  adopt_state already cleared pool.cxs_dirty_; drop the label
+    // cache to match (plan §3.2 step 5 — the load_state trap).
+    cx_label_cache_.clear();
+    rng = loaded_rng;
+  }
+
+  // Rebuild derived state from the restored pool.
+  void rebuild_after_load() {
     compute_observables();
     init_rule_states();
     init_incremental_observables();
@@ -6451,7 +6516,7 @@ struct Engine::Impl {
     rs.a_only_total = 0;
     rs.b_only_total = 0;
     rs.ab_both_total = 0;
-    rs.ab_both_sq_total = 0;
+    rs.self_pair_total = 0;
 
     // Seed molecules for reactant patterns A and B (see slot_seed)
     int const seed_a = rs.seed_pat_a;
@@ -6566,7 +6631,7 @@ struct Engine::Impl {
         rs.b_only_total += ax.b_only;
         rs.ab_both_total += ax.ab_both;
         if (rule.same_components)
-          rs.ab_both_sq_total += ax.ab_both * ax.ab_both;
+          rs.self_pair_total += static_cast<double>(md.count_a) * md.count_b;
         scanned.insert(mid);
       }
       // Also scan type B molecules not already scanned
@@ -8700,19 +8765,20 @@ struct Engine::Impl {
     }
 
     // Subtract old values.  The aux aggregates move only for the rule
-    // shapes that keep an aux row; the other shapes never read them
-    // (a_only_total and friends are read only on the bimolecular branch
-    // of compute_propensity), and leaving them at the zero the rescan
-    // set is what a rule with no aux table has to say.
+    // shapes that keep an aux row, and leaving them at the zero the
+    // rescan set is what a rule with no aux table has to say.  Nothing
+    // reads a_only_total and its two siblings since the same-site
+    // propensity moved to self_pair_total (issue #215); the zero-row
+    // audit still reads the per-molecule split.
     rs.a_total -= old.count_a;
     rs.b_total -= old.count_b;
+    if (rule.same_components)
+      rs.self_pair_total -= static_cast<double>(old.count_a) * old.count_b;
     if (rs.needs_mol_aux) {
       auto const& oldx = rs.mol_aux[mid];
       rs.a_only_total -= oldx.a_only;
       rs.b_only_total -= oldx.b_only;
       rs.ab_both_total -= oldx.ab_both;
-      if (rule.same_components)
-        rs.ab_both_sq_total -= oldx.ab_both * oldx.ab_both;
       if (rs.has_local_rates) {
         rs.local_propensity_total -= oldx.local_propensity;
         rs.local_drift[0].wrote(rs.local_propensity_total);
@@ -8738,12 +8804,12 @@ struct Engine::Impl {
     // Add new values
     rs.a_total += nd.count_a;
     rs.b_total += nd.count_b;
+    if (rule.same_components)
+      rs.self_pair_total += static_cast<double>(nd.count_a) * nd.count_b;
     if (rs.needs_mol_aux) {
       rs.a_only_total += ndx.a_only;
       rs.b_only_total += ndx.b_only;
       rs.ab_both_total += ndx.ab_both;
-      if (rule.same_components)
-        rs.ab_both_sq_total += ndx.ab_both * ndx.ab_both;
       if (rs.has_local_rates) {
         rs.local_propensity_total += ndx.local_propensity;
         rs.local_drift[0].wrote(rs.local_propensity_total);
@@ -9536,15 +9602,19 @@ struct Engine::Impl {
       auto& pm_a = rule.reactant_pattern.molecules[seed_a];
       auto& pm_b = rule.reactant_pattern.molecules[seed_b];
 
-      // For `same_components` rules (homodimer A+A on the same component),
-      // the propensity formula is deflated by Σ ab(m)² so the realized rate
-      // equals the analytic `Σ_{m1<m2} ab(m1)·ab(m2) · k`.  That requires the
-      // sampler's accepted (mol_a, mol_b) distribution to be conditional on
-      // `mol_a != mol_b` — equivalently, retry the full pair draw until
-      // distinct.  A retry cap protects against pathological weight imbalance
-      // (e.g., one mol carries ≫99% of the count) where retries could otherwise
-      // dominate; on hitting the cap we fall back to a null event, which is
-      // statistically indistinguishable from the cap-extending limit.
+      // For `same_components` rules (one type binding one site name), the
+      // propensity takes off Σ count_a(m)·count_b(m), the pairs in which one
+      // molecule would be both reactants, so the realized rate is the rate
+      // over ordered pairs of matches on two different molecules, times the
+      // symmetry factor (issue #215).  That requires the sampler's accepted
+      // (mol_a, mol_b) distribution to be conditional on `mol_a != mol_b` —
+      // equivalently, retry the full pair draw until distinct.  A retry cap
+      // bounds the cost when one molecule carries nearly all the weight.  A
+      // draw that hits it is a null event, so the realized rate falls short
+      // of the propensity by the factor 1 − P(same)^64, P(same) being the
+      // chance that one pair draw picks one molecule twice.  That is nothing
+      // in practice but not in the extreme: under `P(a) + P(a)`, one P with
+      // 100 free sites and one with 1 realize 72% of the rate.
       //
       // For non-same_components rules the historical `mol_a == mol_b` null
       // event stays — its propensity is the inflated form and rejection rate
@@ -11276,7 +11346,7 @@ struct Engine::Impl {
     local_rate_cache.clear();
     local_rate_cache_b.clear();
 
-    double a = 0, b = 0, a_only = 0, b_only = 0, ab_both = 0, ab_both_sq = 0;
+    double a = 0, b = 0, a_only = 0, b_only = 0, ab_both = 0, self_pair = 0;
     double local_a = 0, local_b = 0;
     int const n_mols = std::max(pool.molecule_count(), static_cast<int>(rs.mol_data.size()));
     for (int mid = 0; mid < n_mols; ++mid) {
@@ -11300,6 +11370,8 @@ struct Engine::Impl {
       exact("count_b", d.count_b, nd.count_b);
       a += nd.count_a;
       b += nd.count_b;
+      if (rule.same_components)
+        self_pair += static_cast<double>(nd.count_a) * nd.count_b;
       if (split) {
         exact("a_only", x.a_only, ndx.a_only);
         exact("b_only", x.b_only, ndx.b_only);
@@ -11307,8 +11379,6 @@ struct Engine::Impl {
         a_only += ndx.a_only;
         b_only += ndx.b_only;
         ab_both += ndx.ab_both;
-        if (rule.same_components)
-          ab_both_sq += ndx.ab_both * ndx.ab_both;
       }
       if (priced_a) {
         close("local_rate", x.local_rate, ndx.local_rate);
@@ -11332,11 +11402,11 @@ struct Engine::Impl {
     };
     exact("a_total", rs.a_total, a);
     exact("b_total", rs.b_total, b);
+    exact("self_pair_total", rs.self_pair_total, self_pair);
     if (split) {
       exact("a_only_total", rs.a_only_total, a_only);
       exact("b_only_total", rs.b_only_total, b_only);
       exact("ab_both_total", rs.ab_both_total, ab_both);
-      exact("ab_both_sq_total", rs.ab_both_sq_total, ab_both_sq);
     }
     if (priced_a)
       close("local_propensity_total", rs.local_propensity_total, local_a,

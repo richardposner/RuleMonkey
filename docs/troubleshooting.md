@@ -477,6 +477,26 @@ V1 state files do not embed a schema fingerprint, so loading them
 risked the silent-corruption mode above.  3.1.1 refuses V1 files
 explicitly.  Re-save with the current build to get a V2 file.
 
+### `State file '…': the file ends before …` (or `… is N, outside [lo, hi]`, `… whose bond partner is …`, …)
+
+RuleMonkey checks the whole state file before it takes any of it.  A
+file that ends early, holds text where a number belongs, or describes a
+pool that cannot exist is refused with the file's path and the first
+thing wrong.  "Cannot exist" means, for example, an id outside its
+table, a bond only one side records, a component claimed by two
+molecules, or a complex whose molecules its bonds do not connect.  The
+run does not start, and the simulator holds no session until the next
+`initialize` or a load that succeeds.  Before issue #224 such a file
+could fail with a bare `vector` error, crash, or hang.
+
+Fix: the file was cut short (a full disk, an interrupted copy) or
+edited by hand.  Load an earlier checkpoint, or re-save from the run
+that wrote it.  A file written by `save_state` loads with the XML it
+was saved from, whatever the host's locale.  It does not move between
+C++ standard libraries: libc++ (macOS) and libstdc++ (Linux) write the
+random-number generator's state differently, and the other one refuses
+it.
+
 ## Output
 
 ### Trajectory only has 6 significant figures
