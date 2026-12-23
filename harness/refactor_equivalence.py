@@ -22,6 +22,18 @@ plays no part.
                  constant in both ensembles at different values.  The
                  reference replicates are cached under the reference
                  directory.
+  --mode audit   every PR.  The PR's own code, built with the recount audit
+                 (kRecountAudit, issue #129), runs every model once at seed
+                 1 with RM_RECOUNT_AUDIT_EVERY set for about 200 audits a
+                 run; the event count comes from the reference driver.  A
+                 model passes if the driver exits 0.  An audit that finds a
+                 stored value wrong aborts and names it.  Debug and ASan
+                 builds have the audit but are slow over whole suites.  An
+                 optimized driver with it:
+                   cmake -S . -B build/audit -G Ninja \\
+                       -DCMAKE_BUILD_TYPE=Release -DRULEMONKEY_BUILD_TESTS=OFF \\
+                       -DCMAKE_CXX_FLAGS=-DRULEMONKEY_RECOUNT_AUDIT
+                   cmake --build build/audit --target rm_driver
 
 Suites, and where each takes its models and run parameters from:
 
@@ -41,9 +53,12 @@ Usage:
   python3 harness/refactor_equivalence.py --mode stat --from-exact-report \\
       --reps 200 --jobs 12
   python3 harness/refactor_equivalence.py --mode stat --quick --jobs 12
+  python3 harness/refactor_equivalence.py --mode audit \\
+      --audit-driver build/audit/rm_driver --jobs 12
 
-Reports: build/refactor_equivalence_report.md (exact) and
-build/refactor_equivalence_stat_report.md (stat); --report overrides.
+Reports: build/refactor_equivalence_report.md (exact),
+build/refactor_equivalence_stat_report.md (stat) and
+build/refactor_equivalence_audit_report.md (audit); --report overrides.
 Exit status 0 when every model checked passes.
 """
 
@@ -54,6 +69,7 @@ import hashlib
 import importlib.util
 import math
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -69,6 +85,7 @@ BUILD_DIR = os.path.join(REPO_ROOT, "build")
 DEFAULT_NEW_DRIVER = os.path.join(BUILD_DIR, "release", "rm_driver")
 DEFAULT_EXACT_REPORT = os.path.join(BUILD_DIR, "refactor_equivalence_report.md")
 DEFAULT_STAT_REPORT = os.path.join(BUILD_DIR, "refactor_equivalence_stat_report.md")
+DEFAULT_AUDIT_REPORT = os.path.join(BUILD_DIR, "refactor_equivalence_audit_report.md")
 
 sys.path.insert(0, SCRIPT_DIR)
 import basicmodels  # noqa: E402
@@ -96,6 +113,7 @@ SUITES = ("corpus", "basicmodels", "feature_coverage", "bng_oracle", "no_bscb")
 DEFAULT_SEEDS = (1, 2)
 DEFAULT_STAT_REPS = 20
 STAT_Z_FAIL = 5.0
+AUDITS_PER_RUN = 200
 QUICK_LIMIT_S = 5.0
 DEFAULT_TIMEOUT_S = 3600
 DIFF_BLOCK_START = "```differing-models"
@@ -310,8 +328,8 @@ def build_ref_command(ref_commit: str | None) -> str:
     return cmd + (f" --ref-commit {ref_commit}" if ref_commit else "")
 
 
-def check_new_driver_fresh(driver: str) -> None:
-    """Refuse a default new driver that is older than the sources it builds from."""
+def check_new_driver_fresh(driver: str, rebuild: str) -> None:
+    """Refuse a driver older than the sources it builds from; `rebuild` says how to renew it."""
     built = os.path.getmtime(driver)
     files = git("ls-files", "--cached", "--others", "--exclude-standard", *SOURCE_PATHS)
     stale = []
@@ -322,8 +340,7 @@ def check_new_driver_fresh(driver: str) -> None:
     if stale:
         raise SystemExit(
             f"{os.path.relpath(driver, REPO_ROOT)} is older than {len(stale)} source file(s), "
-            f"e.g. {stale[0]}.  Rebuild it:\n"
-            "  cmake --build --preset release --target rm_driver"
+            f"e.g. {stale[0]}.  Rebuild it:\n  {rebuild}"
         )
 
 
@@ -357,10 +374,11 @@ class Run:
     wall_s: float
 
 
-def run_driver(argv: list[str], timeout: float) -> Run:
+def run_driver(argv: list[str], timeout: float, env: dict[str, str] | None = None) -> Run:
     t0 = time.monotonic()
+    full_env = {**os.environ, **env} if env else None
     try:
-        p = subprocess.run(argv, cwd=REPO_ROOT, capture_output=True, timeout=timeout)
+        p = subprocess.run(argv, cwd=REPO_ROOT, capture_output=True, timeout=timeout, env=full_env)
     except subprocess.TimeoutExpired:
         return Run(None, b"", b"", time.monotonic() - t0)
     return Run(p.returncode, p.stdout, p.stderr, time.monotonic() - t0)
@@ -856,6 +874,95 @@ def write_stat_report(path, header, args, rows, skipped) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Audit mode
+# ---------------------------------------------------------------------------
+
+
+def audit_unit(case: Case, ref_driver: str, audit_driver: str, timeout: float) -> dict:
+    """Count the case's events on the reference, then run it once under the audit."""
+    out = {"key": case.key, "events": None, "every": None, "audits": None, "wall": None}
+    ref = run_driver(case.argv(ref_driver, 1), timeout, {"RM_PRINT_TIMING": "1"})
+    m = re.search(rb"\[RM timing\] events=(\d+)", ref.stderr)
+    if ref.rc != 0 or m is None:
+        why = f"timed out after {timeout:g} s" if ref.rc is None else f"exit {ref.rc}"
+        out.update(status="ERROR", detail=f"no event count from ref ({why}): {_tail(ref.stderr)}")
+        return out
+    events = int(m.group(1))
+    every = max(1, events // AUDITS_PER_RUN)
+    env = {"RM_PRINT_TIMING": "1", "RM_RECOUNT_AUDIT_EVERY": str(every)}
+    r = run_driver(case.argv(audit_driver, 1), timeout, env)
+    m = re.search(rb"\[recount_audit\] audits=(\d+)", r.stderr)
+    out.update(events=events, every=every, wall=r.wall_s, audits=int(m.group(1)) if m else None)
+    if r.rc is None:
+        out.update(status="ERROR", detail=f"timed out after {timeout:g} s")
+    elif r.rc != 0:
+        out.update(status="FAIL", detail=f"exit {r.rc}: {_tail(r.stderr)}")
+    elif not out["audits"]:
+        # Without this, a driver that has no audit passes every model.
+        out.update(status="ERROR", detail="the run made no audit; is the driver built with it?")
+    else:
+        out.update(status="PASS", detail="")
+    return out
+
+
+def run_audit(args, cases, skipped, ref_driver, audit_driver, header) -> int:
+    order = load_timings(ref_driver)
+    # Longest first, so the slow models do not all start at the end.
+    todo = sorted(cases, key=lambda c: -order.get(c.key, (math.inf, False))[0])
+    print(f"audit: {len(cases)} models at seed 1, {args.jobs} job(s)")
+    results = {}
+    with ProcessPoolExecutor(max_workers=args.jobs) as pool:
+        futs = [pool.submit(audit_unit, c, ref_driver, audit_driver, args.timeout) for c in todo]
+        for i, fut in enumerate(as_completed(futs), 1):
+            r = fut.result()
+            results[r["key"]] = r
+            detail = f"  {r['detail']}" if r["detail"] else ""
+            print(f"[{i}/{len(futs)}] {r['status']:5s} {r['key']}{detail}", flush=True)
+    rows = [(c, results[c.key]) for c in cases]
+    write_audit_report(args.report, header, args, rows, skipped)
+    n_pass = sum(1 for _, r in rows if r["status"] == "PASS")
+    print(f"\n{n_pass} of {len(rows)} models PASS; report: {args.report}")
+    return 0 if n_pass == len(rows) else 1
+
+
+def write_audit_report(path, header, args, rows, skipped) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write("# Refactor equivalence: audit mode\n\n")
+        f.write(header)
+        f.write(f"- Seed 1, about {AUDITS_PER_RUN} audits a run\n")
+        if args.quick:
+            f.write(
+                f"- --quick: {len(skipped)} model(s) skipped "
+                f"(reference run over {QUICK_LIMIT_S:g} s)\n"
+            )
+        n_pass = sum(1 for _, r in rows if r["status"] == "PASS")
+        n_audits = sum(r["audits"] or 0 for _, r in rows)
+        f.write(f"- Result: {n_pass} of {len(rows)} models PASS, {n_audits:,} audits\n\n")
+        f.write("| Suite | Pass | Fail | Error |\n|---|---:|---:|---:|\n")
+        for suite in SUITES:
+            got = [r["status"] for c, r in rows if c.suite == suite]
+            if got:
+                counts = " | ".join(str(got.count(s)) for s in ("PASS", "FAIL", "ERROR"))
+                f.write(f"| {suite} | {counts} |\n")
+        f.write(
+            "\n| Suite | Model | Status | Events | Audit every | Audits | Seconds | Detail |\n"
+            "|---|---|---|---:|---:|---:|---:|---|\n"
+        )
+        for c, r in rows:
+            nums = " | ".join("" if r[k] is None else str(r[k]) for k in ("events", "every"))
+            audits = "" if r["audits"] is None else r["audits"]
+            wall = "" if r["wall"] is None else f"{r['wall']:.1f}"
+            f.write(
+                f"| {c.suite} | {c.model} | {r['status']} | {nums} | {audits} | {wall} | "
+                f"{r['detail'].replace('|', '¦')} |\n"
+            )
+        if skipped:
+            f.write("\n## Skipped by --quick\n\n")
+            f.write(", ".join(c.key for c in skipped) + "\n")
+
+
+# ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
 
@@ -870,7 +977,10 @@ def parse_args(argv=None):
     p.add_argument("--ref-commit", help="reference commit (default: merge-base HEAD origin/main)")
     p.add_argument("--ref-driver", help="reference rm_driver (default: build/reference-<sha>/)")
     p.add_argument("--new-driver", default=DEFAULT_NEW_DRIVER, help="driver under test")
-    p.add_argument("--mode", choices=("exact", "stat"))
+    p.add_argument(
+        "--audit-driver", help="audit mode: the PR's rm_driver, built with the recount audit"
+    )
+    p.add_argument("--mode", choices=("exact", "stat", "audit"))
     p.add_argument(
         "--suite",
         action="append",
@@ -922,7 +1032,9 @@ def parse_args(argv=None):
     args.seeds = [int(s) for s in args.seeds.split(",") if s]
     args.model_list = [m for m in (args.models or "").split(",") if m] or None
     if args.mode is None and not args.build_ref:
-        p.error("give --mode exact, --mode stat, or --build-ref")
+        p.error("give --mode exact, --mode stat, --mode audit, or --build-ref")
+    if (args.mode == "audit") != (args.audit_driver is not None):
+        p.error("--mode audit and --audit-driver go together")
     if args.from_exact_report and args.mode != "stat":
         p.error("--from-exact-report goes with --mode stat")
     if args.from_exact_report and args.model_list:
@@ -930,7 +1042,9 @@ def parse_args(argv=None):
     if args.reps < 2:
         p.error("--reps must be at least 2")
     if args.report is None:
-        args.report = DEFAULT_STAT_REPORT if args.mode == "stat" else DEFAULT_EXACT_REPORT
+        args.report = {"stat": DEFAULT_STAT_REPORT, "audit": DEFAULT_AUDIT_REPORT}.get(
+            args.mode, DEFAULT_EXACT_REPORT
+        )
     return args
 
 
@@ -954,14 +1068,23 @@ def main(argv=None) -> int:
             f"no reference driver at {os.path.relpath(ref_driver, REPO_ROOT)}.  Build it with:\n"
             f"  {build_ref_command(args.ref_commit)}"
         )
-    new_driver = os.path.abspath(args.new_driver)
+    new_driver = os.path.abspath(args.audit_driver or args.new_driver)
     if not os.path.exists(new_driver):
+        if args.mode == "audit":
+            raise SystemExit(f"no driver at {new_driver}; --help says how to build one")
         raise SystemExit(
             f"no driver at {new_driver}.  Build it with:\n"
             "  cmake --preset release && cmake --build --preset release --target rm_driver"
         )
-    if new_driver == os.path.abspath(DEFAULT_NEW_DRIVER):
-        check_new_driver_fresh(new_driver)
+    if args.mode == "audit":
+        # Wherever it is: an old one would pass the code it was built from.
+        check_new_driver_fresh(
+            new_driver,
+            f"cmake --build {os.path.relpath(os.path.dirname(new_driver), REPO_ROOT)} "
+            "--target rm_driver",
+        )
+    elif new_driver == os.path.abspath(DEFAULT_NEW_DRIVER):
+        check_new_driver_fresh(new_driver, "cmake --build --preset release --target rm_driver")
 
     if args.from_exact_report:
         keys = read_exact_report(args.from_exact_report)
@@ -992,6 +1115,8 @@ def main(argv=None) -> int:
     print(f"reference: {ref_desc}")
     if args.mode == "exact":
         return run_exact(args, cases, skipped, ref_driver, new_driver, header)
+    if args.mode == "audit":
+        return run_audit(args, cases, skipped, ref_driver, new_driver, header)
     return run_stat(args, cases, skipped, ref_driver, new_driver, header)
 
 
