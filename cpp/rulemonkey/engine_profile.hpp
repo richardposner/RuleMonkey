@@ -243,9 +243,10 @@ inline constexpr bool kDeletedRowSelfCheck = false;
 // moved.  A row it should have refreshed and did not leaves a slightly wrong
 // propensity and no crash.  With this on, Engine::Impl::audit_rule_state
 // works all of it out again from the pool and std::abort()s on the first
-// value that differs, naming it.  It runs at the end of every run_ssa call
-// and, with RM_RECOUNT_AUDIT_EVERY=N in the environment, after every Nth
-// event too.  One audit is O(rules x molecules).  Build-type driven like the
+// value that differs, naming it.  It runs at the end of a run_ssa call (see
+// docs/internals.md for the two exceptions) and, with
+// RM_RECOUNT_AUDIT_EVERY=N in the environment, after every Nth event too.
+// One audit is O(rules x molecules).  Build-type driven like the
 // gates above: RULEMONKEY_RECOUNT_AUDIT is set by CMakeLists.txt for Debug
 // and ASan and left unset for Release.
 #ifdef RULEMONKEY_RECOUNT_AUDIT
