@@ -757,6 +757,14 @@ def compare_ensembles(ref_texts: list[str], new_texts: list[str]) -> dict:
                 return {"verdict": "FAIL", "detail": f"{which} header differs: {h} vs {headers}"}
             if [row[0] for row in rows] != times:
                 return {"verdict": "FAIL", "detail": f"{which} output times differ"}
+            # A NaN makes z NaN, and NaN >= STAT_Z_FAIL is false, so it
+            # passed (issue #221).  The harnesses ask for no functions, so a
+            # value that is not finite is a bug on whichever side printed it.
+            for row in rows:
+                for j, v in enumerate(row):
+                    if not math.isfinite(v):
+                        where = f"{headers[j]} at t={row[0]:g}"
+                        return {"verdict": "FAIL", "detail": f"{which} output has {v} in {where}"}
 
     worst = (0.0, "", "")  # (|z|, observable, note)
     screen = (0.0, "", 0.0)  # (|z|, observable, time)

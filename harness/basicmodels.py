@@ -59,7 +59,17 @@ def main() -> None:
     if args.models:
         models = args.models
     elif args.batch:
-        models = parse_batch(args.batch)
+        # The corpus numbers have gaps (no r27, r28, r31); a range takes the
+        # ids it has.  benchmark_full refuses a name it does not know.
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import benchmark_full
+
+        benchmark_full.set_ref_dir(REF_DIR)
+        known = benchmark_full.load_sim_params()
+        models = [m for m in parse_batch(args.batch) if m in known]
+        if not models:
+            print(f"ERROR: --batch {args.batch} names no model in {REF_DIR}", file=sys.stderr)
+            sys.exit(2)
     else:
         models = []  # benchmark_full.main() reads sim_params.tsv when no models given
 

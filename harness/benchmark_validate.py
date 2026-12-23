@@ -14,12 +14,26 @@ Usage:
   python3 harness/benchmark_validate.py                  # all models, 1 rep
   python3 harness/benchmark_validate.py --reps 10        # 10 reps
   python3 harness/benchmark_validate.py --reps 10 tcr    # 10 reps, subset
+
+A model FAILs when its max z reaches the threshold; when an RM rep crashed,
+exited nonzero, or printed anything but the n_steps + 1 evenly spaced rows
+from 0 to t_end it was asked for, in finite numbers; or when RM's output
+gave the comparison nothing to score (no column for a reference
+observable).  A rep that runs out of time is reported as TIMEOUT and
+counted under SKIP, like a model with no XML or no NFsim ensemble.  The run
+exits 1 when any model FAILed, 0 otherwise (at the default of 1 rep a large
+z is more often noise), and 2 before it starts on --reps below 1 or a model
+name not in sim_params.tsv.
 """
 
 import concurrent.futures
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
+
+import _rep_failure
+from _rep_failure import RepFailure
 
 DEFAULT_TIMEOUT = 45
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -74,31 +88,57 @@ def parse_gdat(text):
     return headers, rows
 
 
+@dataclass(frozen=True)
+class Unscored:
+    """RM ran, but its output gave the comparison nothing to score."""
+
+    reason: str
+
+    def __str__(self) -> str:
+        return self.reason
+
+
 def load_sim_params():
     params = {}
     with open(PARAMS) as f:
         for line in f:
             parts = line.strip().split("\t")
-            if parts[0] == "model":
+            if parts[0].lstrip("#") == "model":  # the header row
                 continue
             params[parts[0]] = (parts[2], parts[3])  # t_end, n_steps
     return params
 
 
 def run_one_rep(xml, t_end, n_steps, seed, timeout=DEFAULT_TIMEOUT):
-    """Run a single RM simulation, return (headers, rows) or None."""
+    """Run a single RM simulation.
+
+    Returns (headers, rows), or a RepFailure saying why there is no
+    trajectory.  main() reports a timed-out rep as TIMEOUT and any other
+    failed rep as a FAIL of its model (issue #221).
+    """
     try:
         result = subprocess.run(
             [RM_DRIVER, xml, t_end, n_steps, str(seed)],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",  # a crash can leave bytes that are not UTF-8
             timeout=timeout,
         )
-        if result.returncode != 0 or not result.stdout.strip():
-            return None
-    except subprocess.TimeoutExpired:
-        return None
-    return parse_gdat(result.stdout)
+    except subprocess.TimeoutExpired as e:
+        return _rep_failure.from_timeout(seed, timeout, e.stderr)
+    except OSError as e:
+        return RepFailure(seed, f"could not run {RM_DRIVER}: {e}")
+    failure = _rep_failure.from_exit(seed, result.returncode, result.stdout, result.stderr)
+    if failure:
+        return failure
+    try:
+        headers, rows = parse_gdat(result.stdout)
+    except ValueError as e:
+        return RepFailure(seed, f"unparseable output: {e}", _rep_failure.tail(result.stderr))
+    failure = _rep_failure.check_trajectory(seed, rows, t_end, n_steps, headers, result.stderr)
+    if failure:
+        return failure
+    return headers, rows
 
 
 def validate_model(model, t_end, n_steps, n_reps=1, timeout=DEFAULT_TIMEOUT):
@@ -114,15 +154,15 @@ def validate_model(model, t_end, n_steps, n_reps=1, timeout=DEFAULT_TIMEOUT):
     if n_reps <= 1:
         # Single rep (original behavior)
         parsed = run_one_rep(xml, t_end, n_steps, 42, timeout)
-        if parsed is None:
-            return None, "TIMEOUT"
+        if isinstance(parsed, RepFailure):
+            return None, parsed
         rm_headers, rm_rows = parsed
     else:
         # First, time a single rep to decide parallel vs sequential
         seeds = list(range(42, 42 + n_reps))
         first = run_one_rep(xml, t_end, n_steps, seeds[0], timeout)
-        if first is None:
-            return None, "TIMEOUT"
+        if isinstance(first, RepFailure):
+            return None, first
         rm_headers = first[0]
         all_rows = [first[1]]
 
@@ -134,8 +174,8 @@ def validate_model(model, t_end, n_steps, n_reps=1, timeout=DEFAULT_TIMEOUT):
         t0 = time.monotonic()
         probe = run_one_rep(xml, t_end, n_steps, seeds[1], timeout)
         solo_time = time.monotonic() - t0
-        if probe is None:
-            return None, "TIMEOUT"
+        if isinstance(probe, RepFailure):
+            return None, probe
         all_rows.append(probe[1])
         remaining = seeds[2:]
 
@@ -151,14 +191,14 @@ def validate_model(model, t_end, n_steps, n_reps=1, timeout=DEFAULT_TIMEOUT):
                     }
                     for fut in concurrent.futures.as_completed(futures):
                         parsed = fut.result()
-                        if parsed is None:
-                            return None, "TIMEOUT"
+                        if isinstance(parsed, RepFailure):
+                            return None, parsed
                         all_rows.append(parsed[1])
             else:
                 for s in remaining:
                     parsed = run_one_rep(xml, t_end, n_steps, s, timeout)
-                    if parsed is None:
-                        return None, "TIMEOUT"
+                    if isinstance(parsed, RepFailure):
+                        return None, parsed
                     all_rows.append(parsed[1])
 
         # Average across reps (element-wise, including time column)
@@ -174,6 +214,12 @@ def validate_model(model, t_end, n_steps, n_reps=1, timeout=DEFAULT_TIMEOUT):
 
     nf_headers, nf_mean = read_tsv(mean_path)
     _, nf_std = read_tsv(std_path)
+
+    # Nothing scored is not a pass (issue #221): output whose observables
+    # match none of the reference's used to PASS with n_obs 0.
+    missing = _rep_failure.check_columns(rm_headers, nf_headers)
+    if missing:
+        return None, Unscored(missing)
 
     # RM header -> NF column index
     col_map = {}
@@ -247,7 +293,15 @@ def main():
         idx = args.index("--reps")
         n_reps = int(args[idx + 1])
         args = args[:idx] + args[idx + 2 :]
+    if n_reps < 1:
+        print(f"ERROR: --reps must be at least 1 (got {n_reps})", file=sys.stderr)
+        sys.exit(2)
 
+    # A misspelled name used to be a SKIP, and the run passed on nothing.
+    unknown = [m for m in args if m not in sim_params]
+    if unknown:
+        print(f"ERROR: not in {PARAMS}: {', '.join(unknown)}", file=sys.stderr)
+        sys.exit(2)
     models = args if args else sorted(sim_params.keys())
     model_timeouts = load_timeouts()
 
@@ -259,19 +313,26 @@ def main():
 
     n_pass = n_fail = n_skip = 0
     fails = []
+    crashes = []
 
     for model in models:
-        if model not in sim_params:
-            print(f"{model:<50s} {'':>8s} {'':.<25s} {'SKIP':.<8s}")
-            n_skip += 1
-            continue
-
         t_end, n_steps = sim_params[model]
         model_timeout = model_timeouts.get(model, DEFAULT_TIMEOUT)
         obs_results, status = validate_model(model, t_end, n_steps, n_reps, model_timeout)
 
+        if isinstance(status, Unscored) or (
+            isinstance(status, RepFailure) and not status.timed_out
+        ):
+            # A rep that crashed, exited nonzero or printed less than its
+            # trajectory, or output with nothing to score, fails the model
+            # (issue #221).
+            print(f"{model:<50s} {'':>8s} {'':.<25s} {'FAIL':<8s} {status}")
+            n_fail += 1
+            crashes.append((model, status))
+            continue
         if obs_results is None:
-            print(f"{model:<50s} {'':>8s} {'':.<25s} {status:<8s}")
+            label = "TIMEOUT" if isinstance(status, RepFailure) else status
+            print(f"{model:<50s} {'':>8s} {'':.<25s} {label:<8s}")
             n_skip += 1
             continue
 
@@ -293,10 +354,13 @@ def main():
 
     print("-" * 100)
     print(f"PASS: {n_pass}  FAIL: {n_fail}  SKIP: {n_skip}")
-    if fails:
+    if fails or crashes:
         print("\nFailed models:")
         for m, z, obs in fails:
             print(f"  {m}: max_z={z:.2f} on {obs}")
+        for m, failure in crashes:
+            print(f"  {m}: {failure}")
+    sys.exit(1 if n_fail else 0)
 
 
 if __name__ == "__main__":
