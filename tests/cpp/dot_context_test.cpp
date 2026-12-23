@@ -21,7 +21,7 @@
 // substrate types of each channel are its own, the two reactants of every
 // bimolecular rule always sit in different complexes, and each context
 // pattern's representative molecule always has a complete embedding, so the
-// models have no null event to make.  Main made 2144 at seed 1 of the
+// models have no null event to make.  Main made 2168 at seed 1 of the
 // first.  A count left stale by an event elsewhere in the complex shows up
 // here too: the complex stays in the matching set after its last match is
 // gone, and every draw of it is a null event.  Then the issue's rule on its

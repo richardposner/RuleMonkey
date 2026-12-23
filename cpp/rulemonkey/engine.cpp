@@ -1723,7 +1723,8 @@ bool fastmatch_counts_instances(const FastMatchSlot& fm, const SlotCenter& cente
 // below, which only has to say whether, and how often, the context matches.
 // The two-slot rules count a pure-context slot their bonds do not join with
 // count_ctx_walk instead (issue #216), and the n-ary path refuses one, so
-// the BFS's disjoint branch is left with no rule slot to count.
+// the BFS's disjoint branch counts only for an n-ary rule that
+// --ignore-unsupported keeps.
 int count_multi_mol_fast(const AgentPool& pool, int seed_mol_id, const Pattern& pat,
                          const Model& model, int pat_start, int pat_end, int seed_pat_idx,
                          const PatternAdj& pa, CountMultiProfile* cm_prof, CmmFcProfile* fc_prof,
@@ -11946,10 +11947,9 @@ struct Engine::Impl {
   // affected set are in now, and the affected set as fire_rule returned it,
   // before any expansion.  The affected set holds every molecule the event
   // changed, plus reactant molecules it did not; those sit in complexes the
-  // event read, which the analysis counts as written anyway.  Not
-  // event_mol_change_epoch: fire_rule stamps a molecule there only for a
-  // change to one of its first 64 components, so a split at a later
-  // component (v21's mRNA has 400) would go unseen.
+  // event read, which the analysis counts as written anyway.  It reads
+  // that set, not event_mol_change_epoch, which until issue #216 missed a
+  // change past a molecule's 64th component (v21's mRNA has 400).
   void event_trace_post(int64_t event, int rule_idx, const std::unordered_set<int>& affected,
                         bool bond_changed, bool deleted_any) {
     auto& tr = event_trace_;
