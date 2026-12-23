@@ -3923,7 +3923,19 @@ Model load_model(const std::string& xml_path,
               running += nc;
             }
 
-            if (mol_a >= 0 && mol_b >= 0) {
+            // The bond must join the two reactant patterns.  The same-site
+            // propensity takes off Σ count_a·count_b, the pairs in which one
+            // molecule would be both reactants (issue #215).  That is right
+            // only when both counts are per molecule.  A bond made inside one
+            // pattern, with a same-type pure-context reactant on the other
+            // side, counts that reactant per complex, and the subtraction
+            // then gives a negative or dead rule.  Such rules take the
+            // a·b·sf path, which pays null events for those pairs instead.
+            int const second_start = rule.reactant_pattern_starts.size() > 1
+                                         ? rule.reactant_pattern_starts[1]
+                                         : static_cast<int>(rule.reactant_pattern.molecules.size());
+            bool const joins_patterns = (mol_a < second_start) != (mol_b < second_start);
+            if (mol_a >= 0 && mol_b >= 0 && joins_patterns) {
               auto& ma = rule.reactant_pattern.molecules[mol_a];
               auto& mb = rule.reactant_pattern.molecules[mol_b];
               if (ma.type_name == mb.type_name && local_a >= 0 && local_b >= 0) {
@@ -3943,8 +3955,9 @@ Model load_model(const std::string& xml_path,
       //   - Unimolecular: propensity = a_total * rate * sf
       //     (sf corrects for pattern automorphisms like swapping identical
       //     molecules in M(a!1).M(a!1), where a_total=2 per dimer)
-      //   - Bimolecular: sf not applied (same_components formula and
-      //     embedding_correction already handle the combinatorics)
+      //   - Bimolecular: propensity = a_total * b_total * rate * sf, less
+      //     the pairs in which one molecule would be both reactants for a
+      //     same_components rule (issue #215)
       //   - MM(kcat,Km): sf scales the count of the reactant the rule
       //     transforms, *inside* the law rather than on the finished
       //     propensity, since the law is not linear in it (issue #37)

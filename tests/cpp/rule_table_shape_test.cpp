@@ -221,7 +221,8 @@ void test_every_rule_shape_prices_rows_born_after_the_build(const std::string& x
   // No wide half at all — the shape issue #71 is about.
   price_arm("plain D() -> 0 at t=1", dn_early.get(), survivor_moments(kDTot, kEarly), 0.0,
             "the plain unimolecular arm should run at kdel per molecule");
-  // Homodimer: the shared-component split and the ab_both_sq deflation.
+  // Homodimer: the same-site path, which takes off the pairs in which one
+  // molecule would be both reactants.
   // The observable counts bonded A molecules, i.e. twice the dimer count.
   // t_end is 100 relaxation times but not infinite, so the band carries
   // the same 0.05 residual pad homodimer_rate_test uses.

@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   graph. It is the gate for #132, which rewrites how complexes merge and
   split. No change in what RuleMonkey computes.
 
+- **Debug and ASan builds check every rule's stored counts against a fresh
+  recount (issue #129).** The event loop updates only the counts it decides
+  an event could have changed, so a missed update shows up as a slightly
+  wrong propensity and no crash. These builds now work out every rule's
+  counts, totals and propensity again from the molecules at the end of each
+  run, and stop with the rule, the molecule and both values if any differ.
+  `RM_RECOUNT_AUDIT_EVERY=N` in the environment does it after every Nth
+  event too. `harness/refactor_equivalence.py --mode audit` runs it over all
+  five model suites. Release builds do not contain it.
+
 ### Changed
 
 - **The recount of one molecule's row in a rule's tables is now one
@@ -39,6 +49,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   both messages.
 
 ### Fixed
+
+- **A binding rule between two reactant patterns of one molecule type, on
+  one site name, runs at the rate BNG2 gives it (issue #215).** RuleMonkey
+  priced such a rule from per-molecule classes of binding sites (matching
+  reactant 1 only, reactant 2 only, or both) and counted the pairs of
+  "both" sites once, as for the symmetric `A(a) + A(a)`, whatever the
+  rule's symmetry factor. Where BNG2 writes 1, either molecule of such a
+  pair can be reactant 1, which is two reactions, so these rules ran at up
+  to half rate: `A(a,b~P) + A(a)` on 1000 `A(b~P)` gave Afree(1) = 498 for
+  BNG2's 333.3, and 600 for 553 on 500 `b~P` plus 500 `b~U`. The same for
+  isomorphic patterns that the product tells apart (`A(a,b~P) + A(a,b~P)
+  -> A(a!1,b~U).A(a!1,b~P)`), two-molecule patterns, two bonds,
+  `exclude_reactants` and a global-function rate law. The classes also
+  disagreed with the matches the sampler draws from. Two matches per
+  binding site (`A(a,b~P) + A(a)` on `A(a,b~P,b~P)`, where either b can
+  turn U) ran at a quarter of the rate, 501 for 200. Isomorphic patterns
+  written in two molecule orders (`A(a,c!1).B(x!1,y~P) +
+  B(x!1,y~P).A(a,c!1)`, factor 0.5) ran at twice it, 335 for 500, and so
+  did a bond made inside one reactant pattern (`A(a,b~P).A(a,b~P) + C()`,
+  factor 0.5), 80 for 221. A molecule whose repeated binding site matches
+  each pattern on a different site (`R(r~X,r~Y) + R(r~X,r~Y)` binding
+  `r~X` to `r~Y`) was paired with itself, N/(N-1) fast. A symmetric rule
+  with two matches per binding site (`A(a,b~P) + A(a,b~P) ->
+  A(a!1,b~U).A(a!1,b~U)` on `A(a,b~P,b~P)`) ran at a quarter of its rate,
+  499 for 200. The
+  propensity is now the pairs the sampler draws, every ordered pair of
+  matches seeded on two different molecules (`a*b - sum count_a*count_b`),
+  times the symmetry factor. A symmetric rule whose molecules have one
+  match per binding site, as `A(a) + A(a)`, is unchanged, to the bit. A
+  rule whose bond is made inside one reactant pattern now takes the general
+  bimolecular path, which pays null events for same-complex pairs: where
+  its other reactant is pure context of the same type, that reactant is
+  counted per complex, not per molecule, and taking off self-pairs would
+  mix the two. `V(a).V(a) + V(b~P)` on two linked V pairs read 3.71 bound
+  at t = 1 for 2.53. New `bng_oracle` model `same_site_binding` (BNG2's
+  ODE; 24 cases, nine of them controls) and ten new arms of
+  `homodimer_rate_test` against the chemical master equation or a closed
+  form; both fail on `main`.
 
 - **A rule that makes a molecule whose type declares a component more than
   once gives each such component the state and bond the product lists for it
@@ -105,6 +153,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a signal, exit 1 or 134, hang, print no rows or a cut-short trajectory,
   or replay a reference with its observables renamed, its rows off the time
   grid, a NaN, a short row or a word in it.
+
+- **A corrupt or truncated state file is refused at load with the file and
+  the fault named (issue #224).** `load_state` read the pool with unchecked
+  `>>` and used every count and id as an index. On the issue's model, four
+  loads of a file cut after its third line gave a bare `ERROR: vector` once
+  and hung until killed three times; a molecule naming component 5 of an
+  empty component table crashed with a segfault. The
+  loader now reads the whole file into a scratch pool first. Every token must
+  be a number of the right kind, and every count, id, state, bond partner and
+  complex member must lie in range. The pool it describes must be
+  consistent: bonds mutual and within one complex, each component on one
+  molecule, complexes connected, free lists matching. A file that fails any
+  of this is not loaded, and the run stops with, e.g.,
+  `State file 'run.st': the file ends before the component-owner count`;
+  as before, the simulator then holds no session until the next
+  `initialize` or a load that succeeds. A random-number generator state
+  that draws only zeros (all its words zero), which would hang the run, is
+  refused too. The file is now written and read in the classic locale, so
+  a host's global C++ locale with digit grouping no longer writes a
+  fingerprint like `5.a8e...`, and in binary mode, so Windows writes LF line
+  ends like other platforms (CRLF files still load) and a Ctrl-Z byte no
+  longer ends the file there.
+  `docs/troubleshooting.md` has a new entry. New test
+  `state_file_validation_test` saves a run, checks that it reloads and
+  continues exactly as the run that saved it, then refuses the file cut at
+  every line end and every seventh byte, and 60 corrupted variants, loads a
+  CRLF copy, and round-trips a file under a grouping, decimal-comma global
+  locale. On
+  `main` the first cut file is refused without the file's name, and a later
+  one ends the test with `ERROR: vector` or hangs it until its 300 s
+  timeout.
 
 - **A seed species with a component or a state its molecule type does not
   declare is refused at load (issue #209).** Seeding dropped a component it
