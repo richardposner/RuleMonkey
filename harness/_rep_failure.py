@@ -3,11 +3,11 @@
 The parity runners (benchmark_feature_coverage.py, benchmark_full.py and
 basicmodels.py through it, benchmark_validate.py) run rm_driver once per
 replicate.  A replicate that dies on a signal, exits nonzero, or prints
-anything but the whole trajectory it was asked for, in finite numbers, is a
-failure of the model.  Leaving it out of the ensemble is not an option: that
-turned a segfault on half the seeds into a five-replicate ensemble that still
-passed, and a segfault on every seed into an "other" the CI gate did not
-count (issue #221).  A replicate that runs out its time is a failure in
+anything but the whole trajectory it was asked for (a row at every time of
+the grid, every value finite) is a failure of the model.  Leaving it out of
+the ensemble is not an option: that turned a segfault on half the seeds into
+a five-replicate ensemble that still passed, and a segfault on every seed
+into an "other" the CI gate did not count (issue #221).  A replicate that runs out its time is a failure in
 benchmark_feature_coverage.py and its own TIMEOUT category in the others.
 
 check_columns() is the same rule for the comparison: the runners match RM's
@@ -75,44 +75,54 @@ def check_trajectory(
     rows: list[list[float]],
     t_end,
     n_steps,
+    headers: list[str],
     stderr: str = "",
-    headers: list[str] | None = None,
 ) -> RepFailure | None:
     """None if `rows` is the whole trajectory rm_driver was asked for.
 
-    rm_driver prints n_steps + 1 rows from t = 0 to t_end (the harnesses pass
-    no --t-start), a value under every column, every value finite.  The
-    comparisons match RM's rows to the reference by time and score only the
-    times both have, so a run cut short, or one asked for a shorter t_end,
-    used to be scored on its first rows and pass; a NaN compares false against
-    every threshold, so it passed too; and a short row ended the run with an
-    IndexError.  `headers` (time first) are the columns RM's header named.
+    rm_driver prints n_steps + 1 rows at t = i * t_end / n_steps (the
+    harnesses pass no --t-start or sample times), a value under every column,
+    every value finite.  The comparisons match RM's rows to the reference by
+    time and score only the times both have, so a run cut short, one asked
+    for a shorter t_end, or one whose rows sit off the grid used to be scored
+    on the rows that matched, or on none, and pass; a NaN compares false
+    against every threshold, so it passed too; and a short row ended the run
+    with an IndexError.  `headers` (time first) are the columns RM's header
+    named.
     """
     want = int(n_steps) + 1
     t_end = float(t_end)
     if len(rows) != want:
         return RepFailure(seed, f"exit 0 with {len(rows)} trajectory rows of {want}", tail(stderr))
-    if headers:
-        for row in rows:
-            if len(row) != len(headers):
-                return RepFailure(
-                    seed,
-                    f"exit 0 with {len(row)} values on the row at t={row[0]:g},"
-                    f" under {len(headers)} columns",
-                    tail(stderr),
-                )
+    for row in rows:
+        if len(row) != len(headers):
+            return RepFailure(
+                seed,
+                f"exit 0 with {len(row)} values on the row at t={row[0]:g},"
+                f" under {len(headers)} columns",
+                tail(stderr),
+            )
     for row in rows:
         if not all(map(math.isfinite, row)):
             ci = next(i for i, v in enumerate(row) if not math.isfinite(v))
-            name = headers[ci] if headers else f"column {ci + 1}"
             return RepFailure(
-                seed, f"exit 0 with {row[ci]} in {name} at t={row[0]:g}", tail(stderr)
+                seed, f"exit 0 with {row[ci]} in {headers[ci]} at t={row[0]:g}", tail(stderr)
             )
+    # rm_driver prints times to 17 digits; they sit within 1e-14 of the grid.
+    tol = 1e-6 * max(1.0, abs(t_end))
     last = rows[-1][0]
-    if abs(last - t_end) > 1e-6 * max(1.0, abs(t_end)):
+    if abs(last - t_end) > tol:
         return RepFailure(
             seed, f"exit 0 with a trajectory that ends at t={last:g}, not {t_end:g}", tail(stderr)
         )
+    for i, row in enumerate(rows):
+        grid = i * t_end / (want - 1)
+        if abs(row[0] - grid) > tol:
+            return RepFailure(
+                seed,
+                f"exit 0 with a row at t={row[0]:g} where the grid has t={grid:g}",
+                tail(stderr),
+            )
     return None
 
 

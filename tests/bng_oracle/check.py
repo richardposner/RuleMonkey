@@ -96,13 +96,15 @@ def run_driver(driver: str, xml: str, t_end, n_steps, seed: int, flags=()):
                 header = line.lstrip("# ").split("\t")
             continue
         parts = line.split("\t")
-        # rm_driver prints a trailing wall-time line with a single field.
+        # A line with one field is no trajectory row (rm_driver prints its
+        # CPU time on stderr); the row count below catches a missing row.
         if len(parts) < 2:
             continue
         rows.append([float(v) for v in parts])
     # The comparison scores only the rows a run printed, so a run cut short
     # (or a header and nothing else) would pass; and a NaN compares false
-    # against the threshold, so it would pass too (issue #221).
+    # against the threshold, so it would pass too (issue #221).  Rows are
+    # scored by position, so the row count and the last time are the check.
     for row in rows:
         if not all(map(math.isfinite, row)):
             raise SystemExit(f"rm_driver printed a value that is not finite on {xml} seed {seed}")

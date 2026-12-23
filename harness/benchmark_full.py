@@ -39,11 +39,14 @@ Tier membership is defined inline in the SMOKE_MODELS / GUARD_MODELS
 lists below — those are the canonical source.
 
 A model whose RM rep crashed, exited nonzero, or printed anything but the
-n_steps + 1 rows up to t_end it was asked for, in finite numbers, is a FAIL,
-with the seed and the reason on its row; one whose rep ran out of time is a
-TIMEOUT.  A model whose output has no column for an observable of the
-NFsim reference is a FAIL too: nothing scored is not a pass.
-The run exits 1 when any model FAILed, 0 otherwise (a TIMEOUT included).
+n_steps + 1 evenly spaced rows from 0 to t_end it was asked for, in finite
+numbers, is a FAIL, with the seed and the reason on its row; one whose rep
+ran out of time is a TIMEOUT.  A model whose output has no column for an
+observable of the NFsim reference is a FAIL too: nothing scored is not a
+pass.  The run exits 1 when any model FAILed, 0 otherwise (a TIMEOUT
+included), and 2 before running anything when there is no rm_driver,
+--reps is below 1, or a model named on the command line is not in
+sim_params.tsv.
 """
 
 import bisect
@@ -51,6 +54,7 @@ import csv
 import math
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -473,9 +477,7 @@ def run_one_rep(xml, t_end, n_steps, seed, timeout=None, rm_flags=None):
         headers, rows = parse_gdat(result.stdout)
     except ValueError as e:
         return RepFailure(seed, f"unparseable output: {e}", _rep_failure.tail(result.stderr))
-    failure = _rep_failure.check_trajectory(
-        seed, rows, t_end, n_steps, result.stderr, headers=headers
-    )
+    failure = _rep_failure.check_trajectory(seed, rows, t_end, n_steps, headers, result.stderr)
     if failure:
         return failure
     return (headers, rows, result.stderr, wall_s)
@@ -885,6 +887,10 @@ def main():
         idx = args.index("--reps")
         n_reps = int(args[idx + 1])
         args = args[:idx] + args[idx + 2 :]
+    if n_reps < 1:
+        # Zero reps scored nothing and filed every model as a TIMEOUT, exit 0.
+        print(f"ERROR: --reps must be at least 1 (got {n_reps})", file=sys.stderr)
+        sys.exit(2)
     use_adaptive = "--adaptive" in args
     if use_adaptive:
         args.remove("--adaptive")
@@ -935,6 +941,12 @@ def main():
     # Model list precedence: positional args > tier > all.
     if args:
         models = args
+        # A name that is not in sim_params.tsv (a typo) used to be counted
+        # as a SKIP and the run passed with nothing tested.
+        unknown = [m for m in models if m not in sim_params]
+        if unknown:
+            print(f"ERROR: not in {PARAMS}: {', '.join(unknown)}", file=sys.stderr)
+            sys.exit(2)
     elif tier and TIER_MODELS[tier] is not None:
         models = [m for m in TIER_MODELS[tier] if m in sim_params]
         missing = [m for m in TIER_MODELS[tier] if m not in sim_params]
@@ -965,10 +977,14 @@ def main():
     except Exception:
         commit = "unknown"
 
-    # Check binary exists
-    if not os.path.exists(RM_DRIVER):
-        print(f"ERROR: {RM_DRIVER} not found. Run: cmake --build build", file=sys.stderr)
-        sys.exit(1)
+    # Check binary exists.  which(), as subprocess finds it: RM_DRIVER may
+    # be a command on PATH.
+    if shutil.which(RM_DRIVER) is None:
+        print(
+            f"ERROR: no executable rm_driver at {RM_DRIVER}. Run: cmake --build build",
+            file=sys.stderr,
+        )
+        sys.exit(2)
 
     # Write markdown header
     from datetime import date

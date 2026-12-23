@@ -49,10 +49,10 @@ Exit status:
   0  every model PASSed (or was skipped on request)
   1  a model FAILed -- the comparison or an invariant failed, RM's output
      has no column for a reference observable, or an RM rep crashed, exited
-     nonzero, timed out, or printed anything but the n_steps + 1 rows up to
-     t_end it was asked for, in finite numbers -- or went untested: ERROR
-     (no XML) or NO_REF (no verdict reference).  Also 1 when none of the
-     models named on the command line exists.
+     nonzero, timed out, or printed anything but the n_steps + 1 evenly
+     spaced rows from 0 to t_end it was asked for, in finite numbers -- or
+     went untested: ERROR (no XML) or NO_REF (no verdict reference).  Also 1
+     when none of the models named on the command line exists.
   2  no rm_driver, --reps below 1, a tier or suite with no models, or the
      reference tree does not match its MANIFEST.tsv
 """
@@ -915,8 +915,8 @@ def run_rm_rep(xml_path, t_end, n_steps, seed, rm_flags=None, timeout=30):
 
     Returns (headers, rows, stderr, wall_s), or a RepFailure saying why the
     rep produced no trajectory: a signal, a nonzero exit, the timeout, or
-    output that is not the n_steps + 1 rows up to t_end it was asked for, in
-    finite numbers.  The caller fails the model on any of these (issue #221).
+    output that is not the n_steps + 1 evenly spaced rows from 0 to t_end it
+    was asked for, in finite numbers.  The caller fails the model on any of these (issue #221).
     """
     cmd = [RM_DRIVER, xml_path, str(t_end), str(n_steps), str(seed)]
     if rm_flags:
@@ -946,9 +946,7 @@ def run_rm_rep(xml_path, t_end, n_steps, seed, rm_flags=None, timeout=30):
     if failure:
         return failure
     headers, rows = parse_gdat(result.stdout)
-    failure = _rep_failure.check_trajectory(
-        seed, rows, t_end, n_steps, result.stderr, headers=headers
-    )
+    failure = _rep_failure.check_trajectory(seed, rows, t_end, n_steps, headers, result.stderr)
     if failure:
         return failure
     return (headers, rows, result.stderr, wall_s)

@@ -16,8 +16,8 @@ Usage:
   python3 harness/benchmark_validate.py --reps 10 tcr    # 10 reps, subset
 
 A model FAILs when its max z reaches the threshold; when an RM rep crashed,
-exited nonzero, or printed anything but the n_steps + 1 rows up to t_end it
-was asked for, in finite numbers; or when RM's output gave the comparison
+exited nonzero, or printed anything but the n_steps + 1 evenly spaced rows
+from 0 to t_end it was asked for, in finite numbers; or when RM's output gave the comparison
 nothing to score (no column for a reference observable).  A rep that runs
 out of time is reported as TIMEOUT and counted under SKIP, like a model with
 no XML or no NFsim ensemble.  The run exits 1 when any model FAILed, 0
@@ -133,9 +133,7 @@ def run_one_rep(xml, t_end, n_steps, seed, timeout=DEFAULT_TIMEOUT):
         headers, rows = parse_gdat(result.stdout)
     except ValueError as e:
         return RepFailure(seed, f"unparseable output: {e}", _rep_failure.tail(result.stderr))
-    failure = _rep_failure.check_trajectory(
-        seed, rows, t_end, n_steps, result.stderr, headers=headers
-    )
+    failure = _rep_failure.check_trajectory(seed, rows, t_end, n_steps, headers, result.stderr)
     if failure:
         return failure
     return headers, rows

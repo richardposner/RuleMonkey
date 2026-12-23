@@ -11,20 +11,23 @@ a segfault on the odd seeds came out PASS on the even ones.  benchmark_full
 TIMEOUT and exited 0.
 
 The runners and tests/bng_oracle/check.py also scored only what a run
-printed: the rows it had, the columns whose names matched the reference's,
-and values that compare against a threshold (a NaN compares false against
-every one).  A trajectory cut short, output whose observables matched no
-reference column, and a NaN all passed.
+printed: the rows it had, at the times it printed them, the columns whose
+names matched the reference's, and values that compare against a threshold
+(a NaN compares false against every one).  A trajectory cut short or off
+the time grid, output whose observables matched no reference column, and a
+NaN all passed.
 
 These tests put stand-in drivers in RM_DRIVER's place: POSIX sh scripts that
 die on a signal, exit 1 or 134, sleep, print a header and no rows or a
 cut-short trajectory, or replay a vendored reference mean as a trajectory,
-as it is or with its observables renamed or a NaN in it.  The replay passes
+as it is or with its observables renamed, its rows off the time grid, or a
+NaN in it.  The replay passes
 the comparison exactly, so a run that wraps it and dies on odd seeds is a
 pass on the surviving reps and a failure only if the harness counts the
 crashes.  Each harness then runs end to end as CI or a user runs it, into a
-scratch report: nothing is written to the repo.  Most stand-ins die on
-SIGKILL, which leaves no crash report behind; one dies on SIGSEGV.
+scratch report: nothing is written to the repo.  The crashing stand-ins
+die on SIGKILL, which leaves no crash report behind (macOS files one for
+every SIGSEGV).
 
 Pure stdlib, no rm_driver; POSIX only (the stand-ins are sh scripts and a
 signal is a negative return code), so tests/CMakeLists.txt registers it off
@@ -87,12 +90,17 @@ def replay(
     nan_row: int | None = None,
     garbage_row: int | None = None,
     short_last_row: bool = False,
+    off_grid: bool = False,
+    all_at_end: bool = False,
 ) -> str:
     """A driver that prints a reference mean as an rm_driver trajectory.
 
     rename: prefix every observable with X_, so none matches the reference.
     nan_row, garbage_row: print nan, or a word, for the first observable on
-    that row.  short_last_row: leave the last value off the last row."""
+    that row.  short_last_row: leave the last value off the last row.
+    off_grid: move every row but the first and last 1e-3 later in time and
+    double its values, which only a comparison of those rows would see.
+    all_at_end: print every row at the last time."""
     with open(mean_tsv) as f:
         lines = [line.rstrip("\n") for line in f if line.strip()]
     header = lines[0].split("\t")
@@ -105,6 +113,12 @@ def replay(
         rows[garbage_row][1] = "garbage"
     if short_last_row:
         rows[-1] = rows[-1][:-1]
+    if off_grid:
+        for row in rows[1:-1]:
+            row[:] = [repr(float(row[0]) + 1e-3)] + [repr(2 * float(v)) for v in row[1:]]
+    if all_at_end:
+        for row in rows:
+            row[0] = rows[-1][0]
     gdat = os.path.join(_SCRATCH, f"{name}.gdat")
     with open(gdat, "w") as g:
         g.write("# " + "\t".join(header) + "\n")
@@ -118,11 +132,13 @@ NAN = replay("nan", fc_ref(FC_MODEL), nan_row=1)  # A_total at t = 2
 GARBAGE = replay("garbage", fc_ref(FC_MODEL), garbage_row=1)
 SHORT_ROW = replay("short_row", fc_ref(FC_MODEL), short_last_row=True)
 CORPUS_RENAMED = replay("corpus_renamed", CORPUS_REF, rename=True)
+OFF_GRID = replay("off_grid", fc_ref(FC_MODEL), off_grid=True)
+CORPUS_REPLAY = replay("corpus_replay", CORPUS_REF)
+OFF_GRID_CORPUS = replay("off_grid_corpus", CORPUS_REF, off_grid=True)
+OFF_GRID_NO_INVARIANTS = replay("off_grid_ni", fc_ref(FC_NO_INVARIANTS), off_grid=True)
+ALL_AT_END = replay("all_at_end", fc_ref(FC_MODEL), all_at_end=True)
 ORACLE_RENAMED = replay("oracle_renamed", ORACLE_REF, rename=True)
 ORACLE_NAN = replay("oracle_nan", ORACLE_REF, nan_row=2)
-# ulimit -c 0: no core file in whatever directory the test runs from.  macOS
-# still files a crash report for it, so only one test uses it.
-SEGV = stand_in("segv", "ulimit -c 0\nkill -SEGV $$")
 KILL = stand_in("kill", "kill -KILL $$")
 KILL_ODD = stand_in(
     "kill_odd",
@@ -133,6 +149,10 @@ EXIT1 = stand_in("exit1", 'echo "ERROR: stand-in refusal" >&2\nexit 1')
 BAD_BYTES = stand_in("bad_bytes", "printf 'assert failed: \\377\\376\\n' >&2\nexit 134")
 # exec, so the timeout's kill reaches the process holding the pipes.
 SLEEP = stand_in("sleep", "exec sleep 30")
+SLEEP_ODD = stand_in(
+    "sleep_odd",
+    f'if [ $(($4 % 2)) -eq 1 ]; then exec sleep 30; fi\nexec {shlex.quote(REPLAY)} "$@"',
+)
 HEADER_ONLY = stand_in("header_only", "printf '# time\\tA_total\\n'")
 # The first 3 of the 101 rows: a run cut short that still exits 0.
 TRUNCATED = stand_in("truncated", f'{shlex.quote(REPLAY)} "$@" | head -n 4')
@@ -265,6 +285,47 @@ def test_fc_nan_fails() -> None:
     assert "TOTAL: 0 PASS / 1 FAIL / 0 other" in out, out[-2000:]
     assert rc == 1, (rc, out[-2000:])
     assert "seed 42: exit 0 with nan in A_total at t=2" in report, report
+
+
+def test_fc_rows_off_the_time_grid_fail() -> None:
+    """The comparison matches RM's rows to the reference's by time, so rows
+    1e-3 off the grid, at double the values, matched only t = 0 and t_end.
+    Before the fix: `RM: 4/4 OK, tz=0.00->PASS`, exit 0."""
+    rc, out, report = run_fc(OFF_GRID_NO_INVARIANTS, reps=4, model=FC_NO_INVARIANTS)
+    assert "TOTAL: 0 PASS / 1 FAIL / 0 other" in out, out[-2000:]
+    assert rc == 1, (rc, out[-2000:])
+    assert "seed 42: exit 0 with a row at t=1.001 where the grid has t=1" in report, report
+
+
+def test_fc_timed_out_rep_fails_the_model() -> None:
+    """Odd seeds hang past the timeout, even seeds replay a passing
+    trajectory.  Before the fix the timed-out reps were dropped and the
+    model PASSed on the others."""
+    import contextlib
+    import io
+
+    import benchmark_feature_coverage as fc
+
+    saved = (fc.tier_timeout, fc.RM_DRIVER, sys.argv)
+    fc.tier_timeout = lambda model: 2
+    fc.RM_DRIVER = SLEEP_ODD
+    sys.argv = ["benchmark_feature_coverage.py", FC_MODEL, "--reps", "4", "--no-verify-manifest"]
+    sys.argv += ["--output", os.path.join(_SCRATCH, "timeout.md")]
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            fc.main()
+    except SystemExit as exc:
+        code = exc.code
+    else:
+        code = None
+    finally:
+        fc.tier_timeout, fc.RM_DRIVER, sys.argv = saved
+    text = out.getvalue()
+    assert "TOTAL: 0 PASS / 1 FAIL / 0 other" in text, text[-2000:]
+    assert code == 1, (code, text[-2000:])
+    for seed in (43, 45):
+        assert f"seed {seed}: timed out after 2 s" in text, text[-2000:]
 
 
 def test_fc_unmatched_columns_fail() -> None:
@@ -431,7 +492,7 @@ def test_fc_rep_reports_why() -> None:
     from _rep_failure import RepFailure
 
     cases = [
-        (SEGV, "killed by SIGSEGV", False),
+        (KILL, "killed by SIGKILL", False),
         (EXIT1, "exit 1", False),
         (HEADER_ONLY, "exit 0 with 0 trajectory rows of 101", False),
         (TRUNCATED, "exit 0 with 3 trajectory rows of 101", False),
@@ -439,6 +500,8 @@ def test_fc_rep_reports_why() -> None:
         (SHORT_ROW, "exit 0 with 6 values on the row at t=200, under 7 columns", False),
         # This parser skips a row it cannot read; the row count catches it.
         (GARBAGE, "exit 0 with 100 trajectory rows of 101", False),
+        (OFF_GRID, "exit 0 with a row at t=2.001 where the grid has t=2", False),
+        (ALL_AT_END, "exit 0 with a row at t=200 where the grid has t=0", False),
         (BAD_BYTES, "exit 134", False),
         (stand_in("silent", "exit 0"), "exit 0 with no output", False),
         (os.path.join(_SCRATCH, "no_such_driver"), "could not run", False),
@@ -471,6 +534,20 @@ def test_fc_rep_reports_why() -> None:
     assert not isinstance(rep, RepFailure), rep
     headers, rows, _stderr, _wall = rep
     assert headers[0] == "time" and len(rows) == 101, (headers, len(rows))
+
+
+def test_exit_reason() -> None:
+    """A signal is a negative return code; no stand-in has to raise SIGSEGV,
+    which would leave a macOS crash report behind on every run."""
+    import signal
+
+    from _rep_failure import exit_reason
+
+    assert exit_reason(-signal.SIGSEGV) == "killed by SIGSEGV"
+    assert exit_reason(-signal.SIGABRT) == "killed by SIGABRT"
+    assert exit_reason(-200) == "killed by signal 200"
+    assert exit_reason(1) == "exit 1"
+    assert exit_reason(134) == "exit 134"
 
 
 def test_check_columns() -> None:
@@ -524,6 +601,51 @@ def test_full_unmatched_columns_fail() -> None:
     assert f"| {why} | FAIL |" in report, report
 
 
+def test_full_rows_off_the_time_grid_fail() -> None:
+    """Rows off the time grid are a failed rep.  Before the fix only t = 0
+    and t_end were matched to the reference; this model's time integral
+    still came out FAIL, but the run exited 0."""
+    rc, out, report = run_full(OFF_GRID_CORPUS)
+    assert "PASS: 0  FAIL: 1  TIMEOUT: 0  SKIP: 0" in out, out[-2000:]
+    assert rc == 1, (rc, out[-2000:])
+    assert "seed 42: exit 0 with a row at t=0.101 where the grid has t=0.1" in out, out[-2000:]
+
+
+def test_full_refuses_to_start_on_nothing_to_test() -> None:
+    """--reps 0 used to file the model as a TIMEOUT and a misspelled model
+    name as a SKIP, both with exit 0; a driver missing or named on PATH
+    exited 1 with the same message."""
+    needs_python_310("benchmark_full.py")
+    rc, out = run("benchmark_full.py", REPLAY, CORPUS_MODEL, "--reps", "0", "--no-verify-manifest")
+    assert rc == 2 and "--reps must be at least 1" in out, (rc, out[-2000:])
+    rc, out = run("benchmark_full.py", REPLAY, "A_plus_AA", "--no-verify-manifest")
+    assert rc == 2 and "A_plus_AA" in out and "not in" in out, (rc, out[-2000:])
+    missing = os.path.join(_SCRATCH, "no_such_driver")
+    rc, out = run("benchmark_full.py", missing, CORPUS_MODEL, "--no-verify-manifest")
+    assert rc == 2 and "no executable rm_driver" in out, (rc, out[-2000:])
+
+
+def test_full_driver_named_on_path_runs() -> None:
+    needs_python_310("benchmark_full.py")
+    bindir = os.path.join(_SCRATCH, "bin_full")
+    os.makedirs(bindir, exist_ok=True)
+    name = "rm_driver_on_path"
+    shutil.copy(CORPUS_REPLAY, os.path.join(bindir, name))
+    rc, out = run(
+        "benchmark_full.py",
+        name,
+        CORPUS_MODEL,
+        "--reps",
+        "2",
+        "--no-verify-manifest",
+        "--output",
+        os.path.join(_SCRATCH, "full_path.md"),
+        path=bindir,
+    )
+    assert "FAIL: 0  TIMEOUT: 0  SKIP: 0" in out, out[-2000:]
+    assert rc == 0, (rc, out[-2000:])
+
+
 def run_full(driver: str) -> tuple[int, str, str]:
     needs_python_310("benchmark_full.py")
     report = os.path.join(_SCRATCH, "full.md")
@@ -561,6 +683,8 @@ SHORT_OR_GARBLED = [
     (TRUNCATED, "exit 0 with 3 trajectory rows of 101"),
     (NAN, "exit 0 with nan in A_total at t=2"),
     (SHORT_ROW, "exit 0 with 6 values on the row at t=200, under 7 columns"),
+    (OFF_GRID, "exit 0 with a row at t=2.001 where the grid has t=2"),
+    (ALL_AT_END, "exit 0 with a row at t=200 where the grid has t=0"),
     (GARBAGE, "unparseable output"),
     (BAD_BYTES, "exit 134"),
     (os.path.join(_SCRATCH, "no_such_driver"), "could not run"),
@@ -641,6 +765,15 @@ def test_validate_unmatched_columns_fail() -> None:
     assert f"{CORPUS_MODEL}: {why}" in out, out[-2000:]
 
 
+def test_validate_rows_off_the_time_grid_fail() -> None:
+    """Before the fix: rows matched by time, so only t = 0 and t_end were
+    scored: PASS, exit 0."""
+    rc, out = run("benchmark_validate.py", OFF_GRID_CORPUS, CORPUS_MODEL)
+    assert "PASS: 0  FAIL: 1  SKIP: 0" in out, out[-2000:]
+    assert rc == 1, (rc, out[-2000:])
+    assert f"{CORPUS_MODEL}: seed 42: exit 0 with a row at t=0.101" in out, out[-2000:]
+
+
 def run_oracle(driver: str) -> tuple[int, str]:
     proc = subprocess.run(
         [
@@ -706,6 +839,8 @@ TESTS = [
     test_fc_truncated_trajectory_fails,
     test_fc_undecodable_stderr_fails_the_model_not_the_run,
     test_fc_nan_fails,
+    test_fc_rows_off_the_time_grid_fail,
+    test_fc_timed_out_rep_fails_the_model,
     test_fc_unmatched_columns_fail,
     test_fc_reps_below_1_exits_2,
     test_fc_driver_named_on_path_runs,
@@ -714,10 +849,14 @@ TESTS = [
     test_fc_no_models_exits_2,
     test_ci_step_fails_on_the_runner_exit_status,
     test_fc_rep_reports_why,
+    test_exit_reason,
     test_check_columns,
     test_fc_untested_models_fail_the_run,
     test_full_crash_is_a_fail_not_a_timeout,
     test_full_unmatched_columns_fail,
+    test_full_rows_off_the_time_grid_fail,
+    test_full_refuses_to_start_on_nothing_to_test,
+    test_full_driver_named_on_path_runs,
     test_full_rep_timeout_stays_a_timeout,
     test_full_rep_reports_why,
     test_basicmodels_crash_fails_the_run,
@@ -725,6 +864,7 @@ TESTS = [
     test_validate_rep_reports_why,
     test_validate_header_only_is_a_fail,
     test_validate_unmatched_columns_fail,
+    test_validate_rows_off_the_time_grid_fail,
     test_bng_oracle_replay_passes,
     test_bng_oracle_header_only_fails,
     test_bng_oracle_nan_fails,
