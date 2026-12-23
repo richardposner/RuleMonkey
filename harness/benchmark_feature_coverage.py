@@ -51,10 +51,10 @@ Exit status:
      has no column for a reference observable, or an RM rep crashed, exited
      nonzero, timed out, or printed anything but the n_steps + 1 evenly
      spaced rows from 0 to t_end it was asked for, in finite numbers -- or
-     went untested: ERROR (no XML) or NO_REF (no verdict reference).  Also 1
-     when none of the models named on the command line exists.
-  2  no rm_driver, --reps below 1, a tier or suite with no models, or the
-     reference tree does not match its MANIFEST.tsv
+     went untested: ERROR (no XML) or NO_REF (no verdict reference)
+  2  no rm_driver, --reps below 1, a model named on the command line that
+     is not in the suite, a tier or suite with no models, or the reference
+     tree does not match its MANIFEST.tsv
 """
 
 import argparse
@@ -1573,10 +1573,13 @@ def main():
     # Discover models
     all_models = discover_models()
     if args.models:
-        models = [m for m in args.models if m in all_models]
-        if not models:
-            print(f"No matching models found. Available: {', '.join(all_models[:10])}...")
-            sys.exit(1)
+        # A misspelled name used to be dropped without a word, so the run
+        # passed on the names that did match, or exited 1 if none did.
+        unknown = [m for m in args.models if m not in all_models]
+        if unknown:
+            print(f"ERROR: no model named {', '.join(unknown)} under {SUITE_DIR}", file=sys.stderr)
+            sys.exit(2)
+        models = list(args.models)
     elif args.tier != "all":
         tier_prefix = {
             "base": "ft_",

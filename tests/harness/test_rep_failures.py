@@ -347,6 +347,24 @@ def test_fc_reps_below_1_exits_2() -> None:
     assert "--reps must be at least 1" in out, out[-2000:]
 
 
+def test_fc_unknown_model_name_exits_2() -> None:
+    """A misspelled name used to be dropped without a word: with a valid
+    name beside it the run passed on that one, exit 0."""
+    rc, out = run(
+        "benchmark_feature_coverage.py",
+        REPLAY,
+        FC_MODEL,
+        "combo_addbond_conected",
+        "--reps",
+        "2",
+        "--no-verify-manifest",
+        "--output",
+        os.path.join(_SCRATCH, "fc_unknown.md"),
+    )
+    assert rc == 2, (rc, out[-2000:])
+    assert "no model named combo_addbond_conected" in out, out[-2000:]
+
+
 def test_fc_driver_named_on_path_runs() -> None:
     """RM_DRIVER may be a bare command name found on PATH, as subprocess
     runs it; the missing-driver check must not refuse it.  The stand-in is
@@ -843,6 +861,7 @@ TESTS = [
     test_fc_timed_out_rep_fails_the_model,
     test_fc_unmatched_columns_fail,
     test_fc_reps_below_1_exits_2,
+    test_fc_unknown_model_name_exits_2,
     test_fc_driver_named_on_path_runs,
     test_fc_missing_driver_exits_2,
     test_fc_missing_reference_fails_the_run,

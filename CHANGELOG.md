@@ -70,10 +70,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on the odd seeds gave PASS from the 5 even ones. Any failed rep now fails
   its model, with the seed, the signal or exit status and the tail of stderr
   in the console and the report. A model the run could not test (no XML,
-  `NO_REF`) makes it exit 1 too; a missing `rm_driver`, an empty tier or
-  `--reps` below 1 exits 2. The CI step had piped the runner into `tee`
-  under a shell without `pipefail`, so it never saw the exit status; it now
-  fails on it as well as on the FAIL count. `benchmark_full.py` (and
+  `NO_REF`) makes it exit 1 too; a missing `rm_driver`, a model name not
+  in the suite (it was dropped without a word), an empty tier or `--reps`
+  below 1 exits 2. The CI step had piped the runner into `tee` under a
+  shell without `pipefail`, so it never saw the exit status; it now fails
+  on it as well as on the FAIL count. `benchmark_full.py` (and
   `basicmodels.py` through it) and `benchmark_validate.py` had filed a
   crashed rep as a TIMEOUT and exited 0; a crash is now a FAIL and those
   runs exit 1 on any FAIL. `benchmark_full.py` exits 2 before it starts on
