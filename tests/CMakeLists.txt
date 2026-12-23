@@ -158,9 +158,17 @@ add_test(
 
 # Homodimer rate parity: small-N steady state of A+A<->AA must match the
 # chemical-master-equation analytic mean.  Pins down the same_components
-# branch in compute_propensity (deflated `(ab²−ab_sq)/2`) plus the
+# branch in compute_propensity (`(a·b − Σ count_a·count_b)·sf`) plus the
 # retry-until-distinct sampler against the CME — a regression in either
-# would shift the equilibrium population by O(1/N).
+# would shift the equilibrium population by O(1/N).  The same against the
+# CME for same-site rules whose two patterns differ (issue #215), where
+# BNG2's symmetry factor 1 makes every ordered pair a reaction, and for a
+# molecule holding a site for each pattern, which must not pair with itself.
+# Two arms run whole complexes to an analytic mean: one whose two reactants
+# are both counted on the first molecule of each complex, though they bind
+# on different ones, and one whose bond is made inside a reactant with a
+# same-type pure-context partner, which the loader keeps off the same-site
+# path.
 add_executable(homodimer_rate_test cpp/homodimer_rate_test.cpp)
 target_link_libraries(homodimer_rate_test PRIVATE rulemonkey)
 
@@ -168,6 +176,7 @@ add_test(
     NAME homodimer_rate_test
     COMMAND homodimer_rate_test
         ${_rulemonkey_test_dir}/reference/nfsim/xml/A_plus_A.xml
+        ${_rulemonkey_test_dir}/cpp/same_site_asym_model.xml
 )
 
 # DOR1 rate parity (issue #34): a bimolecular rule with ONE tagged reactant

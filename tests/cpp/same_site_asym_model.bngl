@@ -1,0 +1,85 @@
+# Fixture for homodimer_rate_test's same-site arms (issue #215): two
+# reactant patterns of one type that bind one site name but are not the same
+# pattern.  BNG2 writes symmetry_factor 1 for both binding rules, so every
+# ordered pair of distinct molecules is one reaction.
+#
+#   A   `A(a,b~P) + A(a)` on A(b~P) only: every free A matches both patterns,
+#       so n free A bind at kp*n*(n-1).  Unbinding is the symmetric
+#       `A(a!1).A(a!1) -> A(a) + A(a)` (factor 0.5), km per dimer.
+#   R   A repeated binding site, `R(r~X,r~Y) + R(r~X,r~Y)` binding one R's
+#       r~X to the other's r~Y: on one R the r~X site matches reactant 1 only
+#       and the r~Y site reactant 2 only, so the molecule pairs with itself
+#       in the product of the two counts, n*n, though it never binds itself.
+#       n free R bind at kp*n*(n-1).  Unbinding is km per dimer.
+#   S   `S(r,r) + S(r~Y,r)` on S(r~X,r~Y): either site can bind for
+#       reactant 1 and only r~Y for reactant 2, so a molecule has two
+#       matches of the one and one of the other and pairs with itself
+#       twice, though it never binds itself.  Each ordered
+#       pair of free S has two reactions, so n free S bind at
+#       2*kpS*n*(n-1) = kp*n*(n-1) with kpS = kp/2.  Unbinding is the
+#       symmetric `S(r!1).S(r!1) -> S(r) + S(r)`, km per dimer.
+#
+#   T   `T(a,b~P) + T(b~P,c!1).T(a,c!1)` on a four-T complex whose first T
+#       holds the only b~P: each complex has one match of each reactant,
+#       both on its first T, and binding two complexes turns both b~U.  Two
+#       complexes therefore bind at 2*kT and then stop; one never binds.
+#   V   `V(a).V(a) + V(b~P)` on V.W.V complexes, each V with two b~P sites:
+#       the bond is made inside reactant 1, and reactant 2 is pure context
+#       of the same type, so this is not a same-site rule; it prices by
+#       a*b*sf.  BNG2 writes symmetry_factor 0.5.  Each complex has two
+#       matches of reactant 1, and reactant 2, pure context, counts once
+#       per complex whatever its b~P sites (BNG2's network: one reaction at
+#       kV per ordered pair of complexes).  So a complex binds at kV per
+#       other complex, and one complex never binds.
+#
+# A, R and S reach a stationary distribution over the number of dimers d,
+# pi(d+1)/pi(d) = kp*n*(n-1) / (km*(d+1)) with n = total - 2d.
+begin model
+begin parameters
+  A_tot  8
+  R_tot  8
+  S_tot  8
+  kp     0.25
+  kpS    kp/2
+  T_tot  2
+  kT     0.5
+  km     0.5
+  V_tot  2
+  kV     1
+end parameters
+begin molecule types
+  A(a,b~P~U)
+  R(r~X~Y,r~X~Y)
+  S(r~X~Y,r~X~Y)
+  T(a,b~P~U,c,c)
+  V(a,l,b~P~U,b~P~U)
+  W(x,y)
+end molecule types
+begin seed species
+  A(a,b~P)    A_tot
+  R(r~X,r~Y)  R_tot
+  S(r~X,r~Y)  S_tot
+  T(a,b~P,c!1,c!2).T(a,b~U,c!1,c).T(a!3,b~U,c!2,c).T(a!3,b~U,c,c)  T_tot
+  V(a,l!1,b~P,b~P).W(x!1,y!2).V(a,l!2,b~P,b~P)  V_tot
+end seed species
+begin observables
+  Molecules Abound A(a!+)
+  Molecules Rbound R(r!+)
+  Molecules Sbound S(r!+)
+  Molecules TP     T(b~P)
+  Molecules Vbound V(a!+)
+end observables
+begin reaction rules
+  BindA:   A(a,b~P) + A(a) -> A(a!1,b~P).A(a!1)  kp
+  UnbindA: A(a!1).A(a!1) -> A(a) + A(a)  km
+  BindR:   R(r~X,r~Y) + R(r~X,r~Y) -> R(r~X!1,r~Y).R(r~X,r~Y!1)  kp
+  UnbindR: R(r~X!1).R(r~Y!1) -> R(r~X) + R(r~Y)  km
+  BindS:   S(r,r) + S(r~Y,r) -> S(r!1,r).S(r~Y!1,r)  kpS
+  UnbindS: S(r!1).S(r!1) -> S(r) + S(r)  km
+  BindT:   T(a,b~P) + T(b~P,c!1).T(a,c!1) -> T(a!2,b~U).T(b~U,c!1).T(a!2,c!1)  kT
+  BindV:   V(a).V(a) + V(b~P) -> V(a!3).V(a!3) + V(b~P)  kV
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions
