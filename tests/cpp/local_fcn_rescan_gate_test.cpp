@@ -37,10 +37,9 @@
 // force the rescan — is pinned twice over: analytically by
 // local_fcn_global_obs_test's mixed-scope arm (Boff 56.5 live against 27.1
 // frozen), and here by the add_molecules arm below, which moves `Vol`
-// from outside the event loop entirely.  That last one is the case the
-// value cache is most exposed to: no rule sees V as a reactant, so
-// add_molecules' targeted rescan does not touch RA, and the gate is the
-// only thing that can notice the population changed under it.
+// from outside the event loop entirely.  No rule sees V as a reactant, so
+// add_molecules has to pick RA out for that reason alone, which it did not
+// before issue #239: the gate then noticed only at the next event.
 
 #include "rulemonkey/simulator.hpp"
 
@@ -157,15 +156,15 @@ void test_cost_matches_folded_twin(const std::string& bare_xml, const std::strin
 }
 
 // ---------------------------------------------------------------------------
-// 3. The gate still fires when the global moves — including when it moves
-//    from outside the event loop, which is where the value cache is the
-//    only thing watching.
+// 3. The rates still follow the global when it moves from outside the event
+//    loop.
 // ---------------------------------------------------------------------------
 void test_add_molecules_moves_the_global(const std::string& bare_xml) {
   // Phase 1 runs at kf*Vol = 2e-4*50 = 0.01 per reactive molecule; adding
   // 50 more V doubles it to 0.02 for phase 2.  No rule has V as a
-  // reactant, so add_molecules' own targeted rescan does not reach RA:
-  // only the gate noticing `Vol` moved can pick this up.
+  // reactant, so nothing but RA reading `Vol` marks it for a rescan.
+  // session_local_rate_test covers the cases where the next event is too
+  // late to notice.
   constexpr double kSplit = 50.0;
   double const reactive_at_split = 20000.0 * std::exp(-0.01 * kSplit);
   double const live = 2000.0 + (reactive_at_split * std::exp(-0.02 * kSplit));
@@ -194,8 +193,7 @@ void test_add_molecules_moves_the_global(const std::string& bare_xml) {
   // The two predictions are ~2900 apart on a pool whose sampling spread is
   // under 100, so a midpoint split is decisive without pinning a variance.
   check(aoff < 0.5 * (live + frozen),
-        "the doubled rate reached every instance — the rescan fired on the "
-        "event after the observable moved");
+        "the doubled rate reached every instance after the observable moved");
 }
 
 } // namespace

@@ -3449,7 +3449,11 @@ struct Engine::Impl {
     bool always_dirty = false;  // reads `time`, or a dependency §8b could not name
     std::vector<int> obs_slots; // observable slots read at system scope
     std::vector<double> last;   // their values at the last rescan
-    bool primed = false;        // false until that first rescan has happened
+    // False until the event loop's first rescan.  A rescan outside it does
+    // not update `last`, so a call that changes the pool between runs has to
+    // clear this: otherwise an event that brings the values back to `last`
+    // keeps the rates of the values in between (issue #239).
+    bool primed = false;
   };
   std::vector<GlobalDepWatch> global_dep_local_rules;
   // Rules whose propensity can move with the clock alone (issue #86; see
@@ -4778,7 +4782,11 @@ struct Engine::Impl {
   // and these are rare paused-session calls, so a full recompute is
   // both correct and simple.
   void resync_all_after_structural_change() {
-    compute_observables();
+    // The tracker comes before the rules, as in Engine::initialize: a rescan
+    // reads local rates off obs_mol_contrib, where a molecule in a reused
+    // slot still has the deleted molecule's entry (issue #238).
+    init_incremental_observables();
+    compute_observables(/*skip_tracked=*/use_incremental_obs);
     // A species added through the API can put a type into a complex for the
     // first time, which can move a whole-species delete onto the
     // per-complex count; rebuilding the rule states rescans them all too.
@@ -4789,9 +4797,10 @@ struct Engine::Impl {
     } else {
       for (int ri = 0; ri < static_cast<int>(model.rules.size()); ++ri)
         rescan_all_molecules_for_rule(ri);
+      for (auto& w : global_dep_local_rules)
+        w.primed = false;
     }
     recompute_total_propensity();
-    init_incremental_observables();
     // Every pure-context tally was just rebuilt from the live pool, so the
     // moves this mutation logged have nothing left to say.  Draining them at
     // the next event would be harmless (percx_sync is idempotent) but would
@@ -13320,9 +13329,14 @@ void Engine::add_molecules(const std::string& type_name, int count) {
   for (int i = 0; i < count; ++i)
     impl_->pool.add_molecule(ti);
 
-  // Refresh observables first so dynamic-rate rules see the post-add state
-  // when their propensities are recomputed below.
-  impl_->compute_observables();
+  // Refresh the observables first, so the rules rescanned below see the
+  // post-add state.  Global rates read obs_values.  Local rates read the
+  // tracker's per-molecule table, where a molecule in a reused slot still has
+  // the deleted molecule's entry (issue #238), and the per-event updates
+  // apply their deltas to the same tables, so those need the new molecules
+  // too.
+  impl_->init_incremental_observables();
+  impl_->compute_observables(/*skip_tracked=*/impl_->use_incremental_obs);
 
   // Targeted rescan: only rules whose propensities can actually change.
   //   1. type_to_rules[ti]:        rules whose seed reactant pattern walks
@@ -13332,6 +13346,9 @@ void Engine::add_molecules(const std::string& type_name, int count) {
   //                                may have shifted.
   //   3. dynamic_synthesis_rules:  zero-reactant rules with dynamic rates;
   //                                same rationale.
+  //   4. global_dep_local_rules:   rules with a local rate that also reads
+  //                                a global, which moves every instance's
+  //                                rate (issue #239).
   // Other rules' a_total is unaffected by adding free, unbound molecules
   // of type ti — their reactant patterns either don't reference ti, or
   // reference it only as a non-seed bonded position (which a free ti
@@ -13346,6 +13363,10 @@ void Engine::add_molecules(const std::string& type_name, int count) {
     needed[ri] = 1;
   for (int const ri : impl.dynamic_synthesis_rules)
     needed[ri] = 1;
+  for (auto& w : impl_->global_dep_local_rules) {
+    needed[w.rule_index] = 1;
+    w.primed = false;
+  }
   for (int ri = 0; ri < static_cast<int>(impl.model.rules.size()); ++ri) {
     if (needed[ri])
       impl_->rescan_all_molecules_for_rule(ri);
@@ -13356,15 +13377,6 @@ void Engine::add_molecules(const std::string& type_name, int count) {
   // credited deltas already, but a fresh sum is cheap and avoids drift on
   // long sequences of add_molecules calls).
   impl_->recompute_total_propensity();
-
-  // Re-seed the incremental observable tracker.  Without this, the
-  // kSpeciesIncrObs delta-update path keeps applying offsets relative
-  // to its pre-add baseline and Species observable counts drift on
-  // every subsequent SSA event (the post-add full compute_observables
-  // above gives the right value at this instant, but the tracker's
-  // dirty-cx / per-mol contribution caches don't know about the
-  // new molecules).
-  impl_->init_incremental_observables();
 }
 
 void Engine::save_state(const std::string& path) const { impl_->save_state_to(path); }
