@@ -9055,7 +9055,18 @@ struct Engine::Impl {
 
   // --- Incremental update after reaction firing ---
 
-  void incremental_update(const std::unordered_set<int>& affected_mols) {
+  // A molecule an event deleted, and the type it had.  The type is kept
+  // because a later step of the same event can give the slot to a molecule
+  // of another type, and pool.molecule(mid).type_index is then the new one.
+  struct DeletedMolecule {
+    int mid;
+    int type_index;
+  };
+
+  // `affected_mols` holds every molecule whose rows the event may have moved,
+  // the ones it deleted included; `deleted` gives those with their types.
+  void incremental_update(const std::unordered_set<int>& affected_mols,
+                          const std::vector<DeletedMolecule>& deleted) {
     // Pure-context per-complex tallies first (issue #33).  fire_rule may have
     // merged or split complexes, which moves molecules the affected-molecule
     // BFS below never visits — a molecule at the far end of a polymer keeps
@@ -9138,16 +9149,22 @@ struct Engine::Impl {
     // Collect unique types from affected molecules, then mark relevant rules
     {
       std::vector<char> type_seen(n_types, 0);
-      for (int const mid : affected_mols) {
-        if (mid >= 0 && mid < pool.molecule_count()) {
-          int const t = pool.molecule(mid).type_index;
-          if (t >= 0 && t < n_types && !type_seen[t]) {
-            type_seen[t] = 1;
-            for (int const ri : type_to_rules[t])
-              rule_needed_buf[ri] = 1;
-          }
+      auto const mark_type = [&](int t) {
+        if (t >= 0 && t < n_types && !type_seen[t]) {
+          type_seen[t] = 1;
+          for (int const ri : type_to_rules[t])
+            rule_needed_buf[ri] = 1;
         }
+      };
+      for (int const mid : affected_mols) {
+        if (mid >= 0 && mid < pool.molecule_count())
+          mark_type(pool.molecule(mid).type_index);
       }
+      // A deleted molecule's slot can already hold one of another type.  The
+      // loop above then marks the new type only, and the rules over the old
+      // one would go on counting a molecule that is gone.
+      for (auto const& d : deleted)
+        mark_type(d.type_index);
 
       // For local-rate rules, also check expanded neighbor types
       if (have_local_rules_) {
@@ -11416,14 +11433,15 @@ struct Engine::Impl {
   // tables and no contribution in any tracked observable.  A slot a later
   // operation of the same event gave to a new molecule is that molecule's
   // row now, and is skipped.
-  void audit_deleted_rows(const std::vector<int>& deleted, int rule_idx) const {
+  void audit_deleted_rows(const std::vector<DeletedMolecule>& deleted, int rule_idx) const {
     auto fail = [&](int mid, const char* what, int index, double value) {
       std::fprintf(stderr,
                    "[deleted_row_selfcheck] rule %d deleted mol %d but %s %d still holds %g\n",
                    rule_idx, mid, what, index, value);
       std::abort();
     };
-    for (int const mid : deleted) {
+    for (auto const& d : deleted) {
+      int const mid = d.mid;
       if (mid < 0 || mid >= pool.molecule_count() || pool.molecule(mid).active)
         continue;
       for (int ri = 0; ri < static_cast<int>(rule_states.size()); ++ri) {
@@ -11840,14 +11858,15 @@ struct Engine::Impl {
     // molecule deleted out of a complex takes with it: whenever a complex's
     // membership may have changed.
     bool bond_changed;
-    // The molecules the event deleted, for the kDeletedRowSelfCheck audit.
-    std::vector<int> deleted;
+    // The molecules the event deleted.  incremental_update visits the rules
+    // over their types, and the kDeletedRowSelfCheck audit reads them.
+    std::vector<DeletedMolecule> deleted;
   };
 
   FireResult fire_rule(int rule_idx, const ReactionMatch& match) {
     auto& rule = model.rules[rule_idx];
     std::unordered_set<int> affected;
-    std::vector<int> deleted_mols; // track deletions for count bookkeeping
+    std::vector<DeletedMolecule> deleted_mols; // track deletions for count bookkeeping
     bool bond_changed = false;
 
     // Profile sampling: every Kth call is timed at sub-phase resolution.
@@ -12072,7 +12091,7 @@ struct Engine::Impl {
           int const cx = pool.complex_of(mid);
           auto members = pool.molecules_in_complex(cx); // copy
           for (int const m : members) {
-            deleted_mols.push_back(m);
+            deleted_mols.push_back({m, pool.molecule(m).type_index});
             affected.erase(m);
             pool.delete_molecule(m);
           }
@@ -12092,7 +12111,7 @@ struct Engine::Impl {
               bond_changed = true;
             }
           }
-          deleted_mols.push_back(mid);
+          deleted_mols.push_back({mid, mol.type_index});
           affected.erase(mid);
           pool.delete_molecule(mid);
         }
@@ -12132,9 +12151,9 @@ struct Engine::Impl {
 
     // Re-include deleted molecules so incremental_update can zero out their
     // stale embedding counts from rule state totals (a_total, b_total, etc.)
-    for (int const mid : deleted_mols)
-      if (mid >= 0 && mid < pool.molecule_count())
-        affected.insert(mid);
+    for (auto const& d : deleted_mols)
+      if (d.mid >= 0 && d.mid < pool.molecule_count())
+        affected.insert(d.mid);
 
     std::chrono::steady_clock::time_point prof_t_bfs_start;
     if constexpr (kFireRuleProfile) {
@@ -12276,7 +12295,13 @@ struct Engine::Impl {
   // (here) or mark_mol (fire_rule AddMolecule op), so stale bits cannot
   // leak into a future event.  Fixed v1 matches only singletons, so there
   // are also no neighbors to mark.
-  void replenish_fixed_species(std::unordered_set<int>& affected, std::vector<int>& deleted) {
+  //
+  // An added molecule can take a slot freed earlier in the event, by the
+  // rule or by the clamp on another Fixed species, and be of another type
+  // than the molecule that left.  `deleted` carries the type that left, so
+  // that the rules over it drop the slot's old row.
+  void replenish_fixed_species(std::unordered_set<int>& affected,
+                               std::vector<DeletedMolecule>& deleted) {
     if (model.fixed_species.empty())
       return;
 
@@ -12342,7 +12367,7 @@ struct Engine::Impl {
           int const mid = matching[k];
           pool.delete_molecule(mid);
           affected.insert(mid);
-          deleted.push_back(mid);
+          deleted.push_back({mid, fs.mol_type_idx});
         }
       }
     }
@@ -13169,7 +13194,7 @@ struct Engine::Impl {
       }
 
       // Incremental update (recomputes propensities using fresh observables)
-      incremental_update(affected);
+      incremental_update(affected, fire_result.deleted);
       auto t4 = std::chrono::steady_clock::now();
       if constexpr (kDeletedRowSelfCheck)
         audit_deleted_rows(fire_result.deleted, selected);

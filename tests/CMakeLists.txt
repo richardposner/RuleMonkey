@@ -929,6 +929,22 @@ add_test(
             ${_rulemonkey_test_dir}/cpp/fixed_species_inferred_types_model.xml
 )
 
+# An event that deletes a molecule of one type and gives its slot to one of
+# another left the rules over the deleted type counting it, since the event's
+# update picked its rules by the type of the molecule now in the slot.  The
+# Fixed-species clamp does this, after a rule that deletes or on its own, and
+# so does a rule whose XML lists its Delete before its Add.  Checks each
+# against closed forms within four standard errors.
+add_executable(slot_reuse_test cpp/slot_reuse_test.cpp)
+target_link_libraries(slot_reuse_test PRIVATE rulemonkey)
+
+add_test(
+    NAME slot_reuse_test
+    COMMAND slot_reuse_test ${_rulemonkey_test_dir}/cpp/slot_reuse_model.xml
+            ${_rulemonkey_test_dir}/cpp/fixed_species_identity_model.xml
+            ${_rulemonkey_test_dir}/cpp/slot_reuse_delete_first_model.xml
+)
+
 # A pattern component's name resolves to a component of its molecule type
 # at load, stripping trailing digits only when the type has no component of
 # the exact name; the rule and observable matcher then stripped them again
