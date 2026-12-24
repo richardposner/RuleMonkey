@@ -1,0 +1,32 @@
+# The only rule's rate law reads a Species observable whose relation a
+# count of zero satisfies (issue #218).  There is no R, so NoR is every
+# complex: the 10 L and each Z made so far.  10 + Z is then a pure-birth
+# process at kz per complex, and the first Z is made at rate kz*10 = 1 from
+# t=0 -- on the value the incremental tracker seeds at session build, since
+# no event has yet settled it.
+begin model
+begin parameters
+  kz 0.1
+end parameters
+begin molecule types
+  L(r)
+  R(l)
+  Z()
+end molecule types
+begin seed species
+  L(r) 10
+end seed species
+begin observables
+  Species   NoR R()<1
+  Molecules Z_n Z()
+end observables
+begin functions
+  fz() = kz*NoR
+end functions
+begin reaction rules
+  MZ: 0 -> Z() fz()
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

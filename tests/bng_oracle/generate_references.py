@@ -107,6 +107,8 @@ MODELS = {
     "observable_match_once": {"kind": "ode", "t_end": 100, "n_steps": 2},
     "local_two_tags": {"kind": "ode", "t_end": 2, "n_steps": 2},
     "local_two_tags_bare": {"kind": "ode", "t_end": 2, "n_steps": 2},
+    "species_zero_count": {"kind": "ode", "t_end": 100, "n_steps": 2},
+    "species_zero_bind": {"kind": "ssa", "t_end": 4, "n_steps": 4, "reps": 1000},
     "same_site_binding": {"kind": "ode", "t_end": 1, "n_steps": 2},
     "context_dot_joined": {"kind": "ode", "t_end": 20, "n_steps": 2},
     "context_dot_joined_b": {"kind": "ode", "t_end": 20, "n_steps": 2},

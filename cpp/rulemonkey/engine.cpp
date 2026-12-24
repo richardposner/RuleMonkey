@@ -3691,9 +3691,20 @@ struct Engine::Impl {
   // the patterns into one tally per complex would collapse those two into
   // one, and would also have to invent a rule for composing two patterns'
   // quantity relations — `species_quantity_passes` is defined per pattern.
+  //
+  // Both maps hold only the complexes a pattern matches.  A pattern whose
+  // relation a count of zero satisfies (`R()<1`, issue #218) passes on
+  // every other complex too, so its term in the observable is its passing
+  // matched complexes plus the pool's complexes it does not match:
+  // `pool.complexes().size() - obs_cx_match_count[oi][pi].size()`.
+  // `obs_species_matched_value[oi]` is the first part summed over the
+  // patterns, and `obs_species_pat_zero[oi][pi]` marks the patterns that
+  // add the second; species_tracked_value() puts the two together.
   std::vector<std::vector<std::unordered_map<int, int>>> obs_cx_match_count;
   std::vector<std::vector<std::unordered_map<int, char>>> obs_cx_passed;
   std::vector<std::unordered_set<int>> obs_dirty_cx;
+  std::vector<double> obs_species_matched_value;
+  std::vector<std::vector<char>> obs_species_pat_zero;
 
   // Per Species-tracked obs: per-pattern per-molecule contribution,
   // indexed [oi][pi][mid].  The Molecules path sums a molecule's
@@ -7379,14 +7390,15 @@ struct Engine::Impl {
   }
 
   // Apply a Species pattern's quantity predicate to a complex-wide
-  // match count.  Mirrors the full-walk logic at evaluate_observable:
-  // an empty or zero-count complex never passes, and an unconstrained
-  // pattern passes whenever match_count > 0.
+  // match count, as BNG2's Observable::match does for every species: a
+  // pattern with no relation passes where it matches, and one with a
+  // relation passes where the count satisfies it -- a count of zero
+  // included (issue #218).  So `R()<1`, `R()<=1`, `R()==0` and `R()>=0`
+  // pass on a complex the pattern does not match at all, one holding no
+  // R among them.
   static bool species_quantity_passes(const Pattern& pat, int match_count) {
-    if (match_count <= 0)
-      return false;
     if (pat.relation.empty() || pat.quantity < 0)
-      return true;
+      return match_count > 0;
     if (pat.relation == "==")
       return match_count == pat.quantity;
     if (pat.relation == ">=")
@@ -7398,6 +7410,14 @@ struct Engine::Impl {
     if (pat.relation == "<")
       return match_count < pat.quantity;
     return false;
+  }
+
+  // Whether a Species pattern passes on a complex it does not match.  Such
+  // a pattern counts complexes no walk here visits -- every walk starts from
+  // molecules of the pattern's first type -- so each count adds the
+  // complexes it did not visit, from the pool's complex count.
+  static bool species_quantity_admits_zero(const Pattern& pat) {
+    return species_quantity_passes(pat, 0);
   }
 
   // Initialize incremental observable tracking.  Every observable that
@@ -7423,6 +7443,9 @@ struct Engine::Impl {
     obs_cx_passed.resize(n_obs);
     obs_dirty_cx.clear();
     obs_dirty_cx.resize(n_obs);
+    obs_species_matched_value.assign(n_obs, 0.0);
+    obs_species_pat_zero.clear();
+    obs_species_pat_zero.resize(n_obs);
     obs_species_pat_contrib.clear();
     obs_species_pat_contrib.resize(n_obs);
     species_mid_prev_cx.clear();
@@ -7660,9 +7683,11 @@ struct Engine::Impl {
         int const n_pat = static_cast<int>(obs.patterns.size());
         obs_cx_match_count[oi].resize(n_pat);
         obs_cx_passed[oi].resize(n_pat);
+        obs_species_pat_zero[oi].assign(n_pat, 0);
         for (int pi = 0; pi < n_pat; ++pi) {
           auto& pat = obs.patterns[pi];
           auto& pm = pat.molecules[0];
+          obs_species_pat_zero[oi][pi] = species_quantity_admits_zero(pat) ? 1 : 0;
           auto& mc_map = obs_cx_match_count[oi][pi];
           auto& pass_map = obs_cx_passed[oi][pi];
           auto& contribs = obs_species_pat_contrib[oi][pi];
@@ -7693,9 +7718,10 @@ struct Engine::Impl {
               total += static_cast<int>(contribs[m]);
             }
             // A complex the pattern does not match leaves no entry at
-            // all: `species_quantity_passes` refuses a zero count for
-            // every relation, so an absent entry and a stored zero mean
-            // the same thing, and the flush erases such entries anyway.
+            // all, whether or not its relation passes on a count of zero:
+            // the maps hold the matched complexes only, and the unmatched
+            // ones are counted from the pool's complex count instead (see
+            // obs_species_pat_zero).  The flush erases such entries too.
             if (total == 0)
               continue;
             mc_map[cx] = total;
@@ -7719,6 +7745,23 @@ struct Engine::Impl {
     seed_tracked_obs_values();
   }
 
+  // A Species-tracked observable's value out of the tracker's tables: the
+  // (pattern, matched complex) pairs that pass, plus, for each pattern
+  // whose relation a count of zero satisfies, every complex the pattern
+  // does not match (issue #218).  The maps hold only matched complexes,
+  // and the flush retires a complex from them as soon as it dies or stops
+  // matching, so after a flush their size is the number of live complexes
+  // the pattern matches.
+  double species_tracked_value(int oi) const {
+    double value = obs_species_matched_value[oi];
+    auto const n_cx = static_cast<double>(pool.complexes().size());
+    auto const& zero = obs_species_pat_zero[oi];
+    for (size_t pi = 0; pi < zero.size(); ++pi)
+      if (zero[pi] != 0)
+        value += n_cx - static_cast<double>(obs_cx_match_count[oi][pi].size());
+    return value;
+  }
+
   // Settle obs_values for the tracked observables out of the tables
   // init_incremental_observables has just built, so Engine::initialize
   // does not have to full-walk them a second time.  The tables already
@@ -7740,11 +7783,16 @@ struct Engine::Impl {
       if (incr_obs_is_species[oi] != 0) {
         // Species: one per (pattern, complex) whose match count passed
         // that pattern's quantity predicate — the full walk's own sum,
-        // which counts a complex once for each pattern it satisfies.
+        // which counts a complex once for each pattern it satisfies —
+        // plus, for a pattern that passes on a count of zero, the
+        // complexes it does not match.
+        double matched = 0.0;
         for (const auto& pass_map : obs_cx_passed[oi])
           for (const auto& kv : pass_map)
             if (kv.second != 0)
-              value += 1.0;
+              matched += 1.0;
+        obs_species_matched_value[oi] = matched;
+        value = species_tracked_value(oi);
       } else {
         // Molecules: the straight sum over per-molecule contribs, which
         // is what the full walk accumulates, pattern by pattern.
@@ -8106,14 +8154,17 @@ struct Engine::Impl {
             if (m >= 0 && m < static_cast<int>(contribs.size()))
               total += static_cast<int>(contribs[m]);
           }
-          bool const new_pass = species_quantity_passes(pat, total);
+          // The maps hold matched complexes only; an unmatched one, if its
+          // relation passes on zero, is counted by species_tracked_value.
+          bool const new_pass = total > 0 && species_quantity_passes(pat, total);
           auto pit = pass_map.find(cx);
           bool const old_pass = (pit != pass_map.end()) && (pit->second != 0);
           if (new_pass != old_pass) {
-            obs_values[oi] += (new_pass ? 1.0 : -1.0);
+            obs_species_matched_value[oi] += (new_pass ? 1.0 : -1.0);
           }
-          if (total == 0 && !new_pass) {
-            // Dead or empty cx: drop both maps to bound memory.
+          if (total == 0) {
+            // Dead, empty or unmatched cx: drop both maps, which also keeps
+            // their size the number of complexes the pattern matches.
             mc_map.erase(cx);
             pass_map.erase(cx);
           } else {
@@ -8123,6 +8174,10 @@ struct Engine::Impl {
         }
       }
       obs_dirty_cx[oi].clear();
+      // Settled from the tables rather than moved by the deltas above: the
+      // zero-match term follows the pool's complex count, which an event
+      // that makes, deletes, joins or splits complexes moves as well.
+      obs_values[oi] = species_tracked_value(oi);
     }
 
     if constexpr (kObsIncrProfile) {
@@ -8176,7 +8231,7 @@ struct Engine::Impl {
           if (rap_po)
             rap_po->species_branch_calls++;
         }
-        // Species: count complexes containing a match.
+        // Species: count complexes on which the pattern passes.
         //
         // Dedupe by stamping the molecules of each complex already
         // visited, not by inserting its complex id into a set.  The set
@@ -8189,6 +8244,7 @@ struct Engine::Impl {
         ++obs_walk_cx_gen;
         if (obs_walk_cx_stamp.size() < static_cast<size_t>(pool.molecule_count()))
           obs_walk_cx_stamp.resize(pool.molecule_count(), 0);
+        double n_cx_visited = 0;
         for (int const mid : pool.molecules_of_type(pm.type_index)) {
           if (!pool.molecule(mid).active)
             continue;
@@ -8247,26 +8303,15 @@ struct Engine::Impl {
             }
           }
 
-          if (match_count > 0) {
-            // Apply quantity constraint if present
-            if (!pat.relation.empty() && pat.quantity >= 0) {
-              bool passes = false;
-              if (pat.relation == "==")
-                passes = (match_count == pat.quantity);
-              else if (pat.relation == ">=")
-                passes = (match_count >= pat.quantity);
-              else if (pat.relation == "<=")
-                passes = (match_count <= pat.quantity);
-              else if (pat.relation == ">")
-                passes = (match_count > pat.quantity);
-              else if (pat.relation == "<")
-                passes = (match_count < pat.quantity);
-              if (!passes)
-                continue;
-            }
+          ++n_cx_visited;
+          if (species_quantity_passes(pat, match_count))
             total += 1;
-          }
         }
+        // A relation a count of zero satisfies (`R()<1`) passes on every
+        // complex the walk never reached too: those hold no molecule of
+        // the pattern's first type, so no match (issue #218).
+        if (species_quantity_admits_zero(pat))
+          total += static_cast<double>(pool.complexes().size()) - n_cx_visited;
       }
     }
     return total;
@@ -8287,7 +8332,8 @@ struct Engine::Impl {
   // Each pattern counts as BNG2's `Observable::evaluate` counts it (issue
   // #165): a plain Molecules pattern adds its matches, while a Species
   // pattern, or a `{MatchOnce}` one, adds 1 where it matches (a Species
-  // pattern's quantity relation applied to those matches).  On one
+  // pattern's quantity relation applied to those matches, none at all
+  // included: `R()<1` adds 1 where there is no R, issue #218).  On one
   // molecule the matches are those whose first pattern molecule is
   // mol_id, as BNG2's `match($sg, 0, $mol_idx)`; complex-wide they are the
   // complex's.
@@ -8310,9 +8356,10 @@ struct Engine::Impl {
           matches += multi ? count_multi_molecule_embeddings(pool, mid, pat, model)
                            : count_embeddings_single(pool, mid, pm, model);
         }
-      } else {
-        if (pool.molecule(mol_id).type_index != pm.type_index)
-          continue;
+      } else if (pool.molecule(mol_id).type_index == pm.type_index) {
+        // A molecule of another type roots no match: 0, which a Species
+        // relation like `R()<1` still passes on, as BNG2's
+        // `match($sg, 0, $mol_idx)` does (issue #218).
         ++width;
         matches = multi ? count_multi_molecule_embeddings(pool, mol_id, pat, model)
                         : count_embeddings_single(pool, mol_id, pm, model);

@@ -371,6 +371,28 @@ add_test(
         ${_rulemonkey_test_dir}/cpp/dynamic_rate_species_cx_model.xml
 )
 
+# Species observables whose quantity relation a count of zero satisfies
+# (issue #218): `R()<1`, `R()<=1`, `R()==0`.  BNG2 counts every species the
+# relation passes on, including those with no match at all.  Exact counts on
+# the issue's static model, at session build and after each session-API change
+# to the pool, and exact equalities along trajectories of the two BNG2-oracle
+# models between observables counted by the sample-time walk, by the tracker
+# at sample time and by the tracker after every event.  Also the rate the
+# tracker seeds at session build, read by the only rule that can fire at
+# t=0, and the load-time refusal of a relation BNGL cannot write.
+add_executable(species_zero_count_test cpp/species_zero_count_test.cpp)
+target_link_libraries(species_zero_count_test PRIVATE rulemonkey)
+
+add_test(
+    NAME species_zero_count_test
+    COMMAND species_zero_count_test
+        ${_rulemonkey_test_dir}/cpp/species_zero_static_model.xml
+        ${_rulemonkey_test_dir}/cpp/species_zero_seed_model.xml
+        ${_rulemonkey_test_dir}/bng_oracle/xml/species_zero_bind.xml
+        ${_rulemonkey_test_dir}/bng_oracle/xml/species_zero_count.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/species_zero_count_state.txt
+)
+
 # The multi-pattern half of the same defect (issue #81).  #80 admitted a
 # Species observable to the tracker only when it declared exactly one
 # pattern, so a multi-pattern one kept the per-event O(pool) walk.  Lifting

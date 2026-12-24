@@ -50,6 +50,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A Species observable whose quantity relation a count of zero satisfies
+  counts the complexes it does not match (issue #218).** BNG2 applies the
+  relation of `Species NoR R()<1` (or `R()<=1`, `R()<2`, `R()==0`,
+  `R()>=0`) to every species, so a species with no R counts. RuleMonkey
+  counted only complexes the pattern matched, with no warning: on 100 L and
+  100 R binding, `NoR R()<1` read 0 for BNG2's 100 at t = 0, and
+  `AtMost1R R()<=1` 100 for 200; on the issue's static pool `R()<2` read
+  50 for 55. A rate law reading such an observable ran slow, or never
+  fired. The sample-time walk, the incremental tracker and a local function
+  read through a complex tag now apply the relation to a count of zero, and
+  the first two add the complexes they never visit (those with no molecule
+  of the pattern's type) from the pool's complex count; the tracker's value
+  at session build, which sets the first propensities, includes them too. A
+  local function read through a molecule tag counts 0 at a molecule of
+  another type, as BNG2 does. A relation other than the five BNG2 writes to
+  XML is refused at load rather than counting nothing;
+  `docs/troubleshooting.md` has an entry for the message. Models without such observables run
+  byte-identical. New test `species_zero_count_test` and BNG2-oracle models
+  `species_zero_count` and `species_zero_bind`; all fail on `main`.
+
+- **A Molecules observable ignores a quantity relation, as BNG2 does (issue
+  #218).** BNG2 writes the relation of `Molecules M {MatchOnce}R()<2` into
+  the XML but its Observable::match never reads it on a Molecules pattern,
+  so M counts every species with an R. RuleMonkey applied it to a
+  `{MatchOnce}` Molecules pattern, which it counts per complex as it does a
+  Species one: on the issue's static pool M read 50 for BNG2's 60. The
+  loader now drops the relation on a Molecules observable. No XML in the
+  test corpora had one before this change. Pinned by `MoR` in
+  `species_zero_count_test` and the `species_zero_count` oracle model.
+
 - **A rule whose context reactant is joined by `.` fires, at BNG2's rate
   (issue #216).** A reactant pattern the rule does not transform, whose
   molecules its own bonds do not all join, means those molecules anywhere in
