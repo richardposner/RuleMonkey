@@ -39,9 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   goes from 130 (rule, molecule) visits per event to 64 and takes 26% less
   time, `ensemble` 25%, `machine` 23% and `e9` 10%. Models with few rules
   are unchanged. Rules with a multi-molecule reactant or a local rate are
-  visited as before.
-  The per-rule tables also hold 8 bytes per molecule instead of 12, since
-  the flag that marked a valid count is gone. Output is byte-identical.
+  visited as before. The two counts a rule keeps for each molecule take 8
+  bytes instead of 12, since the flag that marked them valid is gone.
+  Output is byte-identical.
 
 - **Matching a pattern against one molecule is faster (issue #130).** The
   matcher compared component names as strings and allocated several

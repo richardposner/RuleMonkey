@@ -12386,8 +12386,8 @@ struct Engine::Impl {
           }
         } else {
           // Collect neighbors before deletion.  Each neighbor's bonded
-          // component loses its bond — mark that component mutated so
-          // the cache invalidates correctly on the neighbor.
+          // component loses its bond — mark that component mutated, so
+          // that every rule reading it refreshes the neighbor's row.
           auto& mol = pool.molecule(mid);
           for (int const cid : mol.comp_ids) {
             int const p = pool.component(cid).bond_partner;
