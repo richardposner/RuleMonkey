@@ -203,6 +203,8 @@ void add_repeated(Builder& b, int n) {
     b.observe(type + "_one_zero", type, {{"s", "1", "?"}, {"s", "0", "?"}}, n1 * (n - n1));
     b.observe(type + "_one_any", type, {{"s", "1", "?"}, {"s", "", "?"}}, n1 * (n - 1));
     b.observe(type + "_partner_one", type, {{"s", "", "1"}, {"s", "1", "0"}}, n1 - 1, 0);
+    // And not the same one: only one component is bonded.
+    b.observe(type + "_bound_bound", type, {{"s", "", "+"}, {"s", "", "+"}}, 0);
   }
   b.add_flip_rule(type);
 }
