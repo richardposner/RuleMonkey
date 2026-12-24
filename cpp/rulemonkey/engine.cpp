@@ -2389,15 +2389,10 @@ struct FenwickTree {
 // pool per rule, in zeroing at every session build and in residency for
 // the whole run.  A unimolecular, non-local rule with no pure-context slot
 // reads two of the eleven fields, and used to be charged for all of them —
-// 80 bytes a row against these 12 (issue #71).
+// 80 bytes a row against 12 (issue #71), and 8 since issue #134.
 struct PerMolRuleData {
   int count_a = 0; // embeddings of reactant pattern A seed molecule
   int count_b = 0; // embeddings of reactant pattern B seed molecule
-  // P1 cache (step 2): set true after the first full recompute of this
-  // (rule, molecule) entry, so incremental_update can tell "valid cached
-  // value" from "default-initialized sentinel".  Bumped back to true on
-  // every recompute; never reset to false during a run.
-  bool cache_init = false;
 };
 
 // The per-(rule, molecule) fields a rule carries only if its shape uses
@@ -2969,22 +2964,27 @@ struct RuleState {
     return seed_in_center_b ? &reacting_local_b : nullptr;
   }
 
-  // Relevant-component bitmask (P1 embedding cache, step 1).  Bit i is set
+  // Relevant-component bitmask.  Bit i is set
   // iff component i of the A-seed (or B-seed) molecule type is referenced
   // by this rule's reactant pattern.  A component is "referenced" if it
   // appears in the pattern with any state or bond constraint, or if it is
   // a bond endpoint in a multi-mol pattern.  A molecule-side state or bond
   // change that touches only components outside this mask cannot alter
-  // count_a (resp. count_b) for this rule on that molecule.  Populated at
-  // model-load; read by incremental_update's cache-hit check (step 2+).
+  // count_a (resp. count_b) for this rule on that molecule.  Set in
+  // init_rule_states; build_site_index turns them into the site index.
   // a_mask_complete/b_mask_complete is false iff the seed type has >64
-  // components (bitmask overflow) — in that case the cache must treat every
-  // change as relevant.
+  // components (bitmask overflow) — in that case every change is relevant.
   uint64_t a_relevant_mask = 0;
   uint64_t b_relevant_mask = 0;
   bool a_mask_complete = false;
 
   bool b_mask_complete = false;
+
+  // The rule is in the site index (issue #134): what a molecule contributes
+  // to it depends on that molecule's own components alone, and only on the
+  // relevant ones.  incremental_update then refreshes just the rows
+  // collect_rows_to_refresh lists.  Set by build_site_index.
+  bool site_indexed = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -3725,6 +3725,25 @@ struct Engine::Impl {
   std::vector<char> rule_needed_buf; // pre-allocated, reused each update
   int max_pattern_depth = 0;         // max pattern diameter across all rules
 
+  // Site index (issue #134): for one molecule type, the indexed rules
+  // (RuleState::site_indexed) seeded on it, by the components they read.
+  // Every list is ascending and holds a rule once.
+  struct TypeSiteIndex {
+    std::vector<std::vector<int>> by_site; // [component] -> rules that read it
+    uint64_t sites = 0;                    // the components with a rule in by_site
+    std::vector<int> any_change; // rules whose pattern names no component: any change counts
+    std::vector<int> all;        // every indexed rule seeded on the type
+  };
+  std::vector<TypeSiteIndex> site_index; // [type], from build_site_index
+  // Which rows the present event can have moved: [rule] -> molecules, in the
+  // order of the affected set, and the rules whose list is not empty.
+  // Filled by collect_rows_to_refresh.
+  std::vector<std::vector<int>> rows_to_refresh;
+  std::vector<int> rules_with_rows;
+  // Scratch of incremental_update: its two molecule sets as lists.
+  std::vector<int> affected_list;
+  std::vector<int> local_list;
+
   // Per-rule event counting for diagnostics
   std::vector<uint64_t> rule_fire_counts;
 
@@ -3810,21 +3829,15 @@ struct Engine::Impl {
   // B-side factors are distinct functions over the same complex ids.
   std::unordered_map<int, double> local_rate_cache_b;
 
-  // P1 cache (step 2): per-event record of which components of which
-  // molecules were mutated by the current firing.  Populated by fire_rule
-  // for each StateChange / AddBond / DeleteBond op; valid for one
-  // fire_rule invocation and disambiguated across events by an epoch
-  // counter that advances per firing.  Consumed by incremental_update to
-  // decide whether cached PerMolRuleData entries are still valid for a
-  // given (rule, molecule) pair.  A mol whose mask_epoch[mid] != current
-  // has an effective change_mask of zero ("not directly mutated this
-  // event") — typically a BFS-expanded neighbor — and is an automatic
-  // cache hit for cacheable rules.
-  //
-  // Vector + epoch beats unordered_map here: each cache hit check in the
-  // inner loop is a pair of vector reads plus an int compare, avoiding
-  // the hash map's pointer chase that dominated overhead on small
-  // populations (ft_push_pull, ~12k events).
+  // Per-event record of which components of which molecules were mutated by
+  // the current firing.  Populated by fire_rule for each StateChange /
+  // AddBond / DeleteBond op, and with every bit for a new molecule; valid
+  // for one fire_rule invocation and disambiguated across events by an
+  // epoch counter that advances per firing.  collect_rows_to_refresh looks
+  // the changed components up in the site index.  A mol whose
+  // mask_epoch[mid] != current has an effective change_mask of zero ("not
+  // directly mutated this event") — typically a BFS-expanded neighbor — and
+  // no indexed rule refreshes it.
   std::vector<uint64_t> event_mol_change_mask;
   std::vector<uint64_t> event_mol_change_epoch;
   uint64_t event_epoch = 0;
@@ -5353,7 +5366,7 @@ struct Engine::Impl {
                            rule.rate_law.local_arg_is_molecule_b;
       }
 
-      // Relevant-component bitmask for the A-seed (P1 cache, step 1).
+      // Relevant-component bitmask for the A-seed.
       // A component index ci is relevant iff the A-seed pattern molecule
       // has a PatternComponent that can match the type's component ci —
       // using the same matching rules as count_embeddings_single.  For
@@ -5616,6 +5629,7 @@ struct Engine::Impl {
       }
     }
     rule_needed_buf.resize(n_rules, 0);
+    build_site_index();
 
     // Compute max pattern diameter across all rules for BFS expansion limit
     max_pattern_depth = 0;
@@ -6814,21 +6828,10 @@ struct Engine::Impl {
            rs.per_complex_b;
   }
 
-  // The value a full rescan fills `mol_data` with: all counts zero, and the
-  // P1 cache flag already set because the rescan is what validates the row.
-  static PerMolRuleData rescanned_row() {
-    PerMolRuleData md;
-    md.cache_init = true;
-    return md;
-  }
-
-  // Grow both per-molecule tables to cover `mid`, keeping `mol_aux` exactly
-  // as long as `mol_data` for a rule that has one.  `proto` is the row the
-  // new `mol_data` entries take — `rescanned_row()` from inside a full
-  // rescan, a default row from the on-demand paths, which is the difference
-  // between "computed and zero" and "not computed yet".
-  static void grow_mol_tables(RuleState& rs, int mid, const PerMolRuleData& proto) {
-    rs.mol_data.resize(mid + 1, proto);
+  // Grow both per-molecule tables to cover `mid`, with zero rows, keeping
+  // `mol_aux` exactly as long as `mol_data` for a rule that has one.
+  static void grow_mol_tables(RuleState& rs, int mid) {
+    rs.mol_data.resize(mid + 1);
     if (rs.needs_mol_aux)
       rs.mol_aux.resize(mid + 1, PerMolRuleAux{});
   }
@@ -6917,16 +6920,7 @@ struct Engine::Impl {
     // grows one table reads it to decide whether to grow the other.
     rs.needs_mol_aux = rule_needs_mol_aux(rule, rs);
 
-    // Filled with the P1 cache flag already set.  A full rescan leaves every
-    // entry a valid snapshot of the current pool — including the zero-valued
-    // defaults for molecules of types this rule cannot seed on — so the flag
-    // is part of the value the table is filled with rather than a second
-    // pass over it afterwards, which on a 4.7e6-molecule pool was a whole
-    // extra walk writing one byte per row (issue #71).  `PerMolRuleData{}`'s
-    // own default stays false: the on-demand `resize(mid + 1)` in
-    // incremental_update adds an entry for a molecule born since the rescan,
-    // which genuinely has not been computed.
-    rs.mol_data.assign(pool.molecule_count(), rescanned_row());
+    rs.mol_data.assign(pool.molecule_count(), PerMolRuleData{});
     if (rs.needs_mol_aux)
       rs.mol_aux.assign(pool.molecule_count(), PerMolRuleAux{});
     else
@@ -6939,7 +6933,7 @@ struct Engine::Impl {
       if (!pool.molecule(mid).active)
         continue;
       if (mid >= static_cast<int>(rs.mol_data.size()))
-        grow_mol_tables(rs, mid, rescanned_row());
+        grow_mol_tables(rs, mid);
 
       int count_a;
       if (rs.use_multi_mol_count) {
@@ -6960,7 +6954,7 @@ struct Engine::Impl {
         if (!pool.molecule(mid).active)
           continue;
         if (mid >= static_cast<int>(rs.mol_data.size()))
-          grow_mol_tables(rs, mid, rescanned_row());
+          grow_mol_tables(rs, mid);
 
         int count_b;
         if (rs.use_multi_mol_count_b) {
@@ -8984,9 +8978,9 @@ struct Engine::Impl {
   // pool as it stands: the A and B counts, the shared-component split, and
   // under a local rate law the molecule's rate on each side.  Overwrites `nd`
   // and `ndx`; an inactive molecule, or one of a type neither slot seeds on,
-  // comes out all zero.  Two parts of the stored row are not part of the
-  // answer: `nd.cache_init`, left false, and `percx_cx_a` / `percx_cx_b`, the
-  // per-complex tally's own record (see PerMolRuleAux).
+  // comes out all zero.  One part of the stored row is not part of the
+  // answer: `percx_cx_a` / `percx_cx_b`, the per-complex tally's own record
+  // (see PerMolRuleAux).
   //
   // Touches no total, no sampler and no stored row.  Under a local rate law it
   // does add to `rule_local_rate_evals`, and it reads and fills
@@ -9272,8 +9266,6 @@ struct Engine::Impl {
       }
     }
 
-    // P1 cache: mark this (rule, molecule) entry as a valid snapshot.
-    nd.cache_init = true;
     rs.mol_data[mid] = nd;
     if (rs.needs_mol_aux) {
       // `ndx` is a fresh record, so it carries no memory of which complex
@@ -9313,6 +9305,106 @@ struct Engine::Impl {
     int mid;
     int type_index;
   };
+  std::vector<DeletedMolecule> retyped_slots; // scratch of collect_rows_to_refresh
+
+  // Sort the rules into the site index.  Run by init_rule_states once every
+  // rule has its masks and its first rescan, which sets has_local_rates.
+  void build_site_index() {
+    int const n_rules = static_cast<int>(model.rules.size());
+    int const n_types = static_cast<int>(model.molecule_types.size());
+    site_index.assign(n_types, {});
+    rows_to_refresh.assign(n_rules, {});
+    rules_with_rows.clear();
+    auto add = [](std::vector<int>& rules, int ri) {
+      if (rules.empty() || rules.back() != ri)
+        rules.push_back(ri);
+    };
+    for (int ri = 0; ri < n_rules; ++ri) {
+      auto& rs = rule_states[ri];
+      const Rule& rule = model.rules[ri];
+      bool const two_slots = rule.molecularity >= 2;
+      rs.site_indexed = !rs.nary.enabled && !rs.use_multi_mol_count && !rs.use_multi_mol_count_b &&
+                        !rs.has_local_rates && !rs.needs_complex_expansion && rs.a_mask_complete &&
+                        (!two_slots || rs.b_mask_complete);
+      if (!rs.site_indexed)
+        continue;
+      // A complete mask says the slot has a seed, of a type with at most 64
+      // components.
+      for (int slot = 0; slot < (two_slots ? 2 : 1); ++slot) {
+        int const seed = slot == 0 ? rs.seed_pat_a : rs.seed_pat_b;
+        uint64_t const mask = slot == 0 ? rs.a_relevant_mask : rs.b_relevant_mask;
+        int const type = rule.reactant_pattern.molecules[seed].type_index;
+        auto& idx = site_index[type];
+        idx.by_site.resize(model.molecule_types[type].components.size());
+        add(idx.all, ri);
+        if (mask == 0)
+          add(idx.any_change, ri);
+        idx.sites |= mask;
+        for (uint64_t left = mask; left != 0; left &= left - 1)
+          add(idx.by_site[lowest_bit(left)], ri);
+      }
+    }
+  }
+
+  // Work out, for every indexed rule, which molecules of `affected_list` the
+  // event can have moved a row of.
+  //
+  // An indexed rule's row for a molecule depends on that molecule's own
+  // relevant components alone.  So a molecule the event did not itself change
+  // (one the affected set reached over bonds) moves no row, and one it did
+  // change moves only the rows of rules that read a changed component.  A new
+  // molecule carries every bit, which covers its first row in every rule, and
+  // a deleted one has to leave them all.
+  void collect_rows_to_refresh(const std::vector<DeletedMolecule>& deleted) {
+    for (int const ri : rules_with_rows)
+      rows_to_refresh[ri].clear();
+    rules_with_rows.clear();
+
+    auto add = [&](const std::vector<int>& rules, int mid) {
+      for (int const ri : rules) {
+        auto& rows = rows_to_refresh[ri];
+        if (rows.empty())
+          rules_with_rows.push_back(ri);
+        else if (rows.back() == mid)
+          continue; // the rule reads two of the changed components
+        rows.push_back(mid);
+      }
+    };
+
+    // The slot of a deleted molecule can already hold one of another type.
+    // The rules over the type that left still have its row.
+    retyped_slots.clear();
+    for (auto const& d : deleted)
+      if (d.mid >= 0 && d.mid < pool.molecule_count() &&
+          pool.molecule(d.mid).type_index != d.type_index)
+        retyped_slots.push_back(d);
+
+    for (int const mid : affected_list) {
+      if (mid < 0 || mid >= pool.molecule_count())
+        continue;
+      const auto& mol = pool.molecule(mid);
+      for (auto const& d : retyped_slots) // as few as the event's new molecules
+        if (d.mid == mid)
+          add(site_index[d.type_index].all, mid);
+      const auto& idx = site_index[mol.type_index];
+      if (!mol.active) {
+        add(idx.all, mid);
+        continue;
+      }
+      if (mid >= static_cast<int>(event_mol_change_epoch.size()) ||
+          event_mol_change_epoch[mid] != event_epoch)
+        continue;
+      uint64_t const changed = event_mol_change_mask[mid];
+      if (changed == ~uint64_t{0}) {
+        add(idx.all, mid);
+        continue;
+      }
+      for (uint64_t left = changed & idx.sites; left != 0; left &= left - 1)
+        add(idx.by_site[lowest_bit(left)], mid);
+      if (changed != 0)
+        add(idx.any_change, mid);
+    }
+  }
 
   // `affected_mols` holds every molecule whose rows the event may have moved,
   // the ones it deleted included; `deleted` gives those with their types.
@@ -9384,6 +9476,13 @@ struct Engine::Impl {
         incr_profile_.mols_for_local_sum += expanded.size();
     }
     const auto& mols_for_local = have_local_rules_ ? expanded : affected_mols;
+
+    // The rule loop below walks these once per rule, so as lists.
+    affected_list.assign(affected_mols.begin(), affected_mols.end());
+    if (have_local_rules_)
+      local_list.assign(expanded.begin(), expanded.end());
+    const auto& mols_for_local_list = have_local_rules_ ? local_list : affected_list;
+    collect_rows_to_refresh(deleted);
 
     if constexpr (kIncrUpdateProfile) {
       if (prof_sampled) {
@@ -9540,91 +9639,34 @@ struct Engine::Impl {
         continue;
       }
 
-      // For local-rate rules, use the expanded set; otherwise use the original
-      const auto& update_set = rs.has_local_rates ? mols_for_local : affected_mols;
+      // The rows to bring up to date: for an indexed rule the ones the event
+      // can have moved, otherwise one for every molecule of the affected
+      // set, expanded to whole complexes for a local rate.
+      const std::vector<int>& rows = rs.site_indexed      ? rows_to_refresh[ri]
+                                     : rs.has_local_rates ? mols_for_local_list
+                                                          : affected_list;
 
-      // Is this rule "simple" enough for the bitmask cache?  Step 2 limits
-      // caching to rules whose count_a / count_b depend only on the
-      // directly-iterated molecule (no multi-mol patterns, no local rates,
-      // no disjoint-pattern complex expansion).  Later steps will extend
-      // caching to multi-mol rules via a per-complex version tag.
-      const bool rule_cacheable = !rs.use_multi_mol_count && !rs.use_multi_mol_count_b &&
-                                  !rs.has_local_rates && !rs.needs_complex_expansion &&
-                                  rs.a_mask_complete &&
-                                  (rule.molecularity < 2 || rs.b_mask_complete);
-      const uint64_t rule_relevant_mask =
-          rule_cacheable
-              ? (rs.a_relevant_mask | (rule.molecularity >= 2 ? rs.b_relevant_mask : uint64_t{0}))
-              : ~uint64_t{0};
-
-      // This loop only decides which rows to refresh; refresh_mol_row does one.
       RowRule const rr = row_rule(ri);
-      for (int const mid : update_set) {
-        // Ensure mol_data is large enough.  The default row's
-        // cache_init=false is the point here: this entry is for a molecule
-        // born since the last rescan, so nothing has computed it yet.
+      for (int const mid : rows) {
+        // A molecule born since the table was last sized.
         if (mid >= static_cast<int>(rs.mol_data.size()))
-          grow_mol_tables(rs, mid, PerMolRuleData{});
+          grow_mol_tables(rs, mid);
 
-        iup_clock::time_point prof_t_mid_start;
         if constexpr (kIncrUpdateProfile) {
           incr_profile_.per_mid_entries++;
+          if (!rs.site_indexed)
+            incr_profile_.unindexed_entries++;
           if (static_cast<int>(incr_profile_.per_rule_entries.size()) <= ri)
             incr_profile_.per_rule_entries.resize(ri + 1, 0);
           incr_profile_.per_rule_entries[ri]++;
           if (prof_sampled) {
             incr_mid_sampled_ = (incr_profile_.inner_counter % kIncrUpdateProfileInnerSample) == 0;
             incr_profile_.inner_counter++;
-            if (incr_mid_sampled_) {
+            if (incr_mid_sampled_)
               incr_profile_.per_mid_sampled++;
-              prof_t_mid_start = iup_clock::now();
-            }
           } else {
             incr_mid_sampled_ = false;
           }
-        }
-
-        // P1 cache hit check.  A valid cache entry (cache_init=true) on a
-        // live molecule is still correct this event iff no change to mid
-        // this event touches any component in the rule's relevant bitmask.
-        // If mid has no matching epoch entry, it wasn't directly mutated
-        // (BFS-expanded neighbor) — automatic hit.
-        //
-        // The bitmask refinement is safe only when relevant_mask != 0.
-        // An empty mask means the rule's pattern has no component
-        // constraints (e.g., Src() with no components, or A() in a
-        // synthesis rule), and (chg & 0) == 0 would false-hit on slot
-        // reuse after AddMolecule — the sentinel mask=~0 can't shift a
-        // zero relevant_mask.  For those rules we hit only when the mol
-        // was untouched this event.
-        if (rule_cacheable && rs.mol_data[mid].cache_init && mid < pool.molecule_count() &&
-            pool.molecule(mid).active) {
-          bool const had_change = mid < static_cast<int>(event_mol_change_epoch.size()) &&
-                                  event_mol_change_epoch[mid] == event_epoch;
-          if (!had_change) {
-            if constexpr (kIncrUpdateProfile) {
-              incr_profile_.cache_hits_epoch++;
-              if (incr_mid_sampled_) {
-                auto now = iup_clock::now();
-                incr_profile_.cache_hit_ns += iup_dns(prof_t_mid_start, now);
-              }
-            }
-            continue; // unchanged this event
-          }
-          if (rule_relevant_mask != 0 && (event_mol_change_mask[mid] & rule_relevant_mask) == 0) {
-            if constexpr (kIncrUpdateProfile) {
-              incr_profile_.cache_hits_mask++;
-              if (incr_mid_sampled_) {
-                auto now = iup_clock::now();
-                incr_profile_.cache_hit_ns += iup_dns(prof_t_mid_start, now);
-              }
-            }
-            continue; // change is outside the rule's relevant components
-          }
-          // Otherwise fall through to refresh_mol_row.
-        } else if constexpr (kIncrUpdateProfile) {
-          if (!rule_cacheable)
-            incr_profile_.cache_uncacheable++;
         }
 
         refresh_mol_row(rr, mid);
@@ -11745,8 +11787,7 @@ struct Engine::Impl {
   // from the pool and compared: the per-molecule rows, their totals, the
   // Fenwick samplers' totals, the per-complex tallies, an n-ary rule's slot
   // tables, the propensity, and the running total over the rules.  Not
-  // covered: the `cache_init` flags, a sampler's weights one by one, and the
-  // observables (issue #172).
+  // covered: a sampler's weights one by one, and the observables (issue #172).
   //
   // Counts are integers, held in doubles where they are summed, and must
   // match exactly.  A rate is the same expression over the same inputs, so
@@ -12132,7 +12173,7 @@ struct Engine::Impl {
       }
     }
 
-    // P1 cache: advance the per-event epoch.  Any mol whose stored epoch
+    // Advance the per-event epoch.  Any mol whose stored epoch
     // doesn't match `event_epoch` is treated as unchanged this event.
     ++event_epoch;
 
@@ -12317,11 +12358,8 @@ struct Engine::Impl {
           if (ci < static_cast<int>(new_mol.comp_ids.size()))
             pool.set_state(new_mol.comp_ids[ci], si);
         }
-        // Force a cache miss on the new molecule.  pool.add_molecule may
-        // reuse a freed mol_id slot, and PerMolRuleData[new_mid] can
-        // carry a stale cache_init=true flag from the previous tenant.
-        // Marking every bit changed guarantees every rule's relevant
-        // mask intersects, so incremental_update recomputes from scratch.
+        // Every bit changed: every rule over its type has to compute the
+        // new molecule's row, whichever components it reads.
         mark_mol(new_mid, ~uint64_t{0});
         affected.insert(new_mid);
         if (op.add_product_mol_idx >= 0)
@@ -12540,12 +12578,11 @@ struct Engine::Impl {
   // nothing else does.  Erasing it left every row it held in place until
   // its slot found a new tenant, so a clamp that deletes read its own
   // surplus into the observables (and the rule totals) for the rest of the
-  // run.  Its cache bits are NOT invalidated, as for OpType::DeleteMolecule
-  // (an inactive mid never takes the cache-hit path), and the freed slot's
-  // next tenant always re-invalidates at add time via mark_mol_all_bits
-  // (here) or mark_mol (fire_rule AddMolecule op), so stale bits cannot
-  // leak into a future event.  Fixed v1 matches only singletons, so there
-  // are also no neighbors to mark.
+  // run.  It is not stamped as changed, as for OpType::DeleteMolecule: every
+  // rule over its type refreshes an inactive molecule anyway.  The freed
+  // slot's next tenant is stamped with every bit as it is added, by
+  // mark_mol_all_bits (here) or mark_mol (fire_rule AddMolecule op).  Fixed
+  // v1 matches only singletons, so there are also no neighbors to mark.
   //
   // An added molecule can take a slot freed earlier in the event, by the
   // rule or by the clamp on another Fixed species, and be of another type
