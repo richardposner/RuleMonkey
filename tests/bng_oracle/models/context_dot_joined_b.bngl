@@ -1,0 +1,75 @@
+# `.`-joined context reactant patterns in reactant slot B only (issue #216).
+#
+# A pattern whose molecules its own bonds do not join, `Ep(s~1).Ep(s~0)`,
+# is counted at each seed molecule over the whole complex, so an event
+# anywhere in the complex can change it.  RuleMonkey re-counts the molecules
+# within the deepest rule pattern's reach of the molecules an event touched,
+# and re-counts whole complexes only for rules that ask for it.  It asked for
+# slot A's disjoint patterns only, and only when a bond changed, so here,
+# where no slot A has one, neither of these reached the seed:
+#
+#   Part_B   `Sp() + Ep(s~1).Ep(s~0)` on E(s~1)-Sca-Scb-E(s~0) chains whose
+#            Scb-E(s~0) bond breaks: the E(s~1) three bonds away kept its
+#            count, the complex stayed in the matching set, and every later
+#            draw of it was a null event
+#   Flip_B   `Sq() + Eq(s~1).Eq(s~0)` on E-scaffold-E with the Es flipping
+#            state, two bonds apart where this model's patterns reach one
+#   Cen_B    `Sr() + Er(s~1).Er(s~0,t~0) -> Sr() + Er(s~1).Er(s~0,t~1)` on
+#            E(s~1)-Scr-Sct-E(s~0) chains whose Sct-E(s~0) bond breaks: the
+#            same pattern with a reaction center, which is recounted over the
+#            whole complex the same way
+#
+# Every rule of this model is first-order in its dynamic species, and the S
+# pools are never consumed, so the ODE is the exact mean of the product
+# counts.
+begin model
+begin parameters
+  kh     0.005     # synthesis per (S, matching complex) pair
+  kf     0.5       # subunit state flips, both ways
+  kd     0.05      # Scb-E(s~0) bond breaks: e^-1 of the chains are whole at t = 20
+  S0     50        # fixed context pools
+  N1     40        # catalyst complexes per channel
+end parameters
+begin molecule types
+  Ep(d,s~0~1)
+  Sca(e,f)
+  Scb(f,e)
+  Sp()
+  Qp()
+  Eq(d,s~0~1)
+  Scq(a,b)
+  Sq()
+  Qq()
+  Er(d,s~0~1,t~0~1)
+  Scr(e,f)
+  Sct(f,e)
+  Sr()
+end molecule types
+begin seed species
+  Ep(d!1,s~1).Sca(e!1,f!2).Scb(f!2,e!3).Ep(d!3,s~0)   N1
+  Sp()                                                S0
+  Eq(d!1,s~0).Scq(a!1,b!2).Eq(d!2,s~0)                N1
+  Sq()                                                S0
+  Er(d!1,s~1,t~0).Scr(e!1,f!2).Sct(f!2,e!3).Er(d!3,s~0,t~0)   N1
+  Sr()                                                        S0
+end seed species
+begin observables
+  Molecules Part_B   Qp()
+  Molecules Flip_B   Qq()
+  Molecules Cen_B    Er(t~1)
+  Species   Whole_p  Ep(s~1).Ep(s~0)
+  Species   Mixed_q  Eq(s~1).Eq(s~0)
+end observables
+begin reaction rules
+  R_part_B:   Sp() + Ep(s~1).Ep(s~0) -> Sp() + Ep(s~1).Ep(s~0) + Qp()  kh
+  R_p_break:  Scb(e!1).Ep(d!1) -> Scb(e) + Ep(d)  kd
+  R_flip_B:   Sq() + Eq(s~1).Eq(s~0) -> Sq() + Eq(s~1).Eq(s~0) + Qq()  kh
+  R_q_state:  Eq(s~0) <-> Eq(s~1)  kf, kf
+  R_cen_B:    Sr() + Er(s~1).Er(s~0,t~0) -> Sr() + Er(s~1).Er(s~0,t~1)  kh
+  R_r_break:  Sct(e!1).Er(d!1) -> Sct(e) + Er(d)  kd
+end reaction rules
+end model
+
+begin actions
+  writeXML({overwrite=>1})
+end actions

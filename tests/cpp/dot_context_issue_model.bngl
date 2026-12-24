@@ -1,0 +1,25 @@
+# Fixture for dot_context_test: issue #216 as filed.  The rule's first
+# reactant pattern is context whose two E no pattern bond joins, so it means
+# "an E(s~1) and an E(s~0) anywhere in one complex".  The 30 dimers are fixed
+# and the rate is linear in S, so S(x~p) follows 500*exp(-k*30*t) on average:
+# 370.41 at t = 10.  RuleMonkey 3.14.3 never fired the rule and read 500.
+begin model
+begin parameters
+k 1e-3
+end parameters
+begin molecule types
+E(e,s~0~1)
+S(x~u~p)
+end molecule types
+begin seed species
+E(e!1,s~0).E(e!1,s~1) 30
+S(x~p) 500
+end seed species
+begin observables
+Molecules Sp S(x~p)
+end observables
+begin reaction rules
+E(s~1).E(s~0) + S(x~p) -> E(s~1).E(s~0) + S(x~u) k
+end reaction rules
+end model
+writeXML()
