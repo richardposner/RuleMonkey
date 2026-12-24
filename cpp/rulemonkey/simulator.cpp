@@ -2503,6 +2503,28 @@ void unify_equivalent_state_lists(MoleculeType& mt) {
   }
 }
 
+// Compile every pattern the engine matches (compile_components): the
+// reactant patterns, the include / exclude lists and the observables.  Run
+// last, on the finished model, and here rather than on first use because
+// replicates on several threads read one Model.  Product patterns are not
+// matched, and energy patterns have a matcher of their own.
+void compile_patterns(Model& model) {
+  auto compile = [&](Pattern& pat) {
+    for (auto& pm : pat.molecules)
+      if (pm.type_index >= 0)
+        compile_components(model.molecule_types[pm.type_index], pm);
+  };
+  for (auto& rule : model.rules) {
+    compile(rule.reactant_pattern);
+    for (auto& constraint : rule.constraints)
+      for (auto& pat : constraint.patterns)
+        compile(pat);
+  }
+  for (auto& obs : model.observables)
+    for (auto& pat : obs.patterns)
+      compile(pat);
+}
+
 // Main model loading function
 Model load_model(const std::string& xml_path,
                  std::vector<UnsupportedFeature>* unsupported_out = nullptr) {
@@ -4746,6 +4768,7 @@ Model load_model(const std::string& xml_path,
     }
   }
 
+  compile_patterns(model);
   return model;
 }
 

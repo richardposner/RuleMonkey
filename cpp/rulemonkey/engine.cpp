@@ -312,11 +312,16 @@ private:
 // the reaction center — a rule that deletes it and touches none of its
 // components — so every embedding is the same reaction (issue #88; `A(b)
 // -> 0 DeleteMolecules` on an A(b,b) fired 2x).  Pass null for no collapse.
+//
+// This is the matcher as it was before issue #130, kept word for word.  It
+// runs for a pattern molecule with no compiled components, and it is the
+// oracle of kSingleMatchInvariant.  Everything else goes through
+// count_embeddings_single below, which must return what this returns.
 template <class Pool>
-int count_embeddings_single(const Pool& pool, int mol_id, const PatternMolecule& pm,
-                            const Model& model,
-                            std::vector<std::vector<int>>* all_assignments = nullptr,
-                            const std::vector<int>* reacting_local = nullptr) {
+int count_embeddings_single_reference(const Pool& pool, int mol_id, const PatternMolecule& pm,
+                                      const Model& model,
+                                      std::vector<std::vector<int>>* all_assignments,
+                                      const std::vector<int>* reacting_local) {
 
   auto& mol = pool.molecule(mol_id);
   if (!mol.active || mol.type_index != pm.type_index)
@@ -459,6 +464,205 @@ int count_embeddings_single(const Pool& pool, int mol_id, const PatternMolecule&
   }
 
   return count;
+}
+
+// Index of the lowest set bit of `v`, which must not be zero.  Portable
+// std::countr_zero (C++20; we target C++17).
+inline int lowest_bit(std::uint64_t v) {
+#if defined(__GNUC__) || defined(__clang__)
+  return __builtin_ctzll(v);
+#elif defined(_MSC_VER) && defined(_WIN64)
+  unsigned long idx;
+  _BitScanForward64(&idx, v);
+  return static_cast<int>(idx);
+#else
+  int idx = 0;
+  while ((v & 1) == 0) {
+    v >>= 1;
+    ++idx;
+  }
+  return idx;
+#endif
+}
+
+// Whether component instance `comp` has the state and the bond `cc` asks for.
+// BoundTo asks here only for some bond; the caller checks which one.
+inline bool component_admits(const CompiledComponent& cc, const ComponentInstance& comp) {
+  if (cc.required_state_index >= 0 && comp.state_index != cc.required_state_index)
+    return false;
+  switch (cc.bond_constraint) {
+  case BondConstraint::Free:
+    return comp.bond_partner < 0;
+  case BondConstraint::Bound:
+  case BondConstraint::BoundTo:
+    return comp.bond_partner >= 0;
+  case BondConstraint::Wildcard:
+    break;
+  }
+  return true;
+}
+
+// Call `leaf()` for every way to send pattern components pi..n_pat-1 to
+// distinct molecule components, each to one of its `candidates` bits and none
+// to one in `used`, with the choice in `assignment`.  Lowest bit first, so
+// the order is the ascending one count_embeddings_single_reference tries.
+template <class Leaf>
+void for_each_assignment(const std::uint64_t* candidates, int n_pat, int* assignment, int pi,
+                         std::uint64_t used, Leaf& leaf) {
+  if (pi == n_pat) {
+    leaf();
+    return;
+  }
+  for (std::uint64_t left = candidates[pi] & ~used; left != 0; left &= left - 1) {
+    int const ci = lowest_bit(left);
+    assignment[pi] = ci;
+    for_each_assignment(candidates, n_pat, assignment, pi + 1, used | (std::uint64_t{1} << ci),
+                        leaf);
+  }
+}
+
+// count_embeddings_single for a pattern molecule with compiled components.
+// Nothing on the heap except the assignments asked for and the keys of the
+// reacting-component collapse, which runs only where there is something to
+// collapse.
+template <class Pool>
+int count_embeddings_single_compiled(const Pool& pool, int mol_id, const PatternMolecule& pm,
+                                     std::vector<std::vector<int>>* all_assignments,
+                                     const std::vector<int>* reacting_local) {
+  const auto& mol = pool.molecule(mol_id);
+  if (!mol.active || mol.type_index != pm.type_index)
+    return 0;
+
+  // The molecule components each pattern component can go to.  Written up to
+  // n_pat and read no further.  NOLINTNEXTLINE(*-member-init)
+  std::uint64_t candidates[kMaxCompiledComponents];
+  int const n_pat = static_cast<int>(pm.compiled.size());
+  int const* const comp_ids = mol.comp_ids.data();
+  std::uint64_t seen = 0;
+  bool one_way = true; // every component has one candidate, all of them different
+  for (int pi = 0; pi < n_pat; ++pi) {
+    const CompiledComponent& cc = pm.compiled[pi];
+    std::uint64_t found = 0;
+    for (std::uint64_t left = cc.type_comps; left != 0; left &= left - 1) {
+      int const ci = lowest_bit(left);
+      if (component_admits(cc, pool.component(comp_ids[ci])))
+        found |= std::uint64_t{1} << ci;
+    }
+    if (found == 0)
+      return 0;
+    one_way = one_way && (found & (found - 1)) == 0 && (found & seen) == 0;
+    seen |= found;
+    candidates[pi] = found;
+  }
+
+  if (one_way) {
+    if (all_assignments) {
+      auto& only = all_assignments->emplace_back(n_pat);
+      for (int pi = 0; pi < n_pat; ++pi)
+        only[pi] = lowest_bit(candidates[pi]);
+    }
+    return 1;
+  }
+
+  int count = 0;
+  int assignment[kMaxCompiledComponents]; // NOLINT(*-member-init): as `candidates`
+  auto on_assignment = [&]() {
+    if (all_assignments)
+      all_assignments->emplace_back(assignment, assignment + n_pat);
+    ++count;
+  };
+  for_each_assignment(candidates, n_pat, assignment, 0, 0, on_assignment);
+
+  // Collapse the assignments that agree on the reacting components, as
+  // count_embeddings_single_reference does.
+  if (reacting_local && all_assignments && count > 1) {
+    std::set<std::vector<int>> seen_keys;
+    std::vector<std::vector<int>> deduped;
+    deduped.reserve(all_assignments->size());
+    for (auto& emb : *all_assignments) {
+      std::vector<int> key;
+      key.reserve(reacting_local->size());
+      for (int const rci : *reacting_local) {
+        if (rci >= 0 && rci < static_cast<int>(emb.size()))
+          key.push_back(emb[rci]);
+      }
+      if (seen_keys.insert(key).second)
+        deduped.push_back(std::move(emb));
+    }
+    *all_assignments = std::move(deduped);
+    count = static_cast<int>(all_assignments->size());
+  } else if (reacting_local && count > 1) {
+    std::set<std::vector<int>> seen_keys;
+    int deduped_count = 0;
+    auto on_key = [&]() {
+      std::vector<int> key;
+      key.reserve(reacting_local->size());
+      for (int const rci : *reacting_local) {
+        if (rci >= 0 && rci < n_pat)
+          key.push_back(assignment[rci]);
+      }
+      if (seen_keys.insert(key).second)
+        ++deduped_count;
+    };
+    for_each_assignment(candidates, n_pat, assignment, 0, 0, on_key);
+    count = deduped_count;
+  }
+
+  return count;
+}
+
+// The two matchers side by side (kSingleMatchInvariant).
+template <class Pool>
+int count_embeddings_single_checked(const Pool& pool, int mol_id, const PatternMolecule& pm,
+                                    const Model& model,
+                                    std::vector<std::vector<int>>* all_assignments,
+                                    const std::vector<int>* reacting_local) {
+  auto fail = [&](const char* what, int compiled, int reference) {
+    std::fprintf(stderr, "[single_match_invariant] type %s molecule %d: %s (%d, reference %d)\n",
+                 pm.type_name.c_str(), mol_id, what, compiled, reference);
+    std::abort();
+  };
+  std::vector<std::vector<int>> ref_assignments;
+  if (all_assignments)
+    ref_assignments = *all_assignments;
+  int const ref = count_embeddings_single_reference(
+      pool, mol_id, pm, model, all_assignments ? &ref_assignments : nullptr, reacting_local);
+  if (pm.compiled.size() != pm.components.size()) {
+    if (pm.type_index >= 0 && can_compile_components(model.molecule_types[pm.type_index], pm))
+      fail("pattern was not compiled at load", static_cast<int>(pm.compiled.size()),
+           static_cast<int>(pm.components.size()));
+    if (all_assignments)
+      *all_assignments = std::move(ref_assignments);
+    return ref;
+  }
+  int const count =
+      count_embeddings_single_compiled(pool, mol_id, pm, all_assignments, reacting_local);
+  if (count != ref)
+    fail("counts differ", count, ref);
+  if (all_assignments && *all_assignments != ref_assignments)
+    fail("assignments differ", static_cast<int>(all_assignments->size()),
+         static_cast<int>(ref_assignments.size()));
+  return count;
+}
+
+// The embeddings of pattern molecule `pm` in molecule `mol_id`: how many, and
+// in `all_assignments`, if given, which, appended in ascending order of
+// component index.  Samplers index that list with a random draw, so its order
+// is part of the result.  `reacting_local` is described above
+// count_embeddings_single_reference.
+template <class Pool>
+int count_embeddings_single(const Pool& pool, int mol_id, const PatternMolecule& pm,
+                            const Model& model,
+                            std::vector<std::vector<int>>* all_assignments = nullptr,
+                            const std::vector<int>* reacting_local = nullptr) {
+  if constexpr (kSingleMatchInvariant)
+    return count_embeddings_single_checked(pool, mol_id, pm, model, all_assignments,
+                                           reacting_local);
+  else if (pm.compiled.size() == pm.components.size())
+    return count_embeddings_single_compiled(pool, mol_id, pm, all_assignments, reacting_local);
+  else
+    return count_embeddings_single_reference(pool, mol_id, pm, model, all_assignments,
+                                             reacting_local);
 }
 
 // For multi-molecule pattern matching with bond constraints:

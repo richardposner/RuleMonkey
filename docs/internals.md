@@ -223,10 +223,16 @@ The engine matches BNGL patterns onto the live molecule pool by
 enumerating injective mappings that respect type, internal-state, and
 bond constraints. Three layers:
 
-- `count_embeddings_single` (lines 685–925) — single-molecule patterns.
+- `count_embeddings_single` — single-molecule patterns.
   Deduplicates mappings that differ only in non-reacting components
   (`reacting_local` parameter), matching NFsim's convention so propensity
-  is invariant under reordering of inert sites.
+  is invariant under reordering of inert sites. It works on
+  `PatternMolecule::compiled` (issue #130): for each pattern component, a
+  64-bit mask of the type's components it can map to, with the state and
+  bond it asks for. `load_model` fills it for reactant, include / exclude
+  and observable patterns (`compile_patterns`), never during a run. A
+  molecule type or pattern of more than 64 components has none and takes
+  `count_embeddings_single_reference`, the matcher as it was before.
 - `count_multi_mol_fast` dispatcher — checks `FastMatchSlot.enabled`.
   If on, dispatches to the 2-mol/1-bond fast path; otherwise a slot with
   a reaction center goes to `count_slot_instances` and a pure-context
@@ -262,6 +268,10 @@ O(N_seed_embs · partner-BFS) to O(seed_bond_candidates).
 The invariant gate `kFastMatchInvariant` (in `engine_profile.hpp`) runs
 generic and fast in parallel and asserts equality — flip it on while
 refactoring either path, off before benchmarking.
+`kSingleMatchInvariant` does the same for `count_embeddings_single`
+against `count_embeddings_single_reference`: the count and the list of
+assignments must agree, in order, since the samplers index that list with
+a random draw.
 
 ## Complex tracking
 

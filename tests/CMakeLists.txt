@@ -983,6 +983,19 @@ add_test(
     COMMAND component_name_digits_test ${_rulemonkey_test_dir}/cpp/component_name_digits_model.xml
 )
 
+# The single-molecule matcher works on 64-bit masks of a type's components,
+# compiled at load, and falls back to the older matcher above 64 (issue
+# #130).  Writes a model with types of 1, 2, 63, 64 and 65 components, named
+# apart and all alike, and checks counts whose value is known on both sides
+# of that line; then flips every site, so the sampler has to reach each one.
+add_executable(compiled_match_test cpp/compiled_match_test.cpp)
+target_link_libraries(compiled_match_test PRIVATE rulemonkey)
+
+add_test(
+    NAME compiled_match_test
+    COMMAND compiled_match_test ${CMAKE_CURRENT_BINARY_DIR}/compiled_match_model.xml
+)
+
 # A rule that makes a molecule whose type declares a component more than
 # once put every state and bond the product lists for those components on
 # the first of them (issue #223): `0 -> A(x~1,x~1)` made A(x~0,x~1), and a
