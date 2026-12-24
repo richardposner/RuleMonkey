@@ -27,6 +27,7 @@
 // point is the observable / function value at --t-end, matching BNG's
 // parameter_scan, which extracts the last `.gdat` row of each run.
 
+#include "numeric_args.hpp"
 #include "rulemonkey/simulator.hpp"
 
 #include <chrono>
@@ -39,42 +40,32 @@
 
 namespace {
 
+// Strict numeric arguments (issue #220): the whole argument must be the
+// number, or the run stops naming the argument and the value.
 double parse_double(const char* arg, const char* name) {
-  try {
-    return std::stod(arg);
-  } catch (const std::exception& e) {
-    throw std::runtime_error(std::string("rm_scan: ") + name + " requires a numeric value, got '" +
-                             arg + "' (" + e.what() + ")");
-  }
+  return rulemonkey::cli::parse_double("rm_scan", name, arg);
 }
 
 int parse_int(const char* arg, const char* name) {
-  try {
-    return std::stoi(arg);
-  } catch (const std::exception& e) {
-    throw std::runtime_error(std::string("rm_scan: ") + name + " requires an integer, got '" + arg +
-                             "' (" + e.what() + ")");
-  }
+  return rulemonkey::cli::parse_int("rm_scan", name, arg);
 }
 
 std::uint64_t parse_uint64(const char* arg, const char* name) {
-  try {
-    return std::stoull(arg);
-  } catch (const std::exception& e) {
-    throw std::runtime_error(std::string("rm_scan: ") + name +
-                             " requires a non-negative integer, got '" + arg + "' (" + e.what() +
-                             ")");
-  }
+  return rulemonkey::cli::parse_uint64("rm_scan", name, arg);
 }
 
-// Splits a comma-separated list of doubles for --values.
+// Splits a comma-separated list of doubles for --values.  Spaces and tabs
+// around an entry are dropped, so "1e-3, 2e-3" reads as two values.
 std::vector<double> parse_value_list(const char* arg) {
   std::vector<double> out;
   const std::string s = arg;
   std::size_t pos = 0;
   while (pos <= s.size()) {
     const std::size_t comma = s.find(',', pos);
-    const std::string tok = s.substr(pos, comma - pos);
+    std::string tok = s.substr(pos, comma - pos);
+    const std::size_t first = tok.find_first_not_of(" \t");
+    tok = (first == std::string::npos) ? std::string()
+                                       : tok.substr(first, tok.find_last_not_of(" \t") - first + 1);
     if (tok.empty())
       throw std::runtime_error("rm_scan: --values has an empty entry in '" + s + "'");
     out.push_back(parse_double(tok.c_str(), "--values"));
@@ -162,7 +153,14 @@ int main(int argc, char* argv[]) {
       } else if (std::strcmp(argv[i], "--bifurcate") == 0) {
         bifurcate = true;
       } else if (std::strcmp(argv[i], "--reset-conc") == 0) {
-        reset_conc = parse_int(take_value(i, argc, argv), "--reset-conc") != 0;
+        // 0 or 1 only, as the usage says: any other integer used to
+        // count as 1 (issue #220).
+        const int rc = parse_int(take_value(i, argc, argv), "--reset-conc");
+        if (rc != 0 && rc != 1) {
+          std::cerr << "rm_scan: --reset-conc must be 0 or 1 (got " << rc << ")\n";
+          return 1;
+        }
+        reset_conc = (rc == 1);
       } else if (std::strcmp(argv[i], "--print-functions") == 0) {
         print_functions = true;
       } else if (std::strcmp(argv[i], "-no-bscb") == 0) { // deprecated (issue #139)

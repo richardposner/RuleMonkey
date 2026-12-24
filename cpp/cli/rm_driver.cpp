@@ -48,8 +48,10 @@
 //   Not combinable with --save-state / --load-state / --species, which
 //   describe one trajectory's final state.
 
+#include "numeric_args.hpp"
 #include "rulemonkey/simulator.hpp"
 
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -63,32 +65,18 @@
 
 namespace {
 
+// Strict numeric arguments (issue #220): the whole argument must be the
+// number, or the run stops naming the argument and the value.
 double parse_double(const char* arg, const char* name) {
-  try {
-    return std::stod(arg);
-  } catch (const std::exception& e) {
-    throw std::runtime_error(std::string("rm_driver: ") + name +
-                             " requires a numeric value, got '" + arg + "' (" + e.what() + ")");
-  }
+  return rulemonkey::cli::parse_double("rm_driver", name, arg);
 }
 
 int parse_int(const char* arg, const char* name) {
-  try {
-    return std::stoi(arg);
-  } catch (const std::exception& e) {
-    throw std::runtime_error(std::string("rm_driver: ") + name + " requires an integer, got '" +
-                             arg + "' (" + e.what() + ")");
-  }
+  return rulemonkey::cli::parse_int("rm_driver", name, arg);
 }
 
 std::uint64_t parse_uint64(const char* arg, const char* name) {
-  try {
-    return std::stoull(arg);
-  } catch (const std::exception& e) {
-    throw std::runtime_error(std::string("rm_driver: ") + name +
-                             " requires a non-negative integer, got '" + arg + "' (" + e.what() +
-                             ")");
-  }
+  return rulemonkey::cli::parse_uint64("rm_driver", name, arg);
 }
 
 // Writes one .gdat table: a `# time <columns>` header, then one row per
@@ -166,8 +154,9 @@ int main(int argc, char* argv[]) {
 
     // Parse remaining args: seed (positional, may appear at most once) and
     // flags (named).  Reject unknown `--*` / `-*` flags up front so a typo
-    // (e.g. `--seed 7`) is not silently parsed as the seed positional via
-    // `std::stoull` and crash with an opaque "stoull: no conversion".
+    // (e.g. `--seed 7`) is not read as the seed and refused as a number.
+    // A `-` followed by a digit or `.` is a number, not a flag: it goes to
+    // the seed parser, which refuses it as a negative seed (`-0` is 0).
     for (int i = 4; i < argc; ++i) {
       if (std::strcmp(argv[i], "-no-bscb") == 0) { // deprecated (issue #139)
         bscb = false;
@@ -229,7 +218,8 @@ int main(int argc, char* argv[]) {
         }
         t_start = parse_double(argv[i], "--t-start");
         t_start_set = true;
-      } else if (argv[i][0] == '-') {
+      } else if (argv[i][0] == '-' && std::isdigit(static_cast<unsigned char>(argv[i][1])) == 0 &&
+                 argv[i][1] != '.') {
         std::cerr << "rm_driver: unknown flag '" << argv[i]
                   << "'.  See usage above for the supported set.\n";
         return 1;

@@ -50,6 +50,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`rm_driver` and `rm_scan` refuse a numeric argument with trailing text
+  instead of truncating it (issue #220).** Both read numbers with
+  `std::stoi` / `std::stod` / `std::stoull`, which take the longest numeric
+  prefix and drop the rest, and exited 0. `--reps 1e3` ran one replicate and
+  `--sd-out` wrote a standard deviation of 0 for a stochastic model (1000
+  replicates of the issue's birth-death model give SD 10.2); `n_steps 4x`
+  ran 4 steps; `rm_scan --n-points 3x --n-steps 1e2` ran 3 points of 1 step;
+  a seed of `1.5` was 1, and `rm_scan --seed -1` wrapped to
+  18446744073709551615. Every numeric argument of both drivers must now be
+  the whole number. An integer argument takes plain digits or a whole number
+  in decimal notation, checked on the digits rather than a rounded double, so
+  `--reps 1e3` is 1000 and `1.0000000000000001` is refused. A real argument
+  must be a finite decimal number. Trailing text, a fraction for an integer,
+  a negative seed, hexadecimal, `inf`, `nan`, surrounding whitespace and
+  values out of range stop the run with a message naming the argument and
+  the value: `rm_driver: n_steps requires an integer, got '4x' (trailing
+  text 'x')`. `rm_scan --reset-conc` takes only 0 or 1, as its usage says;
+  any other integer used to count as 1. Spaces around an `rm_scan --values`
+  entry are still allowed (`--values "1e-3, 2e-3"`), and `rm_driver ... -1`
+  is refused as a negative seed rather than an unknown flag. New test
+  `cli_strict_numeric_args` runs both drivers on 43 bad command lines and 9
+  pairs of good ones; on `main`, 31 of the bad ones run with exit 0 and 2 of
+  the good spellings (`--reps 2e1`, `n_steps 1e1`) print a different table
+  from the plain-integer one.
+
 - **A Species observable whose quantity relation a count of zero satisfies
   counts the complexes it does not match (issue #218).** BNG2 applies the
   relation of `Species NoR R()<1` (or `R()<=1`, `R()<2`, `R()==0`,
