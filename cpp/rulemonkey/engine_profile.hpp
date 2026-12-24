@@ -150,6 +150,12 @@ inline constexpr bool kFenwickInvariant = false;
 // A/B signal under this configuration.
 inline constexpr bool kFastMatchInvariant = false;
 
+// count_embeddings_single on compiled components vs the string-matching
+// count_embeddings_single_reference: same count, same assignments in the same
+// order (issue #130).  Also aborts on a pattern the loader left uncompiled
+// that it could have compiled.
+inline constexpr bool kSingleMatchInvariant = false;
+
 // Cycle-bond-counter product-molecularity short-circuit vs BFS.
 inline constexpr bool kProductMolInvariant = false;
 

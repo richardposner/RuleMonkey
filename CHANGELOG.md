@@ -31,6 +31,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Matching a pattern against one molecule is faster (issue #130).** The
+  matcher compared component names as strings and allocated several
+  buffers on every call, and it runs several times per event. Which
+  components of a molecule a pattern component can go to depends only on
+  the molecule type, so that is now worked out once, at load, and a match
+  tests the bits of a 64-bit mask. All 17 models of
+  `harness/perf_baseline.py` take less time per event: 60% less on `AN`,
+  46% on `fceri_ji`, 29% on `e1`, 16% on `machine`, and 4% on `tlbr`,
+  which spends its time breaking bonds. Molecule types and patterns of
+  more than 64 components keep the old matcher. Output is byte-identical.
+
 - **The recount of one molecule's row in a rule's tables is now one
   function (issue #128).** It was written inline in the event loop's
   `incremental_update`. It is now `refresh_mol_row`, which brings a stored
