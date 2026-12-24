@@ -1579,11 +1579,15 @@ if(TARGET rm_driver)
         # in 80 s from a Release build, so `ctest --preset debug` always
         # failed here on time alone.
         #
+        # The suite has since grown to 27 models, and 1800 s ran out too: the
+        # ubuntu asan job took 1110 to 1769 s in 13 runs, and on a slower
+        # runner (PR #242) it was killed with 26 models passed and none failed.
+        #
         # The longer limit applies to sanitizer and Debug builds only, so a
         # release build that slows down still fails here.
         set(_bng_oracle_timeout 600)
         if(RULEMONKEY_ENABLE_ASAN OR RULEMONKEY_ENABLE_TSAN OR CMAKE_BUILD_TYPE STREQUAL "Debug")
-            set(_bng_oracle_timeout 1800)
+            set(_bng_oracle_timeout 3600)
         endif()
         set_tests_properties(bng_oracle PROPERTIES TIMEOUT ${_bng_oracle_timeout})
     endif()
