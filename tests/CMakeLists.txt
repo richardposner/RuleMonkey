@@ -158,9 +158,17 @@ add_test(
 
 # Homodimer rate parity: small-N steady state of A+A<->AA must match the
 # chemical-master-equation analytic mean.  Pins down the same_components
-# branch in compute_propensity (deflated `(ab²−ab_sq)/2`) plus the
+# branch in compute_propensity (`(a·b − Σ count_a·count_b)·sf`) plus the
 # retry-until-distinct sampler against the CME — a regression in either
-# would shift the equilibrium population by O(1/N).
+# would shift the equilibrium population by O(1/N).  The same against the
+# CME for same-site rules whose two patterns differ (issue #215), where
+# BNG2's symmetry factor 1 makes every ordered pair a reaction, and for a
+# molecule holding a site for each pattern, which must not pair with itself.
+# Two arms run whole complexes to an analytic mean: one whose two reactants
+# are both counted on the first molecule of each complex, though they bind
+# on different ones, and one whose bond is made inside a reactant with a
+# same-type pure-context partner, which the loader keeps off the same-site
+# path.
 add_executable(homodimer_rate_test cpp/homodimer_rate_test.cpp)
 target_link_libraries(homodimer_rate_test PRIVATE rulemonkey)
 
@@ -168,6 +176,7 @@ add_test(
     NAME homodimer_rate_test
     COMMAND homodimer_rate_test
         ${_rulemonkey_test_dir}/reference/nfsim/xml/A_plus_A.xml
+        ${_rulemonkey_test_dir}/cpp/same_site_asym_model.xml
 )
 
 # DOR1 rate parity (issue #34): a bimolecular rule with ONE tagged reactant
@@ -302,7 +311,7 @@ add_test(
 # folded into a parameter, and requires the two to agree on the trajectory
 # (the skip is exact) AND on the wall time (the skip is free).  The twin also
 # covers the other direction: add_molecules moves the observable from outside
-# the event loop, where the value cache is the only thing watching.
+# the event loop, and the rates have to follow.
 add_executable(local_fcn_rescan_gate_test cpp/local_fcn_rescan_gate_test.cpp)
 target_link_libraries(local_fcn_rescan_gate_test PRIVATE rulemonkey)
 
@@ -362,6 +371,28 @@ add_test(
         ${_rulemonkey_test_dir}/cpp/dynamic_rate_species_cx_model.xml
 )
 
+# Species observables whose quantity relation a count of zero satisfies
+# (issue #218): `R()<1`, `R()<=1`, `R()==0`.  BNG2 counts every species the
+# relation passes on, including those with no match at all.  Exact counts on
+# the issue's static model, at session build and after each session-API change
+# to the pool, and exact equalities along trajectories of the two BNG2-oracle
+# models between observables counted by the sample-time walk, by the tracker
+# at sample time and by the tracker after every event.  Also the rate the
+# tracker seeds at session build, read by the only rule that can fire at
+# t=0, and the load-time refusal of a relation BNGL cannot write.
+add_executable(species_zero_count_test cpp/species_zero_count_test.cpp)
+target_link_libraries(species_zero_count_test PRIVATE rulemonkey)
+
+add_test(
+    NAME species_zero_count_test
+    COMMAND species_zero_count_test
+        ${_rulemonkey_test_dir}/cpp/species_zero_static_model.xml
+        ${_rulemonkey_test_dir}/cpp/species_zero_seed_model.xml
+        ${_rulemonkey_test_dir}/bng_oracle/xml/species_zero_bind.xml
+        ${_rulemonkey_test_dir}/bng_oracle/xml/species_zero_count.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/species_zero_count_state.txt
+)
+
 # The multi-pattern half of the same defect (issue #81).  #80 admitted a
 # Species observable to the tracker only when it declared exactly one
 # pattern, so a multi-pattern one kept the per-event O(pool) walk.  Lifting
@@ -405,6 +436,28 @@ add_test(
         ${_rulemonkey_test_dir}/reference/nfsim/xml/A_plus_A.xml
         ${_rulemonkey_test_dir}/models/feature_coverage/xml/ft_mm_ratelaw.xml
 )
+
+# A truncated or corrupt state file fails at load with an error naming the
+# file and the fault (issue #224).  load_state used the counts and ids it
+# read unchecked: a file cut short hung or failed with `vector`, and an id
+# out of range segfaulted.  The test loads every prefix of a saved file and
+# one corruption per check the reader makes (ids out of range, a bond that is
+# not mutual, a complex its bonds do not connect, free lists that miss a
+# slot, ...), and checks the round trip still matches the in-process run.
+# The model has bonds, component states and free slots.  Run under the asan
+# preset too, where an unchecked index is a heap-buffer-overflow.
+add_executable(state_file_validation_test cpp/state_file_validation_test.cpp)
+target_link_libraries(state_file_validation_test PRIVATE rulemonkey)
+
+add_test(
+    NAME state_file_validation_test
+    COMMAND state_file_validation_test
+        ${_rulemonkey_test_dir}/cpp/state_file_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/state_file_validation
+)
+# On main a cut file can hang the load; fail in minutes, not at the
+# default ctest timeout.
+set_tests_properties(state_file_validation_test PROPERTIES TIMEOUT 300)
 
 # Public-API coverage: surface-area regressions on getters and behavioral
 # methods that aren't otherwise exercised by the parity tests.  Pins down
@@ -848,6 +901,22 @@ add_test(
     COMMAND deleted_local_rate_test ${_rulemonkey_test_dir}/cpp/deleted_local_rate_model.xml
 )
 
+# Local rates after a paused session's add_molecules, add_species and
+# remove_species (issues #238, #239).  The calls priced a molecule in a reused
+# slot from the deleted molecule's observable entry, add_molecules skipped a
+# local rate that reads a global observable, and an event that brought that
+# observable back to its value before the call left the rates stale.  Means
+# against closed forms, and checks that hold at every seed.
+add_executable(session_local_rate_test cpp/session_local_rate_test.cpp)
+target_link_libraries(session_local_rate_test PRIVATE rulemonkey)
+
+add_test(
+    NAME session_local_rate_test
+    COMMAND session_local_rate_test
+        ${_rulemonkey_test_dir}/cpp/deleted_local_rate_model.xml
+        ${_rulemonkey_test_dir}/cpp/session_global_rate_model.xml
+)
+
 # A Fixed-species clamp that deletes its surplus erased the deleted molecules
 # from the event's set of touched molecules, so their observable
 # contributions and rule counts were never taken out: A(s~0), held at 100,
@@ -882,6 +951,22 @@ add_test(
             ${_rulemonkey_test_dir}/cpp/fixed_species_inferred_types_model.xml
 )
 
+# An event that deletes a molecule of one type and gives its slot to one of
+# another left the rules over the deleted type counting it, since the event's
+# update picked its rules by the type of the molecule now in the slot.  The
+# Fixed-species clamp does this, after a rule that deletes or on its own, and
+# so does a rule whose XML lists its Delete before its Add.  Checks each
+# against closed forms within four standard errors.
+add_executable(slot_reuse_test cpp/slot_reuse_test.cpp)
+target_link_libraries(slot_reuse_test PRIVATE rulemonkey)
+
+add_test(
+    NAME slot_reuse_test
+    COMMAND slot_reuse_test ${_rulemonkey_test_dir}/cpp/slot_reuse_model.xml
+            ${_rulemonkey_test_dir}/cpp/fixed_species_identity_model.xml
+            ${_rulemonkey_test_dir}/cpp/slot_reuse_delete_first_model.xml
+)
+
 # A pattern component's name resolves to a component of its molecule type
 # at load, stripping trailing digits only when the type has no component of
 # the exact name; the rule and observable matcher then stripped them again
@@ -896,6 +981,22 @@ target_link_libraries(component_name_digits_test PRIVATE rulemonkey)
 add_test(
     NAME component_name_digits_test
     COMMAND component_name_digits_test ${_rulemonkey_test_dir}/cpp/component_name_digits_model.xml
+)
+
+# A rule that makes a molecule whose type declares a component more than
+# once put every state and bond the product lists for those components on
+# the first of them (issue #223): `0 -> A(x~1,x~1)` made A(x~0,x~1), and a
+# product bonding both sites of P(x,x) ended the run.  Runs one rule per
+# shape and checks every complex against BNG2's network species; edited
+# copies take numbered component names and refuse a component listed more
+# times than its type declares it.
+add_executable(add_repeated_components_test cpp/add_repeated_components_test.cpp)
+target_link_libraries(add_repeated_components_test PRIVATE rulemonkey)
+
+add_test(
+    NAME add_repeated_components_test
+    COMMAND add_repeated_components_test
+            ${_rulemonkey_test_dir}/cpp/add_repeated_components_model.xml
 )
 
 # N-ary reactant rules (issues #24, #26): a rule such as `A + A + A -> P` used
@@ -943,6 +1044,28 @@ add_test(
     COMMAND multimol_rate_test
         ${_rulemonkey_test_dir}/cpp/multimol_deadend_model.xml
         ${_rulemonkey_test_dir}/cpp/multimol_overlap_model.xml
+)
+
+# A context reactant pattern joined by `.` (issue #216): `E(s~1).E(s~0) +
+# S(x~p) -> E(s~1).E(s~0) + S(x~u)` was priced per matching complex but drawn
+# by walking pattern bonds out of the seed, which never reaches the second E,
+# so every draw was a null event and the rule never fired.  Runs the
+# bng_oracle models context_dot_joined and context_dot_joined_b, whose rates
+# that suite scores against BNG2, and requires that none of their rules makes
+# a null event -- which a count left stale by an event elsewhere in the
+# complex also makes; then the issue's own model, and a pair in one complex
+# under -no-bscb, against their closed forms.
+add_executable(dot_context_test cpp/dot_context_test.cpp)
+target_link_libraries(dot_context_test PRIVATE rulemonkey)
+
+add_test(
+    NAME dot_context_test
+    COMMAND dot_context_test
+        ${_rulemonkey_test_dir}/bng_oracle/xml/context_dot_joined.xml
+        ${_rulemonkey_test_dir}/bng_oracle/xml/context_dot_joined_b.xml
+        ${_rulemonkey_test_dir}/cpp/dot_context_issue_model.xml
+        ${_rulemonkey_test_dir}/cpp/dot_context_samecx_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/dot_context_stderr.txt
 )
 
 # Reaction-center counting (issue #88): a rule fires once per distinct image
@@ -1497,11 +1620,15 @@ if(TARGET rm_driver)
         # in 80 s from a Release build, so `ctest --preset debug` always
         # failed here on time alone.
         #
+        # The suite has since grown to 27 models, and 1800 s ran out too: the
+        # ubuntu asan job took 1110 to 1769 s in 13 runs, and on a slower
+        # runner (PR #242) it was killed with 26 models passed and none failed.
+        #
         # The longer limit applies to sanitizer and Debug builds only, so a
         # release build that slows down still fails here.
         set(_bng_oracle_timeout 600)
         if(RULEMONKEY_ENABLE_ASAN OR RULEMONKEY_ENABLE_TSAN OR CMAKE_BUILD_TYPE STREQUAL "Debug")
-            set(_bng_oracle_timeout 1800)
+            set(_bng_oracle_timeout 3600)
         endif()
         set_tests_properties(bng_oracle PROPERTIES TIMEOUT ${_bng_oracle_timeout})
     endif()
@@ -1531,4 +1658,18 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/harness/event_trace_width.py --self-test
     )
     set_tests_properties(event_trace_width_selftest PROPERTIES TIMEOUT 60)
+
+    # A crashing rm_driver fails the parity harnesses (issue #221): the
+    # feature_coverage CI gate used to drop a rep that segfaulted, exited
+    # nonzero or timed out and pass the model on the reps left, or call a
+    # model with none left "other" and exit 0; benchmark_full, basicmodels
+    # and benchmark_validate filed the crash as a TIMEOUT.  Stand-in sh
+    # drivers in RM_DRIVER's place, so no rm_driver and POSIX only.
+    if(NOT WIN32)
+        add_test(
+            NAME rep_failures_test
+            COMMAND ${Python3_EXECUTABLE} ${_rulemonkey_test_dir}/harness/test_rep_failures.py
+        )
+        set_tests_properties(rep_failures_test PROPERTIES TIMEOUT 300)
+    endif()
 endif()

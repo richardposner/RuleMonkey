@@ -240,16 +240,25 @@ jobs:
           # stream alone can push a small model past tz 5 (issue #88 moved
           # ft_catalytic_unbinding to tz 6.82 with an E_free SE of 0.71
           # against a true ~2.5; it reads 2.50 at 20 reps).
+          #
+          # The runner exits 1 when a model failed or went untested (an RM
+          # rep that crashed, exited nonzero or timed out fails its model;
+          # a missing reference leaves it untested) and 2 when it cannot
+          # start.  Take that status from the far side of the pipe into
+          # tee, which the default shell would drop (issue #221).
+          set -o pipefail
+          rc=0
           python3 harness/benchmark_feature_coverage.py --reps 10 \
-            | tee build/feature_coverage_console.log
-          # Fail the job if any model failed.  The runner's tail line is
-          # exactly "TOTAL: X PASS / Y FAIL / Z other"; we extract Y.
+            | tee build/feature_coverage_console.log || rc=$?
+          # Second check, from the log.  The runner's tail line is exactly
+          # "TOTAL: X PASS / Y FAIL / Z other"; we extract Y.  No such line
+          # reads as a failure.
           fails=$(grep -oE 'TOTAL: [0-9]+ PASS / [0-9]+ FAIL' \
                     build/feature_coverage_console.log \
-                  | tail -1 | grep -oE '/ [0-9]+ FAIL' | grep -oE '[0-9]+')
-          echo "FAIL count: ${fails:-?}"
-          if [[ "${fails:-1}" != "0" ]]; then
-            echo "::error::feature_coverage benchmark reported failures"
+                  | tail -1 | grep -oE '/ [0-9]+ FAIL' | grep -oE '[0-9]+') || true
+          echo "exit status: ${rc}, FAIL count: ${fails:-?}"
+          if [[ "${rc}" != "0" || "${fails:-1}" != "0" ]]; then
+            echo "::error::feature_coverage: failed or untested models (exit ${rc}, FAIL count ${fails:-?}); see the list above TOTAL"
             exit 1
           fi
 

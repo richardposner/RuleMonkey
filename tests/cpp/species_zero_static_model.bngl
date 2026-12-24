@@ -1,0 +1,29 @@
+# Species observables whose relation a count of zero satisfies, on a pool no
+# rule changes (issue #218).  BNG2 counts lt2 and le1 as the last three seed
+# species (55 complexes) and eq0 as the last (5): the free L(r,r) holds no
+# R, so its count of 0 passes each relation.  lt2b counts bound R, which
+# only the first species has two of, so it is the same 55 through a pattern
+# the incremental tracker keeps rather than the sample-time walk.  (BNG2
+# builds no network for a model without rules; these numbers are its ODE
+# output at t=0 with the rule R(s~u) -> R(s~p) 0 added.)
+begin model
+begin molecule types
+  L(r,r)
+  R(l,s~u~p)
+end molecule types
+begin seed species
+  L(r!1,r!2).R(l!1,s~p).R(l!2,s~u) 10
+  L(r!1,r).R(l!1,s~u)              20
+  R(l,s~p)                         30
+  L(r,r)                           5
+end seed species
+begin observables
+  Species lt2  R()<2
+  Species le1  R()<=1
+  Species eq0  R()==0
+  Species lt2b R(l!+)<2
+end observables
+end model
+begin actions
+  writeXML()
+end actions

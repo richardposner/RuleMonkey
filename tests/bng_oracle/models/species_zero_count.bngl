@@ -1,0 +1,120 @@
+# Species observables whose quantity relation a count of zero satisfies
+# (issue #218).
+#
+# BNG2 applies a Species pattern's relation to every species
+# (Observable::match), so `R()<1`, `R()<=1`, `R()<2`, `R()==0` and `R()>=0`
+# count a species with no match at all, including one that holds no R.
+# RuleMonkey 3.14.0 counted only complexes the pattern matched, so all of
+# these came out low, with no warning, and the rate laws reading them ran
+# slow.  Every channel is first order, so the BNG2 ODE is the mean of the
+# SSA.  The observables below count across the whole pool, so they move with
+# every channel that makes, deletes, joins or splits a complex.
+#
+#   Static R species, untouched by any rule: L(r!1,r!2).R.R 10,
+#   L(r!1,r).R 20, R 30 and L(r,r) 5.
+#     lt2   R()<2     every complex but the 10 with two R
+#     le1   R()<=1    the same
+#     eq0   R()==0    every complex but the 60 with an R
+#     ge0   R()>=0    every complex
+#     gt0   R()>0     the 60 with an R (control: no zero count)
+#     MoR   Molecules {MatchOnce}R()<2: BNG2 reads no quantity on a
+#           Molecules observable, so this is the 60 complexes with an R.
+#           RuleMonkey 3.14.0 applied the relation, for 50.
+#   200 A(b!1).B(a!1), which unbind at koff, lose the B (the A stays) at kdB;
+#   free B is deleted at kdf; 100 D deleted at kdel; S made at ksyn.
+#     NoB   B()<1           complexes with no B.  Z is made at kz*NoB.
+#     NoBb  B(a!+)<1        complexes with no bound B.  Z2 is made at
+#                           kz2*NoBb.
+#     NoAB  A(b!1).B(a!1)<1 the same complexes, through a two-molecule
+#                           pattern no rate law reads.
+#     two   B()<1 R()<2     NoB + lt2: each pattern counts on its own.
+#   Local functions, 100 molecules per arm, each flipping s at k*Obs(x):
+#     Pm0  molecule tag on Pm, NoPm = Pm(b!+)<1: the tagged Pm is unbound,
+#          so its own count is 0 and passes.
+#     Po0  molecule tag on Po, NoX = X()<1: Po is not an X, so the count
+#          at the tagged molecule is 0 and passes.
+#     Qc0  complex tag on Qc, NoXc = X()<1: the species holds no X.
+#   All three decay at k, 100*exp(-k*t): 36.79 at t = 100.  RuleMonkey
+#   3.14.0 read 0 for each, so none of them ever fired.
+begin model
+begin parameters
+  koff  0.01
+  kdB   0.005
+  kdf   0.01
+  kdel  0.01
+  ksyn  1
+  kz    0.001
+  kz2   0.0005
+  k     0.01
+end parameters
+begin molecule types
+  L(r,r)
+  R(l,s~u~p)
+  A(b)
+  B(a)
+  D()
+  S()
+  Z()
+  Z2()
+  Pm(b,s~0~1)
+  Po(s~0~1)
+  Qc(s~0~1)
+  X()
+end molecule types
+begin seed species
+  L(r!1,r!2).R(l!1,s~p).R(l!2,s~u)  10
+  L(r!1,r).R(l!1,s~u)               20
+  R(l,s~p)                          30
+  L(r,r)                            5
+  A(b!1).B(a!1)                     200
+  D()                               100
+  Pm(b,s~0)                         100
+  Po(s~0)                           100
+  Qc(s~0)                           100
+end seed species
+begin observables
+  Species   lt2   R()<2
+  Species   le1   R()<=1
+  Species   eq0   R()==0
+  Species   ge0   R()>=0
+  Species   gt0   R()>0
+  Molecules MoR   {MatchOnce}R()<2
+  Species   NoB   B()<1
+  Species   NoBb  B(a!+)<1
+  Species   NoAB  A(b!1).B(a!1)<1
+  Species   two   B()<1 R()<2
+  Species   NoPm  Pm(b!+)<1
+  Species   NoX   X()<1
+  Species   NoXc  X()<1
+  Molecules Z_n   Z()
+  Molecules Z2_n  Z2()
+  Molecules S_n   S()
+  Molecules D_n   D()
+  Molecules AB    A(b!1).B(a!1)
+  Molecules Pm0   Pm(s~0)
+  Molecules Po0   Po(s~0)
+  Molecules Qc0   Qc(s~0)
+end observables
+begin functions
+  fz()   = kz*NoB
+  fz2()  = kz2*NoBb
+  fPm(x) = k*NoPm(x)
+  fPo(x) = k*NoX(x)
+  fQc(x) = k*NoXc(x)
+end functions
+begin reaction rules
+  UB:  A(b!1).B(a!1) -> A(b) + B(a)  koff
+  DB:  A(b!1).B(a!1) -> A(b)         kdB
+  DF:  B(a) -> 0                     kdf
+  DD:  D() -> 0                      kdel
+  MS:  0 -> S()                      ksyn
+  MZ:  0 -> Z()                      fz()
+  MZ2: 0 -> Z2()                     fz2()
+  FPm: Pm(s~0)%x -> Pm(s~1)%x        fPm(x)
+  FPo: Po(s~0)%x -> Po(s~1)%x        fPo(x)
+  FQc: %x:Qc(s~0) -> %x:Qc(s~1)      fQc(x)
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

@@ -1,0 +1,283 @@
+# An untransformed (context) reactant pattern whose molecules are joined with
+# `.` and not all bonded to one another in the pattern (issue #216).
+#
+# `E(s~1).E(s~0)` means two E, one in state 1 and one in state 0, anywhere in
+# the same complex.  RuleMonkey counted such a pattern correctly -- one
+# reaction per matching complex, as BNG2 expands it -- but drew it by walking
+# the pattern's bonds out of the seed molecule, which never reaches a molecule
+# no pattern bond leads to.  Every draw of the rule was a null event and the
+# rule never fired: `E(s~1).E(s~0) + S(x~p) -> E(s~1).E(s~0) + S(x~u)` left
+# S(x~p) at 500 for BNG2's 370.4 at t = 10.  A rule that transforms the
+# pattern was right, because a slot with a reaction center is drawn over its
+# reaction instances, which place the `.`-joined pieces.
+#
+# Every channel has its own molecule types.  The catalytic channels hold their
+# catalyst complexes fixed, so the substrate decays pseudo-first-order and the
+# ODE is its exact mean; the synthesis channels' product counts are linear in
+# the catalyst populations, whose dynamics are first-order, so the ODE is
+# their exact mean as well.
+#
+#   Dot_A        the issue's rule, context in reactant slot A; decoy dimers
+#                with no s~0 and monomers of either state, which a match
+#                across complexes would count
+#   Dot_B        the same with the context in slot B
+#   Any_A        `Ec(s~1).Ec()` on dimers and on linear trimers, which hold
+#                two or four embeddings each but are one reaction apiece
+#   Mixed_A      `Ad(b!1).Bd(a!1).Cd()`: a bonded pair and a third molecule
+#                bonded to the A at a site the pattern does not name
+#   Mixed_seed   `Ck().Ak(b!1).Bk(a!1)`: the same complexes, written with the
+#                unbonded piece first, so the seed is the piece no bond
+#                reaches and the bonded pair is placed from the complex
+#   Hub_B        `Ae(b!1).Be(a!1).Be(x~p)` in slot B, on an A bonded to two B:
+#                whether the second B can be placed depends on which B the
+#                bond reached, so the draw has to branch over both
+#   Syn_dot      unimolecular synthesis from `Ef(s~1).Ef(s~0)` context
+#   Syn_hub      unimolecular synthesis from `Ag(b!1).Bg(a!1).Bg(x~p)`.  The
+#                unimolecular sampler placed the `.`-joined B after
+#                committing to one bond, and on an A bonded to a B(x~u) and a
+#                B(x~p) dead-ended half the time: 3/4 of BNG2's rate
+#   Flip_A       Flip_B and Flip_uni: catalyst dimers whose subunits flip
+#                state and whose bonds break for the whole run, so a complex
+#                enters and leaves the matching set as molecules other than
+#                the one counted change
+#   Bond_A       `Eu(s~1).Eu(s~0) + Tu(y!1).Uu(y!1)`: the other reactant
+#                holds a bond.  The count checked every bond of the rule's
+#                reactant pattern, found the other slot's unplaced, and read
+#                zero: the rule never fired
+#   Bond_B       the same with the context in slot B
+#   Scaf_A       Scaf_uni: `Ew(s~1).Ew(s~0)` on E-Scw-Scw-E whose Es flip,
+#                three bonds apart where this model's deepest pattern (Sym's)
+#                spans two.  A flip recounted the molecules within two bonds
+#                of it and left the other E's count stale
+#   Piece_A      Piece_uni: `Ax(b!1).Bx(a!1).Cx(s~1)` with the C three bonds
+#                from the A, flipping; Cx is no rule's seed type, so its flips
+#                reached no rule at all
+#   Sym_A        Sym_uni: `Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy()` on a B with
+#                two c sites, the first holding a C(s~0): the count followed
+#                the first c and missed the match through the second
+#   Cen_uni      `Kk(Y~U).Kk(Y~U) -> Kk(Y~U).Kk(Y~P)` on Kk-Xk-Xk-Kk whose
+#                Ks flip back: a disjoint pattern with a reaction center,
+#                its second K three bonds from the first.  A flip of one K
+#                left the other's count stale, and the rule ran slow
+#   Wide_uni     Scaf_uni again, on Ez-Scz-Scz-Ez where Ez's state
+#                component s comes 65th: an event records the components it
+#                writes in a 64-bit mask, and a write past the 64th marked
+#                nothing, so a flip of s never asked for the recount
+begin model
+begin parameters
+  N0     500       # substrate per catalytic channel
+  k      1.0e-3    # catalytic rate: k*30*t_end = 0.6
+  ksyn   0.2       # unimolecular synthesis per matching complex
+  kh     0.005     # synthesis from a dynamic context and a fixed S pool
+  kf     0.5       # subunit state flips, both ways
+  kd     0.02      # dimer breakup: a third of the dimers part by t_end
+  S0     50        # fixed context pool of the Flip_A / Flip_B channels
+  N1     40        # dynamic catalyst complexes of the Scaf and Piece channels
+end parameters
+begin molecule types
+  Ea(e,s~0~1)
+  Sa(x~u~p)
+  Eb(e,s~0~1)
+  Sb(x~u~p)
+  Ec(l,r,s~0~1)
+  Sc(x~u~p)
+  Ad(b,c)
+  Bd(a)
+  Cd(a)
+  Sd(x~u~p)
+  Ak(b,c)
+  Bk(a)
+  Ck(a)
+  Sk(x~u~p)
+  Ae(b,b)
+  Be(a,x~u~p)
+  Se(x~u~p)
+  Ef(e,s~0~1)
+  Pf()
+  Ag(b,b)
+  Bg(a,x~u~p)
+  Pg()
+  Eh(l,r,s~0~1)
+  Sh()
+  Qh()
+  Ei(l,r,s~0~1)
+  Si()
+  Qi()
+  Ej(l,r,s~0~1)
+  Qj()
+  Eu(e,s~0~1)
+  Tu(y)
+  Uu(y)
+  Ev(e,s~0~1)
+  Tv(y)
+  Uv(y)
+  Ew(d,s~0~1)
+  Scw(a,b)
+  Sw()
+  Qw()
+  Pw()
+  Ax(b,c)
+  Bx(a)
+  Xx(a,c)
+  Yx(x,c)
+  Cx(y,s~0~1)
+  Sx()
+  Qx()
+  Px()
+  Ay(b,d)
+  By(a,c,c)
+  Cy(b,s~0~1)
+  Dy(a)
+  Sy()
+  Kk(x,Y~U~P)
+  Xk(k,x)
+  # Wide_uni: c0..c62 and d put s at index 64
+  Ez(c0,c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c17,c18,c19,c20,c21,c22,c23,c24,c25,c26,c27,c28,c29,c30,c31,c32,c33,c34,c35,c36,c37,c38,c39,c40,c41,c42,c43,c44,c45,c46,c47,c48,c49,c50,c51,c52,c53,c54,c55,c56,c57,c58,c59,c60,c61,c62,d,s~0~1)
+  Scz(a,b)
+  Pz()
+  Qy()
+  Py()
+end molecule types
+begin seed species
+  # Dot_A: 30 matching dimers; decoys that hold no s~0 in the complex, or
+  # one E alone
+  Ea(e!1,s~0).Ea(e!1,s~1)   30
+  Ea(e!1,s~1).Ea(e!1,s~1)   20
+  Ea(e,s~0)                 20
+  Ea(e,s~1)                 20
+  Sa(x~p)                   N0
+  # Dot_B: as Dot_A
+  Eb(e!1,s~0).Eb(e!1,s~1)   30
+  Eb(e!1,s~1).Eb(e!1,s~1)   20
+  Eb(e,s~0)                 20
+  Eb(e,s~1)                 20
+  Sb(x~p)                   N0
+  # Any_A: 30 matching complexes -- dimers with one or two s~1, and trimers
+  # with an s~1 at one end or at both
+  Ec(l,r!1,s~1).Ec(l!1,r,s~0)                         10
+  Ec(l,r!1,s~1).Ec(l!1,r,s~1)                         10
+  Ec(l,r!1,s~1).Ec(l!1,r!2,s~0).Ec(l!2,r,s~0)         5
+  Ec(l,r!1,s~1).Ec(l!1,r!2,s~0).Ec(l!2,r,s~1)         5
+  Ec(l,r!1,s~0).Ec(l!1,r,s~0)                         10
+  Ec(l,r,s~1)                                         10
+  Sc(x~p)                                             N0
+  # Mixed_A: 30 complexes with all three; decoys missing the C or the B
+  Ad(b!1,c!2).Bd(a!1).Cd(a!2)   30
+  Ad(b!1,c).Bd(a!1)             20
+  Ad(b,c!1).Cd(a!1)             20
+  Sd(x~p)                       N0
+  # Mixed_seed: as Mixed_A
+  Ak(b!1,c!2).Bk(a!1).Ck(a!2)   30
+  Ak(b!1,c).Bk(a!1)             20
+  Ak(b,c!1).Ck(a!1)             20
+  Sk(x~p)                       N0
+  # Hub_B: 30 matching hubs, half with one B(x~p) and half with two; a
+  # hub with none is a decoy
+  Ae(b!1,b!2).Be(a!1,x~u).Be(a!2,x~p)   15
+  Ae(b!1,b!2).Be(a!1,x~p).Be(a!2,x~p)   15
+  Ae(b!1,b!2).Be(a!1,x~u).Be(a!2,x~u)   15
+  Se(x~p)                               N0
+  # Syn_dot
+  Ef(e!1,s~0).Ef(e!1,s~1)   30
+  Ef(e!1,s~1).Ef(e!1,s~1)   20
+  Ef(e,s~0)                 20
+  # Syn_hub: as Hub_B
+  Ag(b!1,b!2).Bg(a!1,x~u).Bg(a!2,x~p)   15
+  Ag(b!1,b!2).Bg(a!1,x~p).Bg(a!2,x~p)   15
+  Ag(b!1,b!2).Bg(a!1,x~u).Bg(a!2,x~u)   15
+  # Flip_A, Flip_B, Flip_uni: 40 dimers each, starting mixed
+  Eh(l,r!1,s~0).Eh(l!1,r,s~1)   40
+  Sh()                          S0
+  Ei(l,r!1,s~0).Ei(l!1,r,s~1)   40
+  Si()                          S0
+  Ej(l,r!1,s~0).Ej(l!1,r,s~1)   40
+  # Bond_A, Bond_B: 30 matching dimers and 20 decoys; N0 T-U pairs
+  Eu(e!1,s~0).Eu(e!1,s~1)   30
+  Eu(e!1,s~1).Eu(e!1,s~1)   20
+  Tu(y!1).Uu(y!1)           N0
+  Ev(e!1,s~0).Ev(e!1,s~1)   30
+  Ev(e!1,s~1).Ev(e!1,s~1)   20
+  Tv(y!1).Uv(y!1)           N0
+  # Scaf_A, Scaf_uni: both Es start in s~0
+  Ew(d!1,s~0).Scw(a!1,b!2).Scw(a!3,b!2).Ew(d!3,s~0)   N1
+  Sw()                                                S0
+  # Piece_A, Piece_uni: A-B pair, the C three bonds from the A
+  Ax(b!1,c!2).Bx(a!1).Xx(a!2,c!3).Yx(x!3,c!4).Cx(y!4,s~0)   N1
+  Sx()                                                      S0
+  # Sym_A, Sym_uni: 30 complexes, static
+  Ay(b!1,d!4).By(a!1,c!2,c!3).Cy(b!2,s~0).Cy(b!3,s~1).Dy(a!4)   30
+  Sy()                                                         S0
+  # Cen_uni: both Ks unphosphorylated
+  Kk(x!1,Y~U).Xk(k!1,x!2).Xk(x!2,k!3).Kk(x!3,Y~U)   N1
+  # Wide_uni: both Es start in s~0
+  Ez(c0,c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c17,c18,c19,c20,c21,c22,c23,c24,c25,c26,c27,c28,c29,c30,c31,c32,c33,c34,c35,c36,c37,c38,c39,c40,c41,c42,c43,c44,c45,c46,c47,c48,c49,c50,c51,c52,c53,c54,c55,c56,c57,c58,c59,c60,c61,c62,d!1,s~0).Scz(a!1,b!2).Scz(a!3,b!2).Ez(c0,c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c17,c18,c19,c20,c21,c22,c23,c24,c25,c26,c27,c28,c29,c30,c31,c32,c33,c34,c35,c36,c37,c38,c39,c40,c41,c42,c43,c44,c45,c46,c47,c48,c49,c50,c51,c52,c53,c54,c55,c56,c57,c58,c59,c60,c61,c62,d!3,s~0)   N1
+end seed species
+begin observables
+  Molecules Dot_A       Sa(x~p)
+  Molecules Dot_B       Sb(x~p)
+  Molecules Any_A       Sc(x~p)
+  Molecules Mixed_A     Sd(x~p)
+  Molecules Mixed_seed  Sk(x~p)
+  Molecules Hub_B       Se(x~p)
+  Molecules Syn_dot     Pf()
+  Molecules Syn_hub     Pg()
+  Molecules Flip_A      Qh()
+  Molecules Flip_B      Qi()
+  Molecules Flip_uni    Qj()
+  Molecules Bond_A      Tu(y!1).Uu(y!1)
+  Molecules Bond_B      Tv(y!1).Uv(y!1)
+  Molecules Scaf_A      Qw()
+  Molecules Scaf_uni    Pw()
+  Molecules Piece_A     Qx()
+  Molecules Piece_uni   Px()
+  Molecules Sym_A       Qy()
+  Molecules Sym_uni     Py()
+  Molecules Cen_uni     Kk(Y~P)
+  Molecules Wide_uni    Pz()
+  # the dynamic catalysts themselves, so a drift in them is legible apart
+  # from the rate they drive
+  Species   Mixed_h     Eh(s~1).Eh(s~0)
+  Species   Mixed_j     Ej(s~1).Ej(s~0)
+end observables
+begin reaction rules
+  R_dot_A:      Ea(s~1).Ea(s~0) + Sa(x~p) -> Ea(s~1).Ea(s~0) + Sa(x~u)  k
+  R_dot_B:      Sb(x~p) + Eb(s~1).Eb(s~0) -> Sb(x~u) + Eb(s~1).Eb(s~0)  k
+  R_any_A:      Ec(s~1).Ec() + Sc(x~p) -> Ec(s~1).Ec() + Sc(x~u)  k
+  R_mixed_A:    Ad(b!1).Bd(a!1).Cd() + Sd(x~p) -> Ad(b!1).Bd(a!1).Cd() + Sd(x~u)  k
+  R_mixed_seed: Ck().Ak(b!1).Bk(a!1) + Sk(x~p) -> Ck().Ak(b!1).Bk(a!1) + Sk(x~u)  k
+  R_hub_B:      Se(x~p) + Ae(b!1).Be(a!1).Be(x~p) -> Se(x~u) + Ae(b!1).Be(a!1).Be(x~p)  k
+  R_syn_dot:    Ef(s~1).Ef(s~0) -> Ef(s~1).Ef(s~0) + Pf()  ksyn
+  R_syn_hub:    Ag(b!1).Bg(a!1).Bg(x~p) -> Ag(b!1).Bg(a!1).Bg(x~p) + Pg()  ksyn
+
+  R_flip_A:     Eh(s~1).Eh(s~0) + Sh() -> Eh(s~1).Eh(s~0) + Sh() + Qh()  kh
+  R_flip_B:     Si() + Ei(s~1).Ei(s~0) -> Si() + Ei(s~1).Ei(s~0) + Qi()  kh
+  R_flip_uni:   Ej(s~1).Ej(s~0) -> Ej(s~1).Ej(s~0) + Qj()  ksyn
+  R_h_state:    Eh(s~0) <-> Eh(s~1)  kf, kf
+  R_i_state:    Ei(s~0) <-> Ei(s~1)  kf, kf
+  R_j_state:    Ej(s~0) <-> Ej(s~1)  kf, kf
+  R_h_part:     Eh(r!1).Eh(l!1) -> Eh(r) + Eh(l)  kd
+  R_i_part:     Ei(r!1).Ei(l!1) -> Ei(r) + Ei(l)  kd
+  R_j_part:     Ej(r!1).Ej(l!1) -> Ej(r) + Ej(l)  kd
+
+  R_bond_A:     Eu(s~1).Eu(s~0) + Tu(y!1).Uu(y!1) -> Eu(s~1).Eu(s~0) + Tu(y) + Uu(y)  k
+  R_bond_B:     Tv(y!1).Uv(y!1) + Ev(s~1).Ev(s~0) -> Tv(y) + Uv(y) + Ev(s~1).Ev(s~0)  k
+  R_scaf_A:     Ew(s~1).Ew(s~0) + Sw() -> Ew(s~1).Ew(s~0) + Sw() + Qw()  kh
+  R_scaf_uni:   Ew(s~1).Ew(s~0) -> Ew(s~1).Ew(s~0) + Pw()  ksyn
+  R_w_state:    Ew(s~0) <-> Ew(s~1)  kf, kf
+  R_piece_A:    Ax(b!1).Bx(a!1).Cx(s~1) + Sx() -> Ax(b!1).Bx(a!1).Cx(s~1) + Sx() + Qx()  kh
+  R_piece_uni:  Ax(b!1).Bx(a!1).Cx(s~1) -> Ax(b!1).Bx(a!1).Cx(s~1) + Px()  ksyn
+  R_x_state:    Cx(s~0) <-> Cx(s~1)  kf, kf
+  R_sym_A:      Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy() + Sy() -> \
+                Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy() + Sy() + Qy()  kh
+  R_sym_uni:    Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy() -> \
+                Ay(b!1).By(a!1,c!2).Cy(b!2,s~1).Dy() + Py()  ksyn
+  R_cen_uni:    Kk(Y~U).Kk(Y~U) -> Kk(Y~U).Kk(Y~P)  kf
+  R_k_back:     Kk(Y~P) -> Kk(Y~U)  kf
+  R_wide_uni:   Ez(s~1).Ez(s~0) -> Ez(s~1).Ez(s~0) + Pz()  ksyn
+  R_z_state:    Ez(s~0) <-> Ez(s~1)  kf, kf
+end reaction rules
+end model
+
+begin actions
+  writeXML({overwrite=>1})
+end actions

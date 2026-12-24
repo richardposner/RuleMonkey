@@ -14,8 +14,9 @@ name: perf-diff
 # spending the budget on every push to a topic branch.
 #
 # --reps matches ci.yml's feature_coverage job: the harness exits nonzero
-# on any FAIL verdict, which fails this job too, and at 5 fixed seeds a
-# change of draw stream alone can push a small model past tz 5 (#88).
+# on any FAIL, ERROR or NO_REF verdict, which fails this job too, and at 5
+# fixed seeds a change of draw stream alone can push a small model past tz 5
+# (#88).
 
 on:
   pull_request:

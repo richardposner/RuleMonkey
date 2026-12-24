@@ -1,0 +1,39 @@
+# Fixture for slot_reuse_test: an event that deletes a molecule of one type
+# and has the clamp add one of another.  Rdie turns the held Y(s~0) into
+# Y(s~1) and deletes an X, so the clamp makes a Y(s~0), in the slot the X
+# left.  Rmake reads X and not Y, so nothing but the X that left says its
+# count has changed.
+#
+# With Y(s~0) held at 10, X leaves at first order two ways, by Rdie at
+# kdie*10 = 1 and by Rmake at kmake = 0.5, each X on its own:
+#
+#   Y(s~0) is exactly 10 at every sample
+#   X()    is Binomial(200, exp(-1.5*t))
+#   Z()    is Binomial(200, (0.5/1.5) * (1 - exp(-1.5*t)))
+begin model
+begin parameters
+  kdie  0.1
+  kmake 0.5
+end parameters
+begin molecule types
+  X()
+  Y(s~0~1)
+  Z()
+end molecule types
+begin seed species
+  X()      200
+  $Y(s~0)  10
+end seed species
+begin observables
+  Molecules Xt X()
+  Molecules Y0 Y(s~0)
+  Molecules Zt Z()
+end observables
+begin reaction rules
+  Rdie:  X() + Y(s~0) -> Y(s~1)  kdie DeleteMolecules
+  Rmake: X() -> Z()  kmake
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

@@ -1,0 +1,28 @@
+# Both reactants of a rule with a `.`-joined context pattern in one complex,
+# which only -no-bscb lets react (issue #216).  One linear trimer
+# E(s~1,t~u)-E(s~0,t~u)-E(s~0,t~p): slot A, `E(s~1).E(s~0)`, matches the
+# trimer once, as one complex, and slot B is the E(t~p) at its end.  Of the
+# two embeddings of slot A, one runs through that E(t~p) and one does not,
+# so the pair is one reaction at rate k and E(t~p) survives to t = 10 with
+# probability exp(-k*10) = exp(-1).  Drawing one embedding at random and
+# rejecting it on overlap fired it at half that rate: exp(-0.5).
+begin model
+begin parameters
+  k 0.1
+end parameters
+begin molecule types
+  E(l,r,s~0~1,t~u~p)
+end molecule types
+begin seed species
+  E(l,r!1,s~1,t~u).E(l!1,r!2,s~0,t~u).E(l!2,r,s~0,t~p) 1
+end seed species
+begin observables
+  Molecules Tp E(t~p)
+end observables
+begin reaction rules
+  R_samecx: E(s~1).E(s~0) + E(t~p) -> E(s~1).E(s~0) + E(t~u) k
+end reaction rules
+end model
+begin actions
+  writeXML({overwrite=>1})
+end actions

@@ -29,7 +29,8 @@ Reference data:
     If a ref is missing, the script tries to regenerate it via NFSIM_BIN and
     BNG2 (env-overridable). The cleanroom does not vendor those binaries —
     set NFSIM_BIN and BNG2 explicitly when adding a new model. Otherwise
-    the missing-ref model is skipped with a warning.  SSA refs are made by
+    the missing-ref model is reported NO_REF and the run exits 1, since it
+    tested nothing.  SSA refs are made by
     BNG2_SSA (default ~/Simulations/BioNetGen-2.9.3/BNG2.pl), never by a
     release in BIASED_SSA_VERSIONS.
 
@@ -43,6 +44,17 @@ Usage:
   # Reference regeneration (requires NFSIM_BIN and BNG2 binaries):
   python3 harness/benchmark_feature_coverage.py --force-refs <model>     # regen + run
   python3 harness/benchmark_feature_coverage.py --generate-refs <model>  # regen only, skip RM
+
+Exit status:
+  0  every model PASSed (or was skipped on request)
+  1  a model FAILed -- the comparison or an invariant failed, RM's output
+     has no column for a reference observable, or an RM rep crashed, exited
+     nonzero, timed out, or printed anything but the n_steps + 1 evenly
+     spaced rows from 0 to t_end it was asked for, in finite numbers -- or
+     went untested: ERROR (no XML) or NO_REF (no verdict reference)
+  2  no rm_driver, --reps below 1, a model named on the command line that
+     is not in the suite, a tier or suite with no models, or the reference
+     tree does not match its MANIFEST.tsv
 """
 
 import argparse
@@ -57,6 +69,9 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+import _rep_failure
+from _rep_failure import RepFailure
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
@@ -896,7 +911,14 @@ def parse_timing(stderr_text):
 
 
 def run_rm_rep(xml_path, t_end, n_steps, seed, rm_flags=None, timeout=30):
-    """Run a single RM rep."""
+    """Run a single RM rep.
+
+    Returns (headers, rows, stderr, wall_s), or a RepFailure saying why the
+    rep produced no trajectory: a signal, a nonzero exit, the timeout, or
+    output that is not the n_steps + 1 evenly spaced rows from 0 to t_end it
+    was asked for, in finite numbers.  The caller fails the model on any of
+    these (issue #221).
+    """
     cmd = [RM_DRIVER, xml_path, str(t_end), str(n_steps), str(seed)]
     if rm_flags:
         cmd.extend(rm_flags)
@@ -906,14 +928,29 @@ def run_rm_rep(xml_path, t_end, n_steps, seed, rm_flags=None, timeout=30):
     env = {**os.environ, "RM_PRINT_TIMING": "1"}
     t0 = time.monotonic()
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
-        wall_s = time.monotonic() - t0
-        if result.returncode != 0 or not result.stdout.strip():
-            return None
-        headers, rows = parse_gdat(result.stdout)
-        return (headers, rows, result.stderr, wall_s)
-    except (subprocess.TimeoutExpired, FileNotFoundError, ValueError):
-        return None
+        # A crash can leave bytes that are not UTF-8 on stderr; decoding
+        # them strictly would end the whole run on this one rep.
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            env=env,
+        )
+    except subprocess.TimeoutExpired as e:
+        return _rep_failure.from_timeout(seed, timeout, e.stderr)
+    except OSError as e:
+        return RepFailure(seed, f"could not run {RM_DRIVER}: {e}")
+    wall_s = time.monotonic() - t0
+    failure = _rep_failure.from_exit(seed, result.returncode, result.stdout, result.stderr)
+    if failure:
+        return failure
+    headers, rows = parse_gdat(result.stdout)
+    failure = _rep_failure.check_trajectory(seed, rows, t_end, n_steps, headers, result.stderr)
+    if failure:
+        return failure
+    return (headers, rows, result.stderr, wall_s)
 
 
 # ---------------------------------------------------------------------------
@@ -934,7 +971,9 @@ def compare_rm_vs_reference(
     gets only the coarse relative-error check: the largest |RM mean - ref| over
     the largest reference value must be under 25%.
 
-    Returns dict with max_z, worst_obs, tz_max, rel_err, verdict.
+    Returns dict with max_z, worst_obs, tz_max, rel_err, verdict; and, when
+    the comparison could not score RM at all, a FAIL with `mismatch` saying
+    why (issue #221).
     """
     if not os.path.exists(ref_mean_path):
         return {"verdict": "NO_REF", "label": ref_label}
@@ -956,6 +995,28 @@ def compare_rm_vs_reference(
 
     rm_headers = rm_reps[0][0]
     n_reps = len(rm_reps)
+
+    def mismatch(reason):
+        # Nothing scored is not a pass: output whose observables match none
+        # of the reference's used to come out tz 0, PASS.
+        inf = float("inf")
+        return {
+            "label": ref_label,
+            "scored_on_z": scored_on_z,
+            "max_z": inf,
+            "worst_obs": "",
+            "tz_max": inf,
+            "worst_tz_obs": "",
+            "max_abs_diff": inf,
+            "rel_err": inf,
+            "n_compared": 0,
+            "verdict": "FAIL",
+            "mismatch": reason,
+        }
+
+    missing = _rep_failure.check_columns(rm_headers, ref_headers)
+    if missing:
+        return mismatch(missing)
 
     # Column mapping: RM header -> ref column index
     col_map = {}
@@ -1130,6 +1191,22 @@ def compare_rm_vs_reference(
 # ---------------------------------------------------------------------------
 
 
+# Verdicts that are neither a pass nor a failure of RM and that the run asked
+# for: SKIP (the named model has no BNGL) and REF_ONLY (--generate-refs).
+# Everything else that is not PASS -- FAIL, ERROR (no XML), NO_REF (no
+# verdict reference) -- leaves a model untested or failed, and the run exits
+# nonzero on it (issue #221).
+INTENDED_OTHER = {"SKIP", "REF_ONLY"}
+
+
+def tally(results):
+    """(n_pass, n_fail, n_other, the results that make the run fail)."""
+    n_pass = sum(1 for r in results if r["verdict"] == "PASS")
+    n_fail = sum(1 for r in results if r["verdict"] == "FAIL")
+    bad = [r for r in results if r["verdict"] != "PASS" and r["verdict"] not in INTENDED_OTHER]
+    return n_pass, n_fail, len(results) - n_pass - n_fail, bad
+
+
 def write_report(results, report_path):
     """Write markdown benchmark report."""
     with open(report_path, "w") as f:
@@ -1137,10 +1214,8 @@ def write_report(results, report_path):
         f.write(f"Generated: {time.strftime('%Y-%m-%d %H:%M:%S')}\n\n")
 
         # Summary
-        n_pass = sum(1 for r in results if r["verdict"] == "PASS")
-        n_fail = sum(1 for r in results if r["verdict"] == "FAIL")
-        n_skip = sum(1 for r in results if r["verdict"] in ("SKIP", "ERROR", "NO_REF"))
-        f.write(f"**Summary: {n_pass} PASS / {n_fail} FAIL / {n_skip} SKIP**\n\n")
+        n_pass, n_fail, n_other, _ = tally(results)
+        f.write(f"**Summary: {n_pass} PASS / {n_fail} FAIL / {n_other} other**\n\n")
 
         # Coverage matrix
         f.write("## Feature Coverage\n\n")
@@ -1164,10 +1239,13 @@ def write_report(results, report_path):
         # Detailed results
         f.write("\n## Detailed Results\n\n")
         for r in results:
-            if r["verdict"] in ("SKIP", "ERROR"):
+            if "error" in r:
+                # Not compared: skipped, no XML, or RM reps that failed.
                 f.write(f"### {r['model']} — {r['verdict']}\n")
-                if "error" in r:
-                    f.write(f"  Error: {r['error']}\n\n")
+                f.write(f"  Error: {r['error']}\n")
+                for failure in r.get("rep_failures", []):
+                    f.write(f"  - {failure}\n")
+                f.write("\n")
                 continue
 
             f.write(f"### {r['model']}\n")
@@ -1179,6 +1257,8 @@ def write_report(results, report_path):
                 label = comp["label"]
                 if comp["verdict"] == "NO_REF":
                     f.write(f"- vs {label}: no reference data\n")
+                elif comp.get("mismatch"):
+                    f.write(f"- vs {label}: {comp['mismatch']} — **{comp['verdict']}**\n")
                 elif not comp.get("scored_on_z", True):
                     f.write(
                         f"- vs {label}: rel_err={comp['rel_err']:.3f} (limit 0.25)"
@@ -1288,6 +1368,7 @@ def run_benchmark(
 
         # 3. Run RM (parallel)
         rm_reps = []
+        rep_failures = []
         rm_timeout = tier_timeout(model)
         t0 = time.monotonic()
         with ThreadPoolExecutor(max_workers=MAX_PARALLEL) as pool:
@@ -1297,18 +1378,29 @@ def run_benchmark(
             }
             for future in as_completed(futures):
                 rep = future.result()
-                if rep:
+                if isinstance(rep, RepFailure):
+                    rep_failures.append(rep)
+                else:
                     rm_reps.append(rep)
         rm_wall = time.monotonic() - t0
         print(f"  RM: {len(rm_reps)}/{n_reps} OK, {rm_wall:.2f}s", end="", flush=True)
 
-        if not rm_reps:
-            print()
+        # A rep that crashed, exited nonzero, timed out or printed no
+        # trajectory fails the model.  The reps that did finish are not an
+        # ensemble to score: they are the seeds that happened not to hit the
+        # bug, and a crash that depends on the trajectory biases them
+        # (issue #221).
+        if rep_failures:
+            rep_failures.sort(key=lambda f: f.seed)
+            print(f", {len(rep_failures)} failed->FAIL", flush=True)
+            for f in rep_failures:
+                print(f"    {f}", flush=True)
             results.append(
                 {
                     "model": model,
-                    "verdict": "ERROR",
-                    "error": "all RM reps failed",
+                    "verdict": "FAIL",
+                    "error": _rep_failure.summarize(rep_failures, n_reps),
+                    "rep_failures": [str(f) for f in rep_failures],
                     "features": features,
                 }
             )
@@ -1377,6 +1469,10 @@ def run_benchmark(
                 "FAIL" if any(v == "FAIL" for v in verdicts) else ("PASS" if verdicts else "NO_REF")
             )
 
+        mismatches = [f"{c['label']}: {c['mismatch']}" for c in comparisons if c.get("mismatch")]
+        for m in mismatches:
+            print(f", {m}", end="", flush=True)
+
         # 5. Invariant checks (non-negativity always; conservation/balance per model)
         invariants = parse_invariants(bngl_path)
         inv_violations = check_invariants(rm_reps, invariants)
@@ -1401,6 +1497,7 @@ def run_benchmark(
                 "ssa_verdict": ssa_v,
                 "verdict_from": verdict_from,
                 "invariant_violations": inv_violations,
+                "mismatches": mismatches,
             }
         )
 
@@ -1453,6 +1550,8 @@ def main():
         "drift is intentional and the new state will be regenerated this run.",
     )
     args = parser.parse_args()
+    if args.reps < 1:
+        parser.error("--reps must be at least 1")
 
     # Verify reference tree integrity before any RM/NFsim work.  In
     # generate-refs mode the tree is about to be (re)written, so the
@@ -1475,10 +1574,13 @@ def main():
     # Discover models
     all_models = discover_models()
     if args.models:
-        models = [m for m in args.models if m in all_models]
-        if not models:
-            print(f"No matching models found. Available: {', '.join(all_models[:10])}...")
-            sys.exit(1)
+        # A misspelled name used to be dropped without a word, so the run
+        # passed on the names that did match, or exited 1 if none did.
+        unknown = [m for m in args.models if m not in all_models]
+        if unknown:
+            print(f"ERROR: no model named {', '.join(unknown)} under {SUITE_DIR}", file=sys.stderr)
+            sys.exit(2)
+        models = list(args.models)
     elif args.tier != "all":
         tier_prefix = {
             "base": "ft_",
@@ -1490,6 +1592,20 @@ def main():
         models = [m for m in all_models if m.startswith(prefix)]
     else:
         models = all_models
+
+    # Without a driver every rep would fail; say so once instead.
+    if not args.generate_refs and shutil.which(RM_DRIVER) is None:
+        print(
+            f"ERROR: no executable rm_driver at {RM_DRIVER}.  Build it with "
+            "`cmake --build --preset release`, or set RM_DRIVER.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+    # A run over no models would print TOTAL: 0 PASS / 0 FAIL and pass.
+    if not models:
+        print(f"ERROR: no models selected under {SUITE_DIR}", file=sys.stderr)
+        sys.exit(2)
 
     mode = "full (NFsim+ODE+SSA)" if args.full else "fast (NFsim only)"
     print(f"Feature Coverage Benchmark — {mode}")
@@ -1534,15 +1650,21 @@ def main():
     write_report(results, args.output)
     print(f"\nReport written to {args.output}")
 
-    # Summary
-    n_pass = sum(1 for r in results if r["verdict"] == "PASS")
-    n_fail = sum(1 for r in results if r["verdict"] == "FAIL")
-    n_other = len(results) - n_pass - n_fail
+    # Summary.  Every model that failed or went untested is listed again
+    # here, so the end of a long log says which ones and why.
+    n_pass, n_fail, n_other, bad = tally(results)
     print(f"\n{'=' * 60}")
+    for r in bad:
+        why = (
+            r.get("error")
+            or "; ".join(r.get("mismatches", []))
+            or ("no verdict reference" if r["verdict"] == "NO_REF" else "")
+        )
+        print(f"  {r['verdict']}: {r['model']}" + (f" ({why})" if why else ""))
     print(f"  TOTAL: {n_pass} PASS / {n_fail} FAIL / {n_other} other")
     print(f"{'=' * 60}")
 
-    sys.exit(1 if n_fail > 0 else 0)
+    sys.exit(1 if bad else 0)
 
 
 if __name__ == "__main__":

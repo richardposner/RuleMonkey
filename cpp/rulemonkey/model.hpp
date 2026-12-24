@@ -85,7 +85,10 @@ struct PatternComponent {
   // MoleculeType::pattern_component_index; -1 if the type has no such
   // component.  The rule and observable matcher reads this, not `name`
   // (pattern_component_fits); the eBNGL expansion's analysis and the exact
-  // Arrhenius path key sites by `name`.
+  // Arrhenius path key sites by `name`.  That is the first component of the
+  // name, except on a product molecule an <Add> makes, where it is the one
+  // the Add makes: the k-th of a name the product lists is the type's k-th
+  // of that name (issue #223).
   int comp_type_index = -1;
   std::string required_state;    // "" = don't care
   int required_state_index = -1; // resolved index, -1 = don't care

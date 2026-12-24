@@ -2898,13 +2898,30 @@ Model load_model(const std::string& xml_path,
           std::unordered_map<std::string, std::pair<int, int>> id_flat;
           auto pat = parse_pattern(pn, model, id_flat, owner);
 
-          // Species observable quantifier
+          // Species observable quantifier.  BNG2 writes one on a
+          // Molecules pattern too, but its Observable::match never reads
+          // it there: `Molecules M {MatchOnce}R()<2` counts every species
+          // with an R.  Dropped, so the engine, which counts a {MatchOnce}
+          // pattern per complex as it does a Species one, cannot apply it
+          // (issue #218).
           auto rel = opt_attr(pn, "relation");
           auto qty = opt_attr(pn, "quantity");
-          if (!rel.empty())
-            pat.relation = rel;
-          if (!qty.empty())
-            pat.quantity = std::stoi(qty);
+          if (obs.type == "Species") {
+            // The five relations BNG2 writes to XML (BNGL's `=` comes as
+            // `==`).  Any other would count nothing at all, so it is refused.
+            if (!rel.empty() && rel != "==" && rel != "<" && rel != "<=" && rel != ">" &&
+                rel != ">=") {
+              std::string msg = "XML: " + owner;
+              msg += ": unknown quantity relation '";
+              msg += rel;
+              msg += '\'';
+              throw std::runtime_error(msg);
+            }
+            if (!rel.empty())
+              pat.relation = rel;
+            if (!qty.empty())
+              pat.quantity = std::stoi(qty);
+          }
 
           // `{MatchOnce}` (issue #165).
           pat.match_once = xml_flag_set(opt_attr(pn, "matchOnce"));
@@ -3401,7 +3418,7 @@ Model load_model(const std::string& xml_path,
               if (added.count(at->first) == 0)
                 throw bad_op(opn, attr("site1", s1), product_end_problem(at->first, at->second));
               op.product_mol_a = at->first;
-              // Convert pattern comp index → type comp index
+              // The type component the <Add> made it (issue #223)
               op.product_comp_a =
                   rule.product_pattern.molecules[at->first].components[at->second].comp_type_index;
             }
@@ -3469,6 +3486,15 @@ Model load_model(const std::string& xml_path,
             op.add_product_mol_idx = pit->second.first;
             auto& prod_mol = rule.product_pattern.molecules[pit->second.first];
             op.add_spec.type_index = prod_mol.type_index;
+            const auto& mtype = model.molecule_types[prod_mol.type_index];
+            // The molecule is made, not matched, so each component the
+            // product lists is one component of it: the k-th of a name is
+            // the type's k-th of that name, as a seed species' are
+            // (seed_component_mapping).  parse_pattern resolved each to the
+            // first of its name, which put every state and bond on that one
+            // (issue #223).  The AddBonds after this <Add> in the rule's
+            // operations read the index set here.
+            std::vector<char> taken(mtype.components.size(), 0);
             for (auto& pc : prod_mol.components) {
               // A component its type does not declare would leave an
               // AddBond to it at type component -1.
@@ -3477,6 +3503,27 @@ Model load_model(const std::string& xml_path,
                              "makes " + prod_mol.type_name + " with a component " +
                                  prod_mol.type_name + "(" + pc.name +
                                  ") its type does not declare");
+              std::string const& cname = mtype.components[pc.comp_type_index].name;
+              int ci = 0;
+              while (ci < static_cast<int>(mtype.components.size()) &&
+                     (taken[ci] != 0 || mtype.components[ci].name != cname))
+                ++ci;
+              if (ci == static_cast<int>(mtype.components.size())) {
+                int listed = 0;
+                for (const auto& other : prod_mol.components)
+                  if (other.comp_type_index >= 0 &&
+                      mtype.components[other.comp_type_index].name == cname)
+                    ++listed;
+                throw bad_op(opn, attr("id", add_id),
+                             "makes " + prod_mol.type_name + " with " + std::to_string(listed) +
+                                 " components " + prod_mol.type_name + "(" + cname +
+                                 "), and its type declares " +
+                                 std::to_string(declared_components(mtype, cname)));
+              }
+              taken[ci] = 1;
+              // Its state index stands: components of one name share one
+              // list of states (unify_equivalent_state_lists).
+              pc.comp_type_index = ci;
               // BNG2 refuses to make a molecule in a wildcard or undeclared
               // state ("May not use wildcard for component state in species").
               if (!pc.required_state.empty() && pc.required_state_index < 0)
@@ -3485,7 +3532,7 @@ Model load_model(const std::string& xml_path,
                                  pc.name + ") in the state \"" + pc.required_state +
                                  "\", which its type does not declare");
               if (!pc.required_state.empty() && pc.required_state_index >= 0)
-                op.add_spec.comp_states.emplace_back(pc.comp_type_index, pc.required_state_index);
+                op.add_spec.comp_states.emplace_back(ci, pc.required_state_index);
             }
             rule.operations.push_back(std::move(op));
 
@@ -3893,7 +3940,19 @@ Model load_model(const std::string& xml_path,
               running += nc;
             }
 
-            if (mol_a >= 0 && mol_b >= 0) {
+            // The bond must join the two reactant patterns.  The same-site
+            // propensity takes off Σ count_a·count_b, the pairs in which one
+            // molecule would be both reactants (issue #215).  That is right
+            // only when both counts are per molecule.  A bond made inside one
+            // pattern, with a same-type pure-context reactant on the other
+            // side, counts that reactant per complex, and the subtraction
+            // then gives a negative or dead rule.  Such rules take the
+            // a·b·sf path, which pays null events for those pairs instead.
+            int const second_start = rule.reactant_pattern_starts.size() > 1
+                                         ? rule.reactant_pattern_starts[1]
+                                         : static_cast<int>(rule.reactant_pattern.molecules.size());
+            bool const joins_patterns = (mol_a < second_start) != (mol_b < second_start);
+            if (mol_a >= 0 && mol_b >= 0 && joins_patterns) {
               auto& ma = rule.reactant_pattern.molecules[mol_a];
               auto& mb = rule.reactant_pattern.molecules[mol_b];
               if (ma.type_name == mb.type_name && local_a >= 0 && local_b >= 0) {
@@ -3913,8 +3972,9 @@ Model load_model(const std::string& xml_path,
       //   - Unimolecular: propensity = a_total * rate * sf
       //     (sf corrects for pattern automorphisms like swapping identical
       //     molecules in M(a!1).M(a!1), where a_total=2 per dimer)
-      //   - Bimolecular: sf not applied (same_components formula and
-      //     embedding_correction already handle the combinatorics)
+      //   - Bimolecular: propensity = a_total * b_total * rate * sf, less
+      //     the pairs in which one molecule would be both reactants for a
+      //     same_components rule (issue #215)
       //   - MM(kcat,Km): sf scales the count of the reactant the rule
       //     transforms, *inside* the law rather than on the finished
       //     propensity, since the law is not linear in it (issue #37)
