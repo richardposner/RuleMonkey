@@ -452,10 +452,8 @@ struct IncrUpdateProfile {
   uint64_t mols_for_local_sum = 0;
   uint64_t rule_local_rate_cache_clears = 0;
   uint64_t per_mid_entries = 0;
-  uint64_t cache_uncacheable = 0;
-  uint64_t cache_hits_epoch = 0;
-  uint64_t cache_hits_mask = 0;
-  uint64_t cache_misses = 0;
+  uint64_t unindexed_entries = 0; // of a rule not in the site index
+  uint64_t cache_misses = 0;      // rows refreshed
   uint64_t count_a_multi_calls = 0;
   uint64_t count_a_single_calls = 0;
   uint64_t count_b_multi_calls = 0;
@@ -476,7 +474,6 @@ struct IncrUpdateProfile {
   uint64_t rule_loop_ns = 0;
   // Inner chrono (×K×M at report).
   uint64_t per_mid_sampled = 0;
-  uint64_t cache_hit_ns = 0;
   uint64_t subtract_ns = 0;
   uint64_t count_a_ns = 0;
   uint64_t count_b_ns = 0;
@@ -741,7 +738,6 @@ inline void report_incr_update(const IncrUpdateProfile& p, double timing_update)
   double const expand_est = outer_sec(p.expand_ns);
   double const dispatch_est = outer_sec(p.dispatch_ns);
   double const rule_loop_est = outer_sec(p.rule_loop_ns);
-  double const cache_hit_est = inner_sec(p.cache_hit_ns);
   double const subtract_est = inner_sec(p.subtract_ns);
   double const count_a_est = inner_sec(p.count_a_ns);
   double const count_b_est = inner_sec(p.count_b_ns);
@@ -767,15 +763,14 @@ inline void report_incr_update(const IncrUpdateProfile& p, double timing_update)
                "propensity recompute)\n",
                expand_est, 100.0 * expand_est / denom, dispatch_est, 100.0 * dispatch_est / denom,
                rule_loop_est, 100.0 * rule_loop_est / denom);
-  double const inner_sum = cache_hit_est + subtract_est + count_a_est + count_b_est + shared_est +
-                           local_rate_est + add_est + fenwick_est + store_est;
+  double const inner_sum = subtract_est + count_a_est + count_b_est + shared_est + local_rate_est +
+                           add_est + fenwick_est + store_est;
   std::fprintf(stderr,
                "  inner (est of full rule_loop via ×K×M; sum=%.3fs): "
-               "cache_hit=%.3fs (%.1f%%)  subtract=%.3fs (%.1f%%)  "
+               "subtract=%.3fs (%.1f%%)  "
                "count_a=%.3fs (%.1f%%)  count_b=%.3fs (%.1f%%)\n",
-               inner_sum, cache_hit_est, 100.0 * cache_hit_est / denom, subtract_est,
-               100.0 * subtract_est / denom, count_a_est, 100.0 * count_a_est / denom, count_b_est,
-               100.0 * count_b_est / denom);
+               inner_sum, subtract_est, 100.0 * subtract_est / denom, count_a_est,
+               100.0 * count_a_est / denom, count_b_est, 100.0 * count_b_est / denom);
   std::fprintf(stderr,
                "                 shared=%.3fs (%.1f%%)  "
                "local_rate=%.3fs (%.1f%%)  add=%.3fs (%.1f%%)  "
@@ -793,15 +788,10 @@ inline void report_incr_update(const IncrUpdateProfile& p, double timing_update)
                static_cast<unsigned long long>(p.have_local_calls),
                static_cast<unsigned long long>(p.mols_for_local_sum),
                static_cast<unsigned long long>(p.rule_local_rate_cache_clears));
-  std::fprintf(stderr,
-               "  per_mid: entries=%llu  cache_hits_epoch=%llu  "
-               "cache_hits_mask=%llu  cache_misses=%llu  "
-               "cache_uncacheable=%llu\n",
+  std::fprintf(stderr, "  per_mid: entries=%llu  cache_misses=%llu  unindexed=%llu\n",
                static_cast<unsigned long long>(p.per_mid_entries),
-               static_cast<unsigned long long>(p.cache_hits_epoch),
-               static_cast<unsigned long long>(p.cache_hits_mask),
                static_cast<unsigned long long>(p.cache_misses),
-               static_cast<unsigned long long>(p.cache_uncacheable));
+               static_cast<unsigned long long>(p.unindexed_entries));
   std::fprintf(stderr,
                "  recompute_calls: count_a_multi=%llu  count_a_single=%llu"
                "  count_b_multi=%llu  count_b_single=%llu  "

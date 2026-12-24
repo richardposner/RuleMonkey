@@ -75,9 +75,9 @@ rule's per-molecule tables by the molecule arena and fills them.
 Those tables are **two** vectors, both indexed by molecule id and kept
 exactly the same length:
 
-- `mol_data` (`PerMolRuleData`, 12 bytes) — the two slots' embedding
-  counts and the P1 cache flag. Every rule with a reactant pattern
-  molecule to seed on carries one.
+- `mol_data` (`PerMolRuleData`, 8 bytes) — the two slots' embedding
+  counts. Every rule with a reactant pattern molecule to seed on carries
+  one.
 - `mol_aux` (`PerMolRuleAux`, 64 bytes) — the shared-component split,
   the four local-rate fields, and the pure-context complex ids. Only
   allocated where `RuleState::needs_mol_aux` says the rule's shape reads
@@ -98,12 +98,10 @@ a 4.7e6-molecule pool for a table it wrote a handful of entries of
   wide row. Reading a `mol_aux` field from a path a shape outside that
   predicate can reach is the other way to break this.
 
-The rescan fills `mol_data` with the P1 cache flag already set, because
-a full rescan is what validates every row — including the zero-valued
-defaults for molecules of types the rule cannot seed on. The default in
-`PerMolRuleData` itself stays false, and the on-demand growth path takes
-that default: those rows are for molecules born since the rescan, which
-genuinely have not been computed.
+A row starts at zero, which is the right answer for a molecule of a type
+the rule cannot seed on. A molecule of a seed type born since the rescan
+gets its row from the event that made it: it is stamped as changed in every
+component, so every rule over its type computes it (see "Site index").
 
 Two rules never get either table: an n-ary rule (three or more reactant
 patterns), whose counts live on `NaryState`, and a rule with no reactant
@@ -134,8 +132,8 @@ seed-type populations, and `RM_PRINT_TIMING` is what the wall-clock
 harnesses set on every replicate:
 
 ```
-[RM tables] arena=8030 rules=26 tabled=26 bytes=14582704 (13.9 MB) mol=12783760 sampler=1798944 reach_bytes=12994704
-  RR1 (_R1): rows=8030 reach=7530 mol=610280 sampler=128496
+[RM tables] arena=8030 rules=26 tabled=26 bytes=13747584 (13.1 MB) mol=11948640 sampler=1798944 reach_bytes=12239584
+  RR1 (_R1): rows=8030 reach=7530 mol=578160 sampler=128496
   ...
 ```
 
@@ -158,14 +156,15 @@ that warning a number.
 
 Read it as a bound on what a table *needs*, not on what sizing it that
 way *delivers*. Building the tables at `reach` is safe — every read
-bounds-checks or grows first — but it does not hold, because
-`incremental_update` hands every rule every molecule an event touched and
-grows that rule's table to cover it whatever its type, so each table
-converges on the arena regardless. A molecule of a type neither slot
-seeds on scores zero on both counts forever; its row exists only because
-the loop made one. Measured: sizing by reach alone keeps 83.7% of the
-bytes over the sweep against the 59.2% `reach_bytes` implies, and
-`CaMKII_holo` keeps all of a table its rules reach 8.5% of.
+bounds-checks or grows first — but it does not hold for a rule outside the
+site index: `incremental_update` hands it every molecule an event touched
+and grows its table to cover it whatever its type, so the table converges
+on the arena regardless. A molecule of a type neither slot seeds on scores
+zero on both counts forever; its row exists only because the loop made
+one. Measured before there was an index: sizing by reach alone kept 83.7%
+of the bytes over the sweep against the 59.2% `reach_bytes` implies, and
+`CaMKII_holo` kept all of a table its rules reach 8.5% of. An indexed rule
+(issue #134) grows its table only for molecules of its own seed types.
 
 The per-complex tallies (`PerCxTally`) are deliberately not counted: they
 are sized by matching complexes rather than by the arena, so they are not
@@ -356,8 +355,10 @@ dirty.
 `fire_rule` marks affected molecules, this function: (1) optionally
 expands affected molecules to whole complexes if any local-rate rules
 exist (lines 4516–4534), (2) maps affected types to candidate rule
-indices (lines 4549–4578), (3) for each candidate, decides which
-molecules' rows could have changed and hands each to `refresh_mol_row`.
+indices (lines 4549–4578), (3) for each candidate, takes the molecules
+whose rows could have changed and hands each to `refresh_mol_row`. For a
+rule in the site index those come from `collect_rows_to_refresh`; for any
+other rule they are the whole affected set.
 That takes the old row out of the rule's totals, has `compute_mol_row`
 work out the new one via the pattern-matching layer above, adds it back,
 and updates the samplers and per-complex tallies. `compute_mol_row`
@@ -370,11 +371,30 @@ baseline flushes at the loop top (line 6577) absorb FP drift. They come
 every 4,096 events, and sooner when the drift bound of issue #150 says
 they must.
 
-There is no per-rule embedding cache across events — each affected
-rule recomputes from scratch. The cache that *does* exist is the
-`RuleState` struct (lines 2201+), which stores within-event derived
-values so a single tick doesn't recompute symmetry factors and
-correction denominators twice.
+### Site index
+
+A slot that is one molecule counts the same as long as none of the
+components its pattern names changes. `build_site_index` (issue #134) uses
+that for each rule whose slots are all of that kind and whose rate is not
+local. For every molecule type it lists those rules by the component they
+read. `fire_rule` stamps each molecule it changes with the components
+changed (`event_mol_change_mask`), and `collect_rows_to_refresh` looks
+those up:
+
+- a molecule the event did not itself change, reached only over bonds:
+  no row;
+- a changed one: the rules that read a changed component, and those whose
+  pattern names no component;
+- a new one, or a deleted one: every indexed rule over its type. When a
+  new molecule of another type took a deleted one's slot in the same event,
+  the rules over the type that left as well.
+
+Which rules are candidates does not depend on the index, and each still has
+its propensity worked out again even when none of its rows moved: a tally
+or a rate can move without one. Rules with a multi-molecule slot, a local
+rate, three or more reactants, or a seed type of more than 64 components
+are not indexed (`RuleState::site_indexed`). A mistake here is a row not
+refreshed, which is what the recount audit looks for.
 
 ## `select_reactants` — five paths
 
@@ -460,8 +480,8 @@ clock.
 event; it is read once, as the engine is built. One audit costs O(rules x
 molecules) and changes nothing in the engine.
 
-It does not cover the `cache_init` flags, a sampler's weights one by one,
-the observables (#172), or the rates of a rule the loader refuses and
+It does not cover a sampler's weights one by one, the observables (#172),
+or the rates of a rule the loader refuses and
 `--ignore-unsupported` lets through (three or more reactants with a local
 rate). Another model the loader refuses can fail the audit when run that
 way, since RuleMonkey does not price it correctly.

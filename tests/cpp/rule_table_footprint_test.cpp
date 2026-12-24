@@ -65,12 +65,12 @@ void check(bool ok, const std::string& msg) {
   }
 }
 
-// sizeof(PerMolRuleData) and sizeof(PerMolRuleAux) as of #72.  Deliberately
+// sizeof(PerMolRuleData) and sizeof(PerMolRuleAux) as of #134.  Deliberately
 // spelled out rather than derived: the engine's structs are private to
 // engine.cpp, and a test that recomputed the width from the same source it
 // is checking would pin nothing.
-constexpr unsigned long long kNarrowRow = 12; // two int counts + the P1 cache flag
-constexpr unsigned long long kWideRow = 64;   // seven doubles + two complex ids
+constexpr unsigned long long kNarrowRow = 8; // two int counts
+constexpr unsigned long long kWideRow = 64;  // seven doubles + two complex ids
 
 // One `[RM tables]` block: the summary line plus a line per rule holding a
 // table.

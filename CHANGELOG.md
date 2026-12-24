@@ -31,6 +31,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **After an event, rules look only at the molecules it changed for them
+  (issue #134).** Every rule over a touched molecule type used to visit
+  every molecule near the event, mostly to find its count still valid. For
+  rules whose reactants are single molecules, an index from each component
+  to the rules that read it now gives the rows to refresh directly. `tcr`
+  goes from 130 (rule, molecule) visits per event to 64 and takes 26% less
+  time, `ensemble` 25%, `machine` 23% and `e9` 10%. Models with few rules
+  are unchanged. Rules with a multi-molecule reactant or a local rate are
+  visited as before. The two counts a rule keeps for each molecule take 8
+  bytes instead of 12, since the flag that marked them valid is gone.
+  Output is byte-identical.
+
 - **Matching a pattern against one molecule is faster (issue #130).** The
   matcher compared component names as strings and allocated several
   buffers on every call, and it runs several times per event. Which
