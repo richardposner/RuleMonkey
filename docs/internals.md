@@ -410,7 +410,12 @@ after firing — rules with a `.` between pattern molecules and local-rate
 rules need the expansion; pure StateChange rules do not. A molecule the
 event deleted stays in the affected set through every expansion, so the
 per-molecule pass of `incremental_update` takes its counts out of each
-rule's totals. `kDeletedRowSelfCheck` (Debug and ASan builds, gated from
+rule's totals. Its slot can go to a new molecule in the same event: the
+Fixed-species clamp adds after the rule has deleted, and an XML can list a
+`Delete` before an `Add`. The new molecule can be of another type, so
+`FireResult::deleted` keeps the type of each deleted molecule, and
+`incremental_update` visits the rules over that type as well as those over
+the slot's present one. `kDeletedRowSelfCheck` (Debug and ASan builds, gated from
 CMakeLists.txt) checks that after every event those builds run: each
 molecule the event deleted, unless its slot was reused, holds no count,
 no local propensity and no observable contribution in any rule.

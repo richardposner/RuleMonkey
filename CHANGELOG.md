@@ -121,6 +121,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   observable negative or not finite, `add_molecules` now throws, as
   `add_species` already did, instead of the next event.
 
+- **Rules no longer count a deleted molecule whose slot went to a molecule
+  of another type in the same event (issue #241).** The event's update chose
+  which rules to visit by the type of the molecule now in each slot, so the
+  rules over the deleted type kept counting it, and fired too often on the
+  molecules that were left. Three things lead there. A rule deletes a
+  molecule and the Fixed-species clamp then adds one: with `$Y(s~0)` held at
+  10, `X() + Y(s~0) -> Y(s~1)` with `DeleteMolecules` beside `X() -> Z()`,
+  from 200 X, made 99.5 Z for the closed form's 66.7. The clamp deletes
+  copies of one held species and adds copies of another, as after
+  `remove_species` and `add_species` calls on the two: 48.0 for 39.6 in
+  `slot_reuse_test`. Or a rule's XML lists its `Delete` before its `Add`,
+  which BNG2 never writes. New `slot_reuse_test` checks all three against
+  closed forms, and all three fail on `main`.
+
 - **A binding rule between two reactant patterns of one molecule type, on
   one site name, runs at the rate BNG2 gives it (issue #215).** RuleMonkey
   priced such a rule from per-molecule classes of binding sites (matching
