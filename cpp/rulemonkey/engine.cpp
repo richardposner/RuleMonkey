@@ -30,6 +30,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -132,8 +133,10 @@ bool all_distinct_molecules(const std::vector<int>& mol_assignments, int start, 
 
 // The molecule pool lives in agent_pool.hpp.
 using engine_detail::AgentPool;
+using engine_detail::ClassicStreamScope;
 using engine_detail::ComponentInstance;
 using engine_detail::MoleculeInstance;
+using engine_detail::StateFileReader;
 
 // The molecule pool as the energy-pattern matcher reads it (energy_match.hpp):
 // a component's name is its molecule type's slot name, interned.
@@ -1481,7 +1484,8 @@ int slot_seed(int start, int end, const SlotCenter& center, int tag_mol) {
 // molecule.  Unlike the BFS in count_multi_mol_fast_generic, which commits to
 // the first partner embedding consistent with the bond it walked, this
 // branches over all of them, so a partner with symmetric components offers
-// every way it can fill the rest of the pattern.  Returns the number of seed
+// every way it can fill the rest of the pattern.  An `on_complete` that
+// returns bool ends the walk by returning true.  Returns the number of seed
 // embeddings.
 template <class OnComplete>
 int walk_slot_embeddings(const AgentPool& pool, int seed_mol_id, const Pattern& pat,
@@ -1497,6 +1501,7 @@ int walk_slot_embeddings(const AgentPool& pool, int seed_mol_id, const Pattern& 
   std::vector<int> mols(n_pat_mols, -1);
   std::vector<std::vector<int>> comps(n_pat_mols);
   int cur_seed = -1;
+  bool stop = false;
 
   auto placed = [&](int mol_id) {
     for (int p = pat_start; p < pat_end; ++p)
@@ -1543,6 +1548,8 @@ int walk_slot_embeddings(const AgentPool& pool, int seed_mol_id, const Pattern& 
             continue;
           comps[q] = std::move(e);
           self(self);
+          if (stop)
+            return;
         }
         mols[q] = -1;
         comps[q].clear();
@@ -1565,17 +1572,23 @@ int walk_slot_embeddings(const AgentPool& pool, int seed_mol_id, const Pattern& 
         for (auto& e : embs) {
           comps[q] = std::move(e);
           self(self);
+          if (stop)
+            return;
         }
       }
       mols[q] = -1;
       comps[q].clear();
       return;
     }
-    if (bonds_hold())
+    if (!bonds_hold())
+      return;
+    if constexpr (std::is_void_v<decltype(on_complete(cur_seed, mols, comps))>)
       on_complete(cur_seed, mols, comps);
+    else
+      stop = on_complete(cur_seed, mols, comps);
   };
 
-  for (cur_seed = 0; cur_seed < n_seed; ++cur_seed) {
+  for (cur_seed = 0; cur_seed < n_seed && !stop; ++cur_seed) {
     mols[seed_pat_idx] = seed_mol_id;
     comps[seed_pat_idx] = std::move(seed_embs[cur_seed]);
     extend(extend);
@@ -1643,10 +1656,12 @@ struct SlotInstances {
   }
 };
 
+// `first_only` stops at the first complete embedding, for a pure-context
+// slot whose draw only needs some match to lay down (issue #216).
 SlotInstances collect_slot_instances(const AgentPool& pool, int seed_mol_id, const Pattern& pat,
                                      const Model& model, int pat_start, int pat_end,
                                      int seed_pat_idx, const PatternAdj& pa,
-                                     const SlotCenter& center) {
+                                     const SlotCenter& center, bool first_only = false) {
   SlotInstances out;
   std::vector<int> key;
   out.n_seed_embs = walk_slot_embeddings(
@@ -1664,8 +1679,26 @@ SlotInstances collect_slot_instances(const AgentPool& pool, int seed_mol_id, con
         out.comps.push_back(comps);
         out.seed_emb.push_back(se);
         out.instance.push_back(inst);
+        return first_only;
       });
   return out;
+}
+
+// A pure-context slot whose own bonds do not join its molecules
+// (`E(s~1).E(s~0)`; RuleState::ctx_walk_a), counted at `seed_mol_id` the way
+// its sampler draws it: over walk_slot_embeddings' complete embeddings, which
+// place the `.`-joined pieces anywhere in the seed's complex and check only
+// this slot's bonds (issue #216).  A slot counted per complex is read only as
+// "matches or not", so `any` stops at the first embedding and returns 0 or 1.
+int count_ctx_walk(const AgentPool& pool, int seed_mol_id, const Pattern& pat, const Model& model,
+                   int pat_start, int pat_end, int seed_pat_idx, const PatternAdj& pa, bool any) {
+  int n = 0;
+  walk_slot_embeddings(pool, seed_mol_id, pat, model, pat_start, pat_end, seed_pat_idx, pa,
+                       [&](int, const std::vector<int>&, const std::vector<std::vector<int>>&) {
+                         ++n;
+                         return any;
+                       });
+  return n;
 }
 
 // Does the 2-mol-1-bond fast path's count equal the slot's instance count?
@@ -1690,6 +1723,10 @@ bool fastmatch_counts_instances(const FastMatchSlot& fm, const SlotCenter& cente
 // a reaction center counts its reaction instances (count_slot_instances),
 // and a pure-context slot — `center` null or empty — keeps the generic BFS
 // below, which only has to say whether, and how often, the context matches.
+// The two-slot rules count a pure-context slot their bonds do not join with
+// count_ctx_walk instead (issue #216), and the n-ary path refuses one, so
+// the BFS's disjoint branch counts only for an n-ary rule that
+// --ignore-unsupported keeps.
 int count_multi_mol_fast(const AgentPool& pool, int seed_mol_id, const Pattern& pat,
                          const Model& model, int pat_start, int pat_end, int seed_pat_idx,
                          const PatternAdj& pa, CountMultiProfile* cm_prof, CmmFcProfile* fc_prof,
@@ -2469,23 +2506,14 @@ std::vector<NaryPartition> build_nary_partitions(int n) {
   return out;
 }
 
-// Is every molecule of the pattern sub-range [start, end) reachable from
-// `start` along the pattern's own bonds?  A `.`-joined reactant whose
-// molecules are *not* bonded to each other — `A(x).B(y)` with no shared bond
-// label — means "these molecules, anywhere in the same complex".  The n-ary
-// sampler places a slot's non-seed molecules by walking bonds out of the
-// seed (resolve_pattern_context), so it cannot realize such a draw, while
-// the count would still be non-zero: the rule would hold propensity and
-// null-event every firing.  That is the silent inertness of #24 again, so
-// the shape is refused rather than run.
-bool nary_slot_connected(const Pattern& pat, int start, int end) {
-  if (end - start <= 1)
-    return true;
+// Which molecules of the slot [start, end) of `pat` the slot's own bonds
+// join to molecule `from`, as flags indexed like pat.molecules.
+std::vector<char> slot_bonded_to(const Pattern& pat, int start, int end, int from) {
   PatternAdj const pa = build_pattern_adjacency(pat, start, end);
   std::vector<char> seen(pat.molecules.size(), 0);
   std::queue<int> q;
-  seen[start] = 1;
-  q.push(start);
+  seen[from] = 1;
+  q.push(from);
   while (!q.empty()) {
     int const cur = q.front();
     q.pop();
@@ -2496,6 +2524,24 @@ bool nary_slot_connected(const Pattern& pat, int start, int end) {
       }
     }
   }
+  return seen;
+}
+
+// Is every molecule of the pattern sub-range [start, end) reachable from
+// `start` along the pattern's own bonds?  A `.`-joined reactant whose
+// molecules are *not* bonded to each other — `A(x).B(y)` with no shared bond
+// label — means "these molecules, anywhere in the same complex".  The n-ary
+// sampler places a slot's non-seed molecules by walking bonds out of the
+// seed (resolve_pattern_context), so it cannot realize such a draw, while
+// the count would still be non-zero: the rule would hold propensity and
+// null-event every firing.  That is the silent inertness of #24 again, so
+// the shape is refused rather than run.  The two-slot samplers ask the same
+// question of a pure-context slot, which they draw a different way when the
+// answer is no (issue #216; see RuleState::ctx_walk_a).
+bool nary_slot_connected(const Pattern& pat, int start, int end) {
+  if (end - start <= 1)
+    return true;
+  std::vector<char> const seen = slot_bonded_to(pat, start, end, start);
   for (int mi = start; mi < end; ++mi)
     if (seen[mi] == 0)
       return false;
@@ -2534,6 +2580,83 @@ bool nary_shape_supported(const Rule& rule) {
   return true;
 }
 
+// What the recount audit (kRecountAudit, issue #129) keeps while the event
+// loop runs.  Both types are empty, and every call on them nothing, where the
+// audit is compiled out.
+
+// How far rounding can have moved a running sum: each addition, those of the
+// last fresh sum included, is off by at most half a spacing of doubles at the
+// largest value the sum has held, the bound issue #150 puts on
+// total_propensity.  A sum whose large terms have gone is left holding their
+// rounding, so no tolerance relative to the sum allows for it.
+template <bool On> struct RunningSumDrift {
+  double high_water = 0;
+  int64_t writes = 0;
+  // `sum` was just added up from `terms` terms, none of them negative.
+  void reset(double sum, std::size_t terms) {
+    high_water = std::fabs(sum);
+    writes = static_cast<int64_t>(terms);
+  }
+  void wrote(double sum) {
+    high_water = std::max(high_water, std::fabs(sum));
+    ++writes;
+  }
+  double bound() const {
+    return std::numeric_limits<double>::epsilon() * static_cast<double>(writes) * high_water;
+  }
+};
+template <> struct RunningSumDrift<false> {
+  void reset(double /*sum*/, std::size_t /*terms*/) {}
+  void wrote(double /*sum*/) {}
+  // Not static, so that both forms are called alike.
+  double bound() const { return 0; } // NOLINT(readability-convert-member-functions-to-static)
+};
+
+// When to audit besides the end of each run_ssa call: after every Nth event,
+// N from RM_RECOUNT_AUDIT_EVERY as the engine is built; 0 or unset is never.
+template <bool On> struct RecountAuditCadence {
+  int64_t every = from_env();
+  int64_t audits = 0; // made so far, for the RM_PRINT_TIMING report
+  static int64_t from_env() {
+    const char* v = std::getenv("RM_RECOUNT_AUDIT_EVERY"); // NOLINT(concurrency-mt-unsafe)
+    return v != nullptr ? std::strtoll(v, nullptr, 10) : 0;
+  }
+  bool due(int64_t events) const { return every > 0 && events % every == 0; }
+  bool running = false;
+  void begin() {
+    ++audits;
+    running = true;
+  }
+  void end() { running = false; }
+  bool in_audit() const { return running; }
+  // The molecule limit stopped this call: the event that passed it is in the
+  // pool and not in the rules, on purpose, so the call ends unaudited.
+  bool limit_stop = false;
+  void stopped_at_limit() { limit_stop = true; }
+  bool due_at_end() {
+    bool const due_now = !limit_stop;
+    limit_stop = false;
+    return due_now;
+  }
+  // Lets a harness tell a run that passed the audit from one by a driver that
+  // has none.
+  void report() const {
+    std::fprintf(stderr, "[recount_audit] audits=%lld\n", static_cast<long long>(audits));
+  }
+};
+template <> struct RecountAuditCadence<false> {
+  // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
+  bool due(int64_t /*events*/) const { return false; }
+  void begin() {}
+  void end() {}
+  // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
+  bool in_audit() const { return false; }
+  void stopped_at_limit() {}
+  // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
+  bool due_at_end() { return false; }
+  void report() const {}
+};
+
 struct RuleState {
   std::vector<PerMolRuleData> mol_data; // indexed by mol_id
   // The wide half of the per-molecule row, for the rules whose shape reads
@@ -2549,12 +2672,12 @@ struct RuleState {
   double a_only_total = 0;
   double b_only_total = 0;
   double ab_both_total = 0;
-  // Σ ab_both(m)² over molecules.  Tracked only for `same_components` rules
-  // so the homodimer propensity formula can deflate `ab²/2` to the analytic
-  // `(ab² − ab_sq)/2`, removing the null-event self-pair waste that the
-  // sampler previously paid via unconditional `mol_a == mol_b` rejection.
-  // Other rules leave it at 0 and skip the bookkeeping.
-  double ab_both_sq_total = 0;
+  // Σ count_a(m)·count_b(m) over molecules: the ordered pairs of matches in
+  // which one molecule would be both reactants.  Tracked only for
+  // `same_components` rules, whose propensity takes these pairs off
+  // analytically (see compute_propensity) so that the sampler can redraw
+  // instead of paying null events for them.  Other rules leave it at 0.
+  double self_pair_total = 0;
   double propensity = 0;
   bool has_local_rates = false;        // rule uses local functions
   double local_propensity_total = 0.0; // sum of per-mol local_propensity (S1, A side)
@@ -2607,6 +2730,15 @@ struct RuleState {
   // context.
   SlotCenter center_a;
   SlotCenter center_b;
+  // Slot A / B spans several pattern molecules, has an empty center, and its
+  // own bonds do not join them all: `E(s~1).E(s~0)`, or `A(b!1).B(a!1).C()`.
+  // The pattern's unbonded pieces may sit anywhere in the seed's complex, so
+  // it is counted (count_ctx_walk) and drawn over the complete embeddings
+  // walk_slot_embeddings finds, not by walking bonds out of the seed, which
+  // never reaches those pieces (issue #216).  Its count depends on the whole
+  // complex, so the rule also sets needs_complex_expansion.
+  bool ctx_walk_a = false;
+  bool ctx_walk_b = false;
   // Local (within-seed-molecule) indices of pattern components that are
   // operated on by the rule.  Used to deduplicate injective embeddings that
   // differ only in which non-reacting pattern components target which
@@ -2619,6 +2751,10 @@ struct RuleState {
   // and Rule::products_never_split under -bscb), so BNG2 generates no
   // reaction for it and its propensity is held at zero (issue #105).
   bool never_fires = false;
+  // Rounding in local_propensity_total / _b_total and in percx_a / percx_b's
+  // rate_sum, by slot, for the recount audit.
+  RunningSumDrift<kRecountAudit> local_drift[2] = {};
+  RunningSumDrift<kRecountAudit> percx_drift[2] = {};
   // The collapse a single-molecule slot's seed embeddings take: on the
   // reacting components when the seed is in the center (an empty list when
   // it is in it only as a deleted molecule), none when it is pure context.
@@ -2805,13 +2941,13 @@ double nary_distinct_sum(const NaryState& ns) {
 // function product, MM" as the affected set.  BNG2.pl's network expansion
 // has always applied it.  RM follows BNG2.
 //
-// The homodimer branch of compute_propensity deliberately does NOT apply it
-// (its `/2` already is the 0.5, and multiplying would double-count).  The
-// local paths have no such implicit halving: for a DOR pair the propensity
-// is the *ordered* distinct-pair sum, and 0.5 converts it to unordered.  The
-// MM branch is the third case: it applies the factor to the count of the
-// reactant the rule transforms, inside the law rather than to the finished
-// propensity, because the law is not linear in that count (see there).
+// The same-site branch of compute_propensity applies it the same way, to
+// an ordered count of pairs of distinct molecules (issue #215), and so do
+// the local paths: for a DOR pair the propensity is the *ordered*
+// distinct-pair sum, and 0.5 converts it to unordered.  The MM branch
+// differs: it applies the factor to the count of the reactant the rule
+// transforms, inside the law rather than to the finished propensity,
+// because the law is not linear in that count (see there).
 double dor_symmetry(const Rule& rule) { return rule.symmetry_factor; }
 
 // Compute propensity for a rule given its accumulated state.
@@ -2964,25 +3100,29 @@ double compute_propensity(const RuleState& rs, const Rule& rule, double rate, do
   double const a_eff = a_used;
   double const b_eff = b_used;
   if (!rule.same_components) {
-    // Heterodimer (A+B different types, or A+A with different bond-target
-    // component names).  symmetry_factor is 1 in BNGL.  After the sampler
-    // rejects mol_a==mol_b cases (no-op for true heterodimer; ~1/N for
-    // same-type asymmetric self-binding), effective rate = N(N-1)*k.
+    // Heterodimer: A+B of different types, A+A with different bond-target
+    // component names, or a bond made inside one reactant pattern (which
+    // the loader keeps off the same-site branch below; issue #215).  The
+    // factor is BNG2's: 0.5, for one, on a symmetric pattern whose bond is
+    // made inside it, as `A(a).A(a) + C()`.  After the sampler rejects
+    // mol_a==mol_b cases (no-op for true heterodimer; ~1/N for same-type
+    // asymmetric self-binding), effective rate = N(N-1)*k.
     return (a_eff * b_eff) * rate * rule.symmetry_factor;
-  } // Homodimer (A+A, same type and same bond-target component).  The
-  // analytic propensity is `Σ_{m1<m2} ab(m1)·ab(m2) · k`, which equals
-  // `(ab² − Σ ab(m)²) / 2 · k` — i.e., the ordered self-pair contribution
-  // `Σ ab(m)²` is subtracted before halving.  We track `ab_both_sq_total`
-  // (the sum of squares) incrementally so this deflated form is exact and
-  // the bimolecular sampler does NOT need to null-event self-pairs; it
-  // retries until `mol_a != mol_b` instead, saving SSA cycles at small N.
-  // Symmetry_factor=0.5 emitted by BNG2 is already implicit in the /2 —
-  // don't multiply it in (would be a double 0.5).
-  double const ao = rs.a_only_total / ca;
-  double const bo = rs.b_only_total / cb;
-  double const ab = rs.ab_both_total / ca; // ab_both counted from A perspective
-  double const ab_sq = rs.ab_both_sq_total / (ca * ca);
-  return ((ao * b_eff) + (ab * bo) + (((ab * ab) - ab_sq) / 2.0)) * rate;
+  } // Same type, same bond-target component (A+A on one site).  The sampler
+  // draws reactant 1 by count_a and reactant 2 by count_b, takes one of each
+  // molecule's matches, and redraws until the two molecules differ: it fires
+  // every ordered pair of matches on two distinct molecules with equal
+  // weight.  The propensity counts the same pairs, `a·b − Σ count_a(m)·
+  // count_b(m)`, times BNG2's symmetry_factor, which is 0.5 when the rule
+  // is symmetric under swapping its reactants (the two orders of a pair are
+  // one reaction) and 1 otherwise (they are two).  The old form priced the
+  // pairs from per-molecule binding-site classes with a fixed 1/2 on the
+  // pairs of sites that match both patterns, which ran every factor-1 rule
+  // with such pairs at up to half rate, and disagreed with the sampler
+  // wherever a molecule's matches outnumber its binding sites (issue #215).
+  // Taking the self-pairs off here rather than as null events saves SSA
+  // cycles at small N.
+  return ((a_eff * b_eff) - (rs.self_pair_total / (ca * cb))) * rate * rule.symmetry_factor;
 }
 
 // ===========================================================================
@@ -3302,6 +3442,7 @@ struct Engine::Impl {
   int64_t event_count = 0;
   int64_t null_event_count = 0;
   bool arrhenius_bound_warned_ = false;
+  RecountAuditCadence<kRecountAudit> recount_audit_cadence_;
   int molecule_limit;
   std::mt19937_64 rng;
   bool initialized = false;
@@ -3361,7 +3502,11 @@ struct Engine::Impl {
     bool always_dirty = false;  // reads `time`, or a dependency §8b could not name
     std::vector<int> obs_slots; // observable slots read at system scope
     std::vector<double> last;   // their values at the last rescan
-    bool primed = false;        // false until that first rescan has happened
+    // False until the event loop's first rescan.  A rescan outside it does
+    // not update `last`, so a call that changes the pool between runs has to
+    // clear this: otherwise an event that brings the values back to `last`
+    // keeps the rates of the values in between (issue #239).
+    bool primed = false;
   };
   std::vector<GlobalDepWatch> global_dep_local_rules;
   // Rules whose propensity can move with the clock alone (issue #86; see
@@ -3445,6 +3590,15 @@ struct Engine::Impl {
   bool have_local_rules_ = false;
   // Precomputed: whether any rule has disjoint multi-mol patterns
   bool any_needs_complex_expansion_ = false;
+  // Per molecule type: the components whose state change, on a molecule
+  // the event changed, expands the event to whole complexes (bit ci for
+  // component ci; all bits for a type with more than 64 components, which
+  // then expands on any change the event makes to such a molecule --
+  // mark_comp marks every bit for a component past the 64th).  Set for the
+  // pieces of a disjoint slot that its seed's bonds do not reach and that
+  // test a state: such a piece can sit anywhere in the seed's complex
+  // (issue #216).
+  std::vector<uint64_t> cx_state_mask_;
   // Reusable cache for local rate values (persists bucket storage across steps)
   std::unordered_map<int, double> local_rate_cache;
   // Companion cache for the FunctionProduct B-side factor (f2), keyed by
@@ -4365,8 +4519,11 @@ struct Engine::Impl {
 
   // --- State save / restore ---
 
+  // Binary mode: the file has LF line ends on every platform, and a
+  // Ctrl-Z byte is not the end of it on Windows.  A CRLF file still reads,
+  // since CR is whitespace between tokens.
   void save_state_to(const std::string& path) const {
-    std::ofstream os(path);
+    std::ofstream os(path, std::ios::binary);
     if (!os)
       throw std::runtime_error("Cannot open state file for writing: " + path);
     write_state(os);
@@ -4375,15 +4532,24 @@ struct Engine::Impl {
   }
 
   void load_state_from(const std::string& path) {
-    std::ifstream is(path);
+    std::ifstream is(path, std::ios::binary);
     if (!is)
       throw std::runtime_error("Cannot open state file for reading: " + path);
-    read_state(is);
+    // A bad file is refused here, naming it, before anything in the engine
+    // changes (issue #224).  The rebuild after it can still refuse a rate
+    // law at the loaded state (issue #147); that error names the rule.
+    try {
+      read_state_contents(is);
+    } catch (const std::runtime_error& e) {
+      throw std::runtime_error("State file '" + path + "': " + e.what());
+    }
+    rebuild_after_load();
   }
 
   // The state file's contents, written to and read from any stream: a file
   // above, or memory for a parameter_scan carry-over chain.
   void write_state(std::ostream& os) const {
+    ClassicStreamScope const classic(os);
     os << std::setprecision(17);
     // V2 (2026-04-30): added schema fingerprint between marker and time.
     os << "RM_STATE_V2\n";
@@ -4397,8 +4563,20 @@ struct Engine::Impl {
   }
 
   void read_state(std::istream& is) {
-    std::string marker;
-    is >> marker;
+    read_state_contents(is);
+    rebuild_after_load();
+  }
+
+  // Parses and checks a whole state file, then replaces the clock, the
+  // event counters, the pool and the RNG with it.  Every field is read with
+  // a check (issue #224): bare `is >> x` reads left a field as it was when
+  // the file ended early, and the pool then sized its tables from
+  // uninitialized counts.  Throws std::runtime_error on any fault, before
+  // anything changes.
+  void read_state_contents(std::istream& is) {
+    ClassicStreamScope const classic(is); // as write_state wrote it
+    StateFileReader in(is);
+    const std::string marker = in.token([] { return "the format marker"; });
     if (marker == "RM_STATE_V1") {
       // V1 has no schema fingerprint; an XML mismatch silently corrupts
       // the loaded run.  Reject loudly: callers should re-save against
@@ -4414,11 +4592,11 @@ struct Engine::Impl {
     // was constructed from, so molecule/component indices in the pool
     // serialization don't refer to the same schema slots.  Refuse
     // rather than silently producing corrupt trajectories.
-    uint64_t saved_fp = 0;
-    is >> std::hex >> saved_fp >> std::dec;
+    uint64_t const saved_fp = in.hex64([] { return "the schema fingerprint"; });
     uint64_t const current_fp = compute_schema_fingerprint(model);
     if (saved_fp != current_fp) {
       std::ostringstream msg;
+      msg.imbue(std::locale::classic()); // no digit grouping in the hex
       msg << "State file schema fingerprint mismatch: saved=" << std::hex << saved_fp
           << " current=" << current_fp << std::dec
           << " — the XML loaded into this simulator does not match the one "
@@ -4427,20 +4605,55 @@ struct Engine::Impl {
       throw std::runtime_error(msg.str());
     }
 
-    is >> current_time;
-    is >> event_count;
-    is >> null_event_count;
-    pool.read_state(is);
-    // The restored pool has all-new complex ids; every cached label is
-    // stale.  pool.read_state already cleared pool.cxs_dirty_; drop the
-    // label cache to match (plan §3.2 step 5 — the load_state trap).
-    cx_label_cache_.clear();
-    is >> rng;
-    is >> marker;
-    if (marker != "END")
-      throw std::runtime_error("State file missing END marker, got: " + marker);
+    constexpr long long kMaxCount = std::numeric_limits<int64_t>::max();
+    double const time = in.real([] { return "the time"; });
+    int64_t const events = in.integer(0, kMaxCount, [] { return "the event count"; });
+    int64_t const null_events = in.integer(0, kMaxCount, [] { return "the null-event count"; });
+    AgentPool::LoadedState loaded = pool.parse_state(is);
+    std::mt19937_64 loaded_rng;
+    const char* const rng_unreadable =
+        "the random-number generator state is unreadable or ends early";
+    try {
+      if (!(is >> loaded_rng))
+        throw std::runtime_error(rng_unreadable);
+    } catch (const std::invalid_argument&) {
+      // MSVC's <random> throws ("input stream corrupted") where libc++ and
+      // libstdc++ set failbit.
+      throw std::runtime_error(rng_unreadable);
+    }
+    {
+      // A state whose words are all zero draws 0 forever (so does one with
+      // only the low bits of its first word set, which the recurrence never
+      // reads), and a loop that redraws a zero uniform never ends.  Skip one
+      // block first, since a generator may hold words it has not handed out
+      // yet.  Every draw after that is a new state word through a one-to-one
+      // tempering, so a block of zero draws is a block of zero words and
+      // every later draw is 0 too.  A sound state ends the loop at once.
+      std::mt19937_64 probe = loaded_rng;
+      probe.discard(std::mt19937_64::state_size);
+      bool all_zero = true;
+      for (std::size_t k = 0; k < 2 * std::mt19937_64::state_size && all_zero; ++k)
+        all_zero = (probe() == 0);
+      if (all_zero)
+        throw std::runtime_error("the random-number generator state draws only zeros");
+    }
+    const std::string end = in.token([] { return "the END marker"; });
+    if (end != "END")
+      throw std::runtime_error("State file missing END marker, got: " + end);
 
-    // Rebuild derived state from the restored pool
+    current_time = time;
+    event_count = events;
+    null_event_count = null_events;
+    pool.adopt_state(std::move(loaded));
+    // The restored pool has all-new complex ids; every cached label is
+    // stale.  adopt_state already cleared pool.cxs_dirty_; drop the label
+    // cache to match (plan §3.2 step 5 — the load_state trap).
+    cx_label_cache_.clear();
+    rng = loaded_rng;
+  }
+
+  // Rebuild derived state from the restored pool.
+  void rebuild_after_load() {
     compute_observables();
     init_rule_states();
     init_incremental_observables();
@@ -4642,7 +4855,11 @@ struct Engine::Impl {
   // and these are rare paused-session calls, so a full recompute is
   // both correct and simple.
   void resync_all_after_structural_change() {
-    compute_observables();
+    // The tracker comes before the rules, as in Engine::initialize: a rescan
+    // reads local rates off obs_mol_contrib, where a molecule in a reused
+    // slot still has the deleted molecule's entry (issue #238).
+    init_incremental_observables();
+    compute_observables(/*skip_tracked=*/use_incremental_obs);
     // A species added through the API can put a type into a complex for the
     // first time, which can move a whole-species delete onto the
     // per-complex count; rebuilding the rule states rescans them all too.
@@ -4653,9 +4870,10 @@ struct Engine::Impl {
     } else {
       for (int ri = 0; ri < static_cast<int>(model.rules.size()); ++ri)
         rescan_all_molecules_for_rule(ri);
+      for (auto& w : global_dep_local_rules)
+        w.primed = false;
     }
     recompute_total_propensity();
-    init_incremental_observables();
     // Every pure-context tally was just rebuilt from the live pool, so the
     // moves this mutation logged have nothing left to say.  Draining them at
     // the next event would be harmless (percx_sync is idempotent) but would
@@ -4850,6 +5068,22 @@ struct Engine::Impl {
         rs.seed_pat_b = slot_seed(start_b, end_b, rs.center_b, rule.rate_law.local_tag_mol_b);
       }
 
+      // A pure-context slot whose molecules are not all joined by its own
+      // bonds is drawn over complete embeddings (issue #216; see ctx_walk_a).
+      // Uni- and bimolecular rules only: the n-ary path refuses such a slot
+      // at load (nary_shape_supported).
+      {
+        auto walks = [&](const SlotCenter& c, int start, int end) {
+          return c.empty() && end - start > 1 &&
+                 !nary_slot_connected(rule.reactant_pattern, start, end);
+        };
+        bool const two_slot = rule.reactant_pattern_starts.size() <= 2 && rule.molecularity <= 2;
+        rs.ctx_walk_a = two_slot && rule.molecularity >= 1 && walks(rs.center_a, start_a, end_a);
+        rs.ctx_walk_b = two_slot && rule.molecularity == 2 &&
+                        rule.reactant_pattern_starts.size() == 2 &&
+                        walks(rs.center_b, rule.reactant_pattern_starts[1], n_rp_mols);
+      }
+
       // Collect reacting-component LOCAL indices within the seed molecules of
       // each reactant pattern.  These drive embedding deduplication in
       // count_embeddings_single so that multiple injective mappings which
@@ -5030,6 +5264,13 @@ struct Engine::Impl {
         if (rs.use_multi_mol_count_b) {
           rs.embedding_correction_b = 1.0;
           rs.pat_adj_b = build_pattern_adjacency(rule.reactant_pattern, start_b, end_b);
+          // Slot B's count depends on the whole complex the same way slot A's
+          // does when its molecules are not all bonded (issue #216).  Two-slot
+          // rules only: past two slots, [start_b, end_b) runs on through every
+          // later slot, and the n-ary path refuses a disconnected slot anyway.
+          if (rule.reactant_pattern_starts.size() == 2 &&
+              !nary_slot_connected(rule.reactant_pattern, start_b, end_b))
+            rs.needs_complex_expansion = true;
           {
             std::string fm_reason;
             build_fastmatch_slot(rule.reactant_pattern, start_b, end_b, rs.seed_pat_b, rs.pat_adj_b,
@@ -5237,12 +5478,52 @@ struct Engine::Impl {
       }
     }
 
-    // Precompute any_needs_complex_expansion_ flag
+    // Precompute any_needs_complex_expansion_ flag, and the components whose
+    // state change alone has to expand the event to whole complexes: those
+    // a disjoint slot tests a state of on a piece its seed's bonds do not
+    // reach.  Flipping the E(s~0) of a complex changes `E(s~1).E(s~0)`'s
+    // count at every E(s~1) of it, however far apart they sit (issue #216).
+    // A state the seed's own piece tests is within max_pattern_depth of
+    // every seed it can change, so the depth-limited recount covers it.
     any_needs_complex_expansion_ = false;
-    for (auto& rs : rule_states) {
-      if (rs.needs_complex_expansion) {
-        any_needs_complex_expansion_ = true;
-        break;
+    cx_state_mask_.assign(model.molecule_types.size(), 0);
+    for (int ri = 0; ri < n_rules; ++ri) {
+      auto& rs = rule_states[ri];
+      if (!rs.needs_complex_expansion)
+        continue;
+      any_needs_complex_expansion_ = true;
+      const Rule& rule = model.rules[ri];
+      // Past two slots slot_end(rule, 1) runs on through every later slot;
+      // the n-ary path refuses a disconnected slot, so only A is looked at.
+      int const n_slots = rule.reactant_pattern_starts.size() > 2 ? 1 : 2;
+      for (int slot = 0; slot < n_slots; ++slot) {
+        int const begin = slot_begin(rule, slot);
+        int const end = slot_end(rule, slot);
+        if (begin < 0 || end - begin <= 1 || nary_slot_connected(rule.reactant_pattern, begin, end))
+          continue;
+        int const seed = slot == 0 ? rs.seed_pat_a : rs.seed_pat_b;
+        std::vector<char> seed_piece(rule.reactant_pattern.molecules.size(), 0);
+        if (seed >= begin && seed < end)
+          seed_piece = slot_bonded_to(rule.reactant_pattern, begin, end, seed);
+        for (int mi = begin; mi < end; ++mi) {
+          const auto& pm = rule.reactant_pattern.molecules[mi];
+          if (seed_piece[mi] != 0 || pm.type_index < 0 ||
+              pm.type_index >= static_cast<int>(cx_state_mask_.size()))
+            continue;
+          const auto& mtype = model.molecule_types[pm.type_index];
+          int const n_comps = static_cast<int>(mtype.components.size());
+          for (const auto& pc : pm.components) {
+            if (pc.required_state.empty())
+              continue;
+            if (n_comps > 64) {
+              cx_state_mask_[pm.type_index] = ~uint64_t{0};
+              continue;
+            }
+            for (int ci = 0; ci < n_comps; ++ci)
+              if (pattern_component_fits(mtype, pc, ci))
+                cx_state_mask_[pm.type_index] |= uint64_t{1} << ci;
+          }
+        }
       }
     }
 
@@ -5882,6 +6163,7 @@ struct Engine::Impl {
                           ? percx_rate_of(rs, rs.mol_aux[it->second.rep], slot)
                           : 0.0;
     t.rate_sum += nv - it->second.rep_rate;
+    rs.percx_drift[slot].wrote(t.rate_sum);
     it->second.rep_rate = nv;
   }
 
@@ -6081,6 +6363,7 @@ struct Engine::Impl {
     if (bit != t.entries.end())
       bit->second.pos = pos;
     t.rate_sum -= rate;
+    rs.percx_drift[slot].wrote(t.rate_sum);
     t.entries.erase(cx);
   }
 
@@ -6251,6 +6534,24 @@ struct Engine::Impl {
                        : 0.0;
       t.rate_sum += e.rep_rate;
     }
+    rs.percx_drift[slot].reset(t.rate_sum, t.list.size());
+  }
+
+  // A two-slot rule's count of its multi-molecule slot `slot` (0 = A,
+  // 1 = B) at molecule `mid`.  A `.`-joined pure-context slot is counted by
+  // the walk its sampler draws from (count_ctx_walk, issue #216); every other
+  // slot by count_multi_mol_fast.
+  int count_multi_slot(const Rule& rule, const RuleState& rs, int slot, int mid) {
+    bool const b = slot != 0;
+    int const seed = b ? rs.seed_pat_b : rs.seed_pat_a;
+    const PatternAdj& adj = b ? rs.pat_adj_b : rs.pat_adj_a;
+    if (b ? rs.ctx_walk_b : rs.ctx_walk_a)
+      return count_ctx_walk(pool, mid, rule.reactant_pattern, model, slot_begin(rule, slot),
+                            slot_end(rule, slot), seed, adj,
+                            b ? rs.per_complex_b : rs.per_complex_a);
+    return count_multi_mol_fast(pool, mid, rule.reactant_pattern, model, slot_begin(rule, slot),
+                                slot_end(rule, slot), seed, adj, &cm_profile_, &cmm_fc_profile_,
+                                b ? &rs.fm_b : &rs.fm_a, b ? &rs.center_b : &rs.center_a);
   }
 
   // Effective reactant counts for compute_propensity: the complex count for a
@@ -6377,7 +6678,7 @@ struct Engine::Impl {
     rs.a_only_total = 0;
     rs.b_only_total = 0;
     rs.ab_both_total = 0;
-    rs.ab_both_sq_total = 0;
+    rs.self_pair_total = 0;
 
     // Seed molecules for reactant patterns A and B (see slot_seed)
     int const seed_a = rs.seed_pat_a;
@@ -6438,9 +6739,7 @@ struct Engine::Impl {
 
       int count_a;
       if (rs.use_multi_mol_count) {
-        count_a = count_multi_mol_fast(pool, mid, rule.reactant_pattern, model, slot_begin(rule, 0),
-                                       slot_end(rule, 0), seed_a, rs.pat_adj_a, &cm_profile_,
-                                       &cmm_fc_profile_, &rs.fm_a, &rs.center_a);
+        count_a = count_multi_slot(rule, rs, 0, mid);
       } else {
         count_a = count_embeddings_single(pool, mid, pm_a, model, nullptr, rs.seed_dedup_a());
       }
@@ -6461,9 +6760,7 @@ struct Engine::Impl {
 
         int count_b;
         if (rs.use_multi_mol_count_b) {
-          count_b = count_multi_mol_fast(
-              pool, mid, rule.reactant_pattern, model, slot_begin(rule, 1), slot_end(rule, 1),
-              seed_b, rs.pat_adj_b, &cm_profile_, &cmm_fc_profile_, &rs.fm_b, &rs.center_b);
+          count_b = count_multi_slot(rule, rs, 1, mid);
         } else {
           count_b = count_embeddings_single(pool, mid, pm_b, model, nullptr, rs.seed_dedup_b());
         }
@@ -6492,7 +6789,7 @@ struct Engine::Impl {
         rs.b_only_total += ax.b_only;
         rs.ab_both_total += ax.ab_both;
         if (rule.same_components)
-          rs.ab_both_sq_total += ax.ab_both * ax.ab_both;
+          rs.self_pair_total += static_cast<double>(md.count_a) * md.count_b;
         scanned.insert(mid);
       }
       // Also scan type B molecules not already scanned
@@ -6636,6 +6933,8 @@ struct Engine::Impl {
       double const rate = evaluate_rate(rule);
       new_propensity = compute_propensity(rs, rule, rate, percx_a(rule_idx), percx_b(rule_idx));
     }
+    rs.local_drift[0].reset(rs.local_propensity_total, rs.mol_data.size());
+    rs.local_drift[1].reset(rs.local_propensity_b_total, rs.mol_data.size());
     set_rule_propensity(rs, new_propensity);
   }
 
@@ -8118,8 +8417,9 @@ struct Engine::Impl {
     // sum of the per-mid contribs over the complex.  Either way no
     // embedding counts.  Species-type and rate-dependent observables, and
     // !use_incremental_obs models, are not in this table and take the
-    // recompute fallback below.
-    if (use_incremental_obs && obs_idx >= 0 &&
+    // recompute fallback below.  So does the recount audit: a rate it read
+    // off this table would be wrong in step with the one it checks.
+    if (!recount_audit_cadence_.in_audit() && use_incremental_obs && obs_idx >= 0 &&
         obs_idx < static_cast<int>(incr_obs_is_tracked.size()) && incr_obs_is_tracked[obs_idx] &&
         !incr_obs_is_species[obs_idx]) {
       auto& contrib = obs_mol_contrib[obs_idx];
@@ -8512,9 +8812,7 @@ struct Engine::Impl {
               incr_profile_.per_rule_count_a_multi.resize(ri + 1, 0);
             incr_profile_.per_rule_count_a_multi[ri]++;
           }
-          nd.count_a = count_multi_mol_fast(
-              pool, mid, rule.reactant_pattern, model, slot_begin(rule, 0), slot_end(rule, 0),
-              seed_a, rs.pat_adj_a, &cm_profile_, &cmm_fc_profile_, &rs.fm_a, &rs.center_a);
+          nd.count_a = count_multi_slot(rule, rs, 0, mid);
         } else {
           if constexpr (kIncrUpdateProfile)
             incr_profile_.count_a_single_calls++;
@@ -8538,9 +8836,7 @@ struct Engine::Impl {
           if (rs.use_multi_mol_count_b) {
             if constexpr (kIncrUpdateProfile)
               incr_profile_.count_b_multi_calls++;
-            nd.count_b = count_multi_mol_fast(
-                pool, mid, rule.reactant_pattern, model, slot_begin(rule, 1), slot_end(rule, 1),
-                seed_b, rs.pat_adj_b, &cm_profile_, &cmm_fc_profile_, &rs.fm_b, &rs.center_b);
+            nd.count_b = count_multi_slot(rule, rs, 1, mid);
           } else {
             if constexpr (kIncrUpdateProfile)
               incr_profile_.count_b_single_calls++;
@@ -8659,23 +8955,28 @@ struct Engine::Impl {
     }
 
     // Subtract old values.  The aux aggregates move only for the rule
-    // shapes that keep an aux row; the other shapes never read them
-    // (a_only_total and friends are read only on the bimolecular branch
-    // of compute_propensity), and leaving them at the zero the rescan
-    // set is what a rule with no aux table has to say.
+    // shapes that keep an aux row, and leaving them at the zero the
+    // rescan set is what a rule with no aux table has to say.  Nothing
+    // reads a_only_total and its two siblings since the same-site
+    // propensity moved to self_pair_total (issue #215); the zero-row
+    // audit still reads the per-molecule split.
     rs.a_total -= old.count_a;
     rs.b_total -= old.count_b;
+    if (rule.same_components)
+      rs.self_pair_total -= static_cast<double>(old.count_a) * old.count_b;
     if (rs.needs_mol_aux) {
       auto const& oldx = rs.mol_aux[mid];
       rs.a_only_total -= oldx.a_only;
       rs.b_only_total -= oldx.b_only;
       rs.ab_both_total -= oldx.ab_both;
-      if (rule.same_components)
-        rs.ab_both_sq_total -= oldx.ab_both * oldx.ab_both;
-      if (rs.has_local_rates)
+      if (rs.has_local_rates) {
         rs.local_propensity_total -= oldx.local_propensity;
-      if (rule.rate_law.type == RateLawType::FunctionProduct)
+        rs.local_drift[0].wrote(rs.local_propensity_total);
+      }
+      if (rule.rate_law.type == RateLawType::FunctionProduct) {
         rs.local_propensity_b_total -= oldx.local_propensity_b;
+        rs.local_drift[1].wrote(rs.local_propensity_b_total);
+      }
     }
 
     if constexpr (kIncrUpdateProfile) {
@@ -8693,16 +8994,20 @@ struct Engine::Impl {
     // Add new values
     rs.a_total += nd.count_a;
     rs.b_total += nd.count_b;
+    if (rule.same_components)
+      rs.self_pair_total += static_cast<double>(nd.count_a) * nd.count_b;
     if (rs.needs_mol_aux) {
       rs.a_only_total += ndx.a_only;
       rs.b_only_total += ndx.b_only;
       rs.ab_both_total += ndx.ab_both;
-      if (rule.same_components)
-        rs.ab_both_sq_total += ndx.ab_both * ndx.ab_both;
-      if (rs.has_local_rates)
+      if (rs.has_local_rates) {
         rs.local_propensity_total += ndx.local_propensity;
-      if (rule.rate_law.type == RateLawType::FunctionProduct)
+        rs.local_drift[0].wrote(rs.local_propensity_total);
+      }
+      if (rule.rate_law.type == RateLawType::FunctionProduct) {
         rs.local_propensity_b_total += ndx.local_propensity_b;
+        rs.local_drift[1].wrote(rs.local_propensity_b_total);
+      }
     }
 
     if constexpr (kIncrUpdateProfile) {
@@ -8797,7 +9102,18 @@ struct Engine::Impl {
 
   // --- Incremental update after reaction firing ---
 
-  void incremental_update(const std::unordered_set<int>& affected_mols) {
+  // A molecule an event deleted, and the type it had.  The type is kept
+  // because a later step of the same event can give the slot to a molecule
+  // of another type, and pool.molecule(mid).type_index is then the new one.
+  struct DeletedMolecule {
+    int mid;
+    int type_index;
+  };
+
+  // `affected_mols` holds every molecule whose rows the event may have moved,
+  // the ones it deleted included; `deleted` gives those with their types.
+  void incremental_update(const std::unordered_set<int>& affected_mols,
+                          const std::vector<DeletedMolecule>& deleted) {
     // Pure-context per-complex tallies first (issue #33).  fire_rule may have
     // merged or split complexes, which moves molecules the affected-molecule
     // BFS below never visits — a molecule at the far end of a polymer keeps
@@ -8880,16 +9196,22 @@ struct Engine::Impl {
     // Collect unique types from affected molecules, then mark relevant rules
     {
       std::vector<char> type_seen(n_types, 0);
-      for (int const mid : affected_mols) {
-        if (mid >= 0 && mid < pool.molecule_count()) {
-          int const t = pool.molecule(mid).type_index;
-          if (t >= 0 && t < n_types && !type_seen[t]) {
-            type_seen[t] = 1;
-            for (int const ri : type_to_rules[t])
-              rule_needed_buf[ri] = 1;
-          }
+      auto const mark_type = [&](int t) {
+        if (t >= 0 && t < n_types && !type_seen[t]) {
+          type_seen[t] = 1;
+          for (int const ri : type_to_rules[t])
+            rule_needed_buf[ri] = 1;
         }
+      };
+      for (int const mid : affected_mols) {
+        if (mid >= 0 && mid < pool.molecule_count())
+          mark_type(pool.molecule(mid).type_index);
       }
+      // A deleted molecule's slot can already hold one of another type.  The
+      // loop above then marks the new type only, and the rules over the old
+      // one would go on counting a molecule that is gone.
+      for (auto const& d : deleted)
+        mark_type(d.type_index);
 
       // For local-rate rules, also check expanded neighbor types
       if (have_local_rules_) {
@@ -9487,15 +9809,19 @@ struct Engine::Impl {
       auto& pm_a = rule.reactant_pattern.molecules[seed_a];
       auto& pm_b = rule.reactant_pattern.molecules[seed_b];
 
-      // For `same_components` rules (homodimer A+A on the same component),
-      // the propensity formula is deflated by Σ ab(m)² so the realized rate
-      // equals the analytic `Σ_{m1<m2} ab(m1)·ab(m2) · k`.  That requires the
-      // sampler's accepted (mol_a, mol_b) distribution to be conditional on
-      // `mol_a != mol_b` — equivalently, retry the full pair draw until
-      // distinct.  A retry cap protects against pathological weight imbalance
-      // (e.g., one mol carries ≫99% of the count) where retries could otherwise
-      // dominate; on hitting the cap we fall back to a null event, which is
-      // statistically indistinguishable from the cap-extending limit.
+      // For `same_components` rules (one type binding one site name), the
+      // propensity takes off Σ count_a(m)·count_b(m), the pairs in which one
+      // molecule would be both reactants, so the realized rate is the rate
+      // over ordered pairs of matches on two different molecules, times the
+      // symmetry factor (issue #215).  That requires the sampler's accepted
+      // (mol_a, mol_b) distribution to be conditional on `mol_a != mol_b` —
+      // equivalently, retry the full pair draw until distinct.  A retry cap
+      // bounds the cost when one molecule carries nearly all the weight.  A
+      // draw that hits it is a null event, so the realized rate falls short
+      // of the propensity by the factor 1 − P(same)^64, P(same) being the
+      // chance that one pair draw picks one molecule twice.  That is nothing
+      // in practice but not in the extreme: under `P(a) + P(a)`, one P with
+      // 100 free sites and one with 1 realize 72% of the rate.
       //
       // For non-same_components rules the historical `mol_a == mol_b` null
       // event stays — its propensity is the inflated form and rejection rate
@@ -9583,23 +9909,45 @@ struct Engine::Impl {
       // the weight this molecule was drawn by (issue #88).
       bool const inst_a = multi_a && !rs.center_a.empty();
       bool const inst_b = multi_b && !rs.center_b.empty();
+      // A pure-context pattern its own bonds do not join (`E(s~1).E(s~0)`)
+      // is drawn over its complete embeddings at the seed, which place the
+      // `.`-joined pieces anywhere in the seed's complex, as count_ctx_walk
+      // counted them.  apply_slot below walks bonds out of the seed and never
+      // reaches those pieces, so every draw of such a rule used to be a null
+      // event (issue #216).  The rule changes nothing the pattern matched, so
+      // any embedding fires the same reaction and the walk stops at the first
+      // -- unless the other reactant sits in the same complex (possible only
+      // without -bscb), where an embedding through its molecules would use
+      // one molecule twice: the walk then collects all of those at the seed,
+      // and the draw takes the first that avoids the other reactant (below).
+      bool const walk_a = rs.ctx_walk_a;
+      bool const walk_b = rs.ctx_walk_b;
+      bool const walk_first = pool.complex_of(mol_a) != pool.complex_of(mol_b);
 
       // Sample embeddings (deduped by reacting-component targets so that
       // the uniform pick below selects among physically distinct reactions).
       std::vector<std::vector<int>> embs_a, embs_b;
       SlotInstances si_a, si_b;
-      if (inst_a)
+      if (inst_a || walk_a)
         si_a = collect_slot_instances(pool, mol_a, rule.reactant_pattern, model, begin_a, end_a,
-                                      seed_a, rs.pat_adj_a, rs.center_a);
+                                      seed_a, rs.pat_adj_a, rs.center_a, walk_a && walk_first);
       else
         count_embeddings_single(pool, mol_a, pm_a, model, &embs_a, rs.seed_dedup_a());
-      if (inst_b)
+      if (inst_b || walk_b)
         si_b = collect_slot_instances(pool, mol_b, rule.reactant_pattern, model, begin_b, end_b,
-                                      seed_b, rs.pat_adj_b, rs.center_b);
+                                      seed_b, rs.pat_adj_b, rs.center_b, walk_b && walk_first);
       else
         count_embeddings_single(pool, mol_b, pm_b, model, &embs_b, rs.seed_dedup_b());
-      std::size_t const n_embs_a = inst_a ? static_cast<std::size_t>(si_a.size()) : embs_a.size();
-      std::size_t const n_embs_b = inst_b ? static_cast<std::size_t>(si_b.size()) : embs_b.size();
+      // What the uniform pick below ranges over: instances, complete
+      // embeddings, or seed embeddings.
+      auto n_choices = [](bool inst, bool walk, const SlotInstances& si,
+                          const std::vector<std::vector<int>>& embs) {
+        if (inst)
+          return static_cast<std::size_t>(si.size());
+        return walk ? si.mols.size() : embs.size();
+      };
+      std::size_t const n_embs_a = n_choices(inst_a, walk_a, si_a, embs_a);
+      std::size_t const n_embs_b = n_choices(inst_b, walk_b, si_b, embs_b);
       if constexpr (kSelectReactantsProfile) {
         sr_profile_.bimol_embs_a_sum += n_embs_a;
         sr_profile_.bimol_embs_b_sum += n_embs_b;
@@ -9664,8 +10012,8 @@ struct Engine::Impl {
       // Both filters run before either draw, so a rule that loses a whole
       // side to dead ends still spends no uniform() on the other — the same
       // ordering the emptiness check above keeps.
-      bool const filter_a = multi_a && !inst_a && embs_a.size() > 1;
-      bool const filter_b = multi_b && !inst_b && embs_b.size() > 1;
+      bool const filter_a = multi_a && !inst_a && !walk_a && embs_a.size() > 1;
+      bool const filter_b = multi_b && !inst_b && !walk_b && embs_b.size() > 1;
       std::vector<int> ext_a, ext_b;
       if (filter_a) {
         ext_a = extending_embs(begin_a, seed_a, end_a, rs.pat_adj_a, mol_a, embs_a);
@@ -9703,14 +10051,14 @@ struct Engine::Impl {
       // null event rather than a half-built match.
       bool placed_a = true;
       bool placed_b = true;
-      if (inst_a)
-        apply_slot_embedding(pool, rule.reactant_pattern, begin_a, end_a, si_a, si_a.first[ei_a],
-                             match);
+      if (inst_a || walk_a)
+        apply_slot_embedding(pool, rule.reactant_pattern, begin_a, end_a, si_a,
+                             inst_a ? si_a.first[ei_a] : ei_a, match);
       else
         placed_a = apply_slot(begin_a, seed_a, end_a, rs.pat_adj_a, mol_a, embs_a[ei_a], match);
-      if (placed_a && inst_b)
-        apply_slot_embedding(pool, rule.reactant_pattern, begin_b, end_b, si_b, si_b.first[ei_b],
-                             match);
+      if (placed_a && (inst_b || walk_b))
+        apply_slot_embedding(pool, rule.reactant_pattern, begin_b, end_b, si_b,
+                             inst_b ? si_b.first[ei_b] : ei_b, match);
       else if (placed_a)
         placed_b = apply_slot(begin_b, seed_b, end_b, rs.pat_adj_b, mol_b, embs_b[ei_b], match);
       if (!placed_a || !placed_b) {
@@ -9719,6 +10067,55 @@ struct Engine::Impl {
           sr_profile_.bimol_resolve_failures++;
         sr_finish(SrProfile::kPathBimol, /*outcome=*/1);
         return match;
+      }
+
+      // Both reactants in one complex, a walked slot among them: the pair is
+      // one reaction, priced once, and it fires when some embedding of the
+      // walked slot avoids the other reactant's molecules.  Lay down the
+      // first at the drawn seed that does (the first pair, when both slots
+      // are walked); a null event only when none does.  Picking one at random
+      // and rejecting it on overlap would fire such a pair at a fraction of
+      // its rate.  The search stays at the drawn seed -- for a per-complex
+      // slot, the complex's representative -- so a pair whose only
+      // injective embedding is seeded elsewhere in the complex, or whose
+      // other reactant is the representative itself, is still a null event.
+      if (!walk_first && (walk_a || walk_b)) {
+        auto avoids = [&](const std::vector<int>& emb, int pb, int pe, int ob, int oe) {
+          for (int p = pb; p < pe; ++p)
+            for (int q = ob; q < oe; ++q)
+              if (emb[p] == match.mol_ids[q])
+                return false;
+          return true;
+        };
+        // Lay down the first embedding of the walked slot [pb, pe) that
+        // avoids the molecules placed for [ob, oe).
+        auto place_avoiding = [&](const SlotInstances& si, int pb, int pe, int ob, int oe) {
+          for (int e = 0; e < static_cast<int>(si.mols.size()); ++e) {
+            if (avoids(si.mols[e], pb, pe, ob, oe)) {
+              apply_slot_embedding(pool, rule.reactant_pattern, pb, pe, si, e, match);
+              return true;
+            }
+          }
+          return false;
+        };
+        bool found = false;
+        if (walk_a && walk_b) {
+          for (int ea = 0; ea < static_cast<int>(si_a.mols.size()) && !found; ++ea) {
+            apply_slot_embedding(pool, rule.reactant_pattern, begin_a, end_a, si_a, ea, match);
+            found = place_avoiding(si_b, begin_b, end_b, begin_a, end_a);
+          }
+        } else if (walk_a) {
+          found = place_avoiding(si_a, begin_a, end_a, begin_b, end_b);
+        } else {
+          found = place_avoiding(si_b, begin_b, end_b, begin_a, end_a);
+        }
+        if (!found) {
+          match.mol_ids.clear();
+          if constexpr (kSelectReactantsProfile)
+            sr_profile_.bimol_same_mol_rejects++;
+          sr_finish(SrProfile::kPathBimol, /*outcome=*/1);
+          return match;
+        }
       }
 
       // Injectivity across the two patterns.  `mol_a != mol_b` above only
@@ -10469,8 +10866,10 @@ struct Engine::Impl {
   // Resolve a full multi-molecule match for a unimolecular rule.
   // Given the seed molecule (seed_mol_id at pattern position rs.seed_pat_a),
   // draw one of the reaction instances count_multi_mol_fast counted for it.
-  // A pure-context pattern has no instances to tell apart and keeps the BFS
-  // below, the same logic as count_multi_molecule_embeddings.
+  // A pure-context pattern has no instances to tell apart: one its own
+  // bonds do not join is drawn over its complete embeddings (ctx_walk_a,
+  // issue #216), and a connected one keeps the BFS below, the same logic as
+  // count_multi_molecule_embeddings.
   ReactionMatch select_multi_mol_unimolecular(const Rule& rule, const RuleState& rs,
                                               int seed_mol_id) {
     auto& pat = rule.reactant_pattern;
@@ -10525,6 +10924,29 @@ struct Engine::Impl {
       match.mol_ids.assign(n_pat_mols, -1);
       match.comp_ids.assign(pat.flat_comp_count(), -1);
       apply_slot_embedding(pool, pat, begin, end, si, pick, match);
+      return match;
+    }
+
+    // A pure-context pattern its own bonds do not join is drawn the way
+    // count_ctx_walk counted it, over its complete embeddings at the seed
+    // (issue #216).  The BFS below commits to the first seed embedding whose
+    // bonds extend and only then places the `.`-joined pieces, so where that
+    // choice decides whether they can be placed at all —
+    // `A(b!1).B(a!1).B(x~p)` on an A bonded to a B(x~u) and a B(x~p) — it
+    // dead-ended on a share of the draws the count had priced.  The rule
+    // changes nothing the pattern matched, so the first embedding fires the
+    // same reaction as any other and the walk stops there.
+    if (rs.ctx_walk_a) {
+      int const begin = slot_begin(rule, 0);
+      int const end = slot_end(rule, 0);
+      SlotInstances const si = collect_slot_instances(pool, seed_mol_id, pat, model, begin, end,
+                                                      seed_a, rs.pat_adj_a, rs.center_a,
+                                                      /*first_only=*/true);
+      if (si.mols.empty())
+        return match;
+      match.mol_ids.assign(n_pat_mols, -1);
+      match.comp_ids.assign(pat.flat_comp_count(), -1);
+      apply_slot_embedding(pool, pat, begin, end, si, 0, match);
       return match;
     }
 
@@ -10659,6 +11081,9 @@ struct Engine::Impl {
       return match;
 
     // Handle unassigned (disjoint) pattern molecules not reachable via bonds.
+    // No rule reaches here with one since issue #216: a disjoint pattern with
+    // a reaction center is drawn over its instances above, and a disjoint
+    // pure-context one over its complete embeddings (ctx_walk_a).
     {
       std::vector<int> unassigned;
       for (int mi = 0; mi < n_pat_mols; ++mi) {
@@ -11055,14 +11480,15 @@ struct Engine::Impl {
   // tables and no contribution in any tracked observable.  A slot a later
   // operation of the same event gave to a new molecule is that molecule's
   // row now, and is skipped.
-  void audit_deleted_rows(const std::vector<int>& deleted, int rule_idx) const {
+  void audit_deleted_rows(const std::vector<DeletedMolecule>& deleted, int rule_idx) const {
     auto fail = [&](int mid, const char* what, int index, double value) {
       std::fprintf(stderr,
                    "[deleted_row_selfcheck] rule %d deleted mol %d but %s %d still holds %g\n",
                    rule_idx, mid, what, index, value);
       std::abort();
     };
-    for (int const mid : deleted) {
+    for (auto const& d : deleted) {
+      int const mid = d.mid;
       if (mid < 0 || mid >= pool.molecule_count() || pool.molecule(mid).active)
         continue;
       for (int ri = 0; ri < static_cast<int>(rule_states.size()); ++ri) {
@@ -11109,20 +11535,385 @@ struct Engine::Impl {
     }
   }
 
+  // --- Recount audit (kRecountAudit, issue #129) ---
+  //
+  // Everything the event loop keeps for a rule by change, worked out again
+  // from the pool and compared: the per-molecule rows, their totals, the
+  // Fenwick samplers' totals, the per-complex tallies, an n-ary rule's slot
+  // tables, the propensity, and the running total over the rules.  Not
+  // covered: the `cache_init` flags, a sampler's weights one by one, and the
+  // observables (issue #172).
+  //
+  // Counts are integers, held in doubles where they are summed, and must
+  // match exactly.  A rate is the same expression over the same inputs, so
+  // the tolerances on what is built from rates cover rounding only.  A
+  // running sum of rates is also allowed what RunningSumDrift says rounding
+  // can have left in it.
+  static constexpr double kAuditRateTolerance = 1e-12;
+  static constexpr double kAuditSumTolerance = 1e-9;
+
+  static bool audit_close(double a, double b, double rel) {
+    return a == b || std::fabs(a - b) <= rel * std::max(std::fabs(a), std::fabs(b));
+  }
+
+  // `ri` or `mid` is -1 where the value belongs to no one rule or molecule.
+  [[noreturn]] void audit_fail(const char* where, int ri, int mid, const std::string& field,
+                               double stored, double fresh) const {
+    std::fprintf(stderr, "[recount_audit] %s, event %lld:", where,
+                 static_cast<long long>(event_count));
+    if (ri >= 0)
+      std::fprintf(stderr, " rule %d (%s, %s)", ri, model.rules[ri].id.c_str(),
+                   model.rules[ri].name.c_str());
+    if (mid >= 0 && mid < pool.molecule_count())
+      std::fprintf(stderr, " molecule %d (%s%s)", mid,
+                   model.molecule_types[pool.molecule(mid).type_index].name.c_str(),
+                   pool.molecule(mid).active ? "" : ", deleted");
+    std::fprintf(stderr, " %s: stored %.17g, recounted %.17g\n", field.c_str(), stored, fresh);
+    std::abort();
+  }
+
+  // The engine is left as it was found.  Working out a rate writes the
+  // variable layout, the complex-rate caches and some counters, so those are
+  // saved first and put back.  The layout is rebuilt for the audit rather
+  // than trusted, or a missing invalidation would price the stored and the
+  // fresh value alike.
+  void audit_rule_state(const char* where) {
+    recount_audit_cadence_.begin();
+    double const saved_time = current_time;
+    uint64_t const saved_seen_gen = eval_vars_seen_gen;
+    std::vector<double> const saved_vars = eval_vars_flat;
+    std::vector<uint64_t> const saved_rate_evals = rule_local_rate_evals;
+    std::unordered_map<int, double> saved_cache;
+    std::unordered_map<int, double> saved_cache_b;
+    saved_cache.swap(local_rate_cache);
+    saved_cache_b.swap(local_rate_cache_b);
+    auto const saved_incr_profile = incr_profile_;
+    auto const saved_cm_profile = cm_profile_;
+    auto const saved_cmm_fc_profile = cmm_fc_profile_;
+    auto const saved_expr_profile = expr_eval_profile_;
+    auto const saved_eoo_prev = eoo_spike_prev_;
+
+    // The time the clock-driven rules were last priced at.  stop_at_t_end
+    // puts current_time at t_end itself, which can be an ulp away.
+    current_time = clock_origin + clock_elapsed;
+    eval_vars_seen_gen = eval_vars_gen - 1;
+
+    double sum = 0;
+    for (int ri = 0; ri < static_cast<int>(rule_states.size()); ++ri) {
+      const auto& rs = rule_states[ri];
+      if (rs.nary.enabled)
+        audit_nary_rows(where, ri);
+      else if (rs.seed_pat_a < static_cast<int>(model.rules[ri].reactant_pattern.molecules.size()))
+        audit_two_slot_rows(where, ri);
+      audit_propensity(where, ri);
+      sum += rs.propensity;
+    }
+    // Past this bound the event loop re-sums before it reads the total
+    // (issue #150), so what the total holds until then is used by nothing.
+    if (!propensity_drift_may_exceed_tolerance() &&
+        !audit_close(total_propensity, sum, kAuditSumTolerance))
+      audit_fail(where, -1, -1, "total_propensity", total_propensity, sum);
+
+    current_time = saved_time;
+    eval_vars_seen_gen = saved_seen_gen;
+    // Copied back in place: the expressions are bound to these addresses.
+    std::copy(saved_vars.begin(), saved_vars.end(), eval_vars_flat.begin());
+    rule_local_rate_evals = saved_rate_evals;
+    local_rate_cache.swap(saved_cache);
+    local_rate_cache_b.swap(saved_cache_b);
+    incr_profile_ = saved_incr_profile;
+    cm_profile_ = saved_cm_profile;
+    cmm_fc_profile_ = saved_cmm_fc_profile;
+    expr_eval_profile_ = saved_expr_profile;
+    eoo_spike_prev_ = saved_eoo_prev;
+    recount_audit_cadence_.end();
+  }
+
+  // Does this engine price rule `ri` one instance at a time?  Three or more
+  // reactants with a local rate is refused by the loader, and under
+  // --ignore-unsupported its rows are priced one way by a rescan and another
+  // by an event (see rescan_all_molecules_for_rule), so there is no right
+  // value to hold them to.
+  bool audit_unpriceable(int ri) const {
+    const auto& rule = model.rules[ri];
+    return rule_states[ri].has_local_rates && rule.molecularity > 1 &&
+           rule.rate_law.type != RateLawType::FunctionProduct;
+  }
+
+  void audit_two_slot_rows(const char* where, int ri) {
+    RowRule const rr = row_rule(ri);
+    const auto& rule = rr.rule;
+    const auto& rs = rr.rs;
+    // On a one-reactant rule nothing reads the shared-component split, and
+    // what a row holds there depends on whether a rescan or an event wrote it
+    // last (see rescan_all_molecules_for_rule).
+    bool const split = rule.molecularity >= 2;
+    bool const priced_b = rule.rate_law.type == RateLawType::FunctionProduct;
+    bool const priced_a = (rs.has_local_rates || priced_b) && !audit_unpriceable(ri);
+    local_rate_cache.clear();
+    local_rate_cache_b.clear();
+
+    double a = 0, b = 0, a_only = 0, b_only = 0, ab_both = 0, self_pair = 0;
+    double local_a = 0, local_b = 0;
+    int const n_mols = std::max(pool.molecule_count(), static_cast<int>(rs.mol_data.size()));
+    for (int mid = 0; mid < n_mols; ++mid) {
+      PerMolRuleData nd;
+      PerMolRuleAux ndx;
+      compute_mol_row(rr, mid, nd, ndx);
+      // A row past the end of a table is a molecule with nothing counted.
+      PerMolRuleData const d =
+          mid < static_cast<int>(rs.mol_data.size()) ? rs.mol_data[mid] : PerMolRuleData{};
+      PerMolRuleAux const x =
+          mid < static_cast<int>(rs.mol_aux.size()) ? rs.mol_aux[mid] : PerMolRuleAux{};
+      auto exact = [&](const char* field, double stored, double fresh) {
+        if (stored != fresh)
+          audit_fail(where, ri, mid, field, stored, fresh);
+      };
+      auto close = [&](const char* field, double stored, double fresh) {
+        if (!audit_close(stored, fresh, kAuditRateTolerance))
+          audit_fail(where, ri, mid, field, stored, fresh);
+      };
+      exact("count_a", d.count_a, nd.count_a);
+      exact("count_b", d.count_b, nd.count_b);
+      a += nd.count_a;
+      b += nd.count_b;
+      if (rule.same_components)
+        self_pair += static_cast<double>(nd.count_a) * nd.count_b;
+      if (split) {
+        exact("a_only", x.a_only, ndx.a_only);
+        exact("b_only", x.b_only, ndx.b_only);
+        exact("ab_both", x.ab_both, ndx.ab_both);
+        a_only += ndx.a_only;
+        b_only += ndx.b_only;
+        ab_both += ndx.ab_both;
+      }
+      if (priced_a) {
+        close("local_rate", x.local_rate, ndx.local_rate);
+        close("local_propensity", x.local_propensity, ndx.local_propensity);
+        local_a += ndx.local_propensity;
+      }
+      if (priced_b) {
+        close("local_rate_b", x.local_rate_b, ndx.local_rate_b);
+        close("local_propensity_b", x.local_propensity_b, ndx.local_propensity_b);
+        local_b += ndx.local_propensity_b;
+      }
+    }
+
+    auto exact = [&](const char* field, double stored, double fresh) {
+      if (stored != fresh)
+        audit_fail(where, ri, -1, field, stored, fresh);
+    };
+    auto close = [&](const char* field, double stored, double fresh, double drift) {
+      if (!audit_close(stored, fresh, kAuditSumTolerance) && std::fabs(stored - fresh) > drift)
+        audit_fail(where, ri, -1, field, stored, fresh);
+    };
+    exact("a_total", rs.a_total, a);
+    exact("b_total", rs.b_total, b);
+    exact("self_pair_total", rs.self_pair_total, self_pair);
+    if (split) {
+      exact("a_only_total", rs.a_only_total, a_only);
+      exact("b_only_total", rs.b_only_total, b_only);
+      exact("ab_both_total", rs.ab_both_total, ab_both);
+    }
+    if (priced_a)
+      close("local_propensity_total", rs.local_propensity_total, local_a,
+            rs.local_drift[0].bound());
+    if (priced_b)
+      close("local_propensity_b_total", rs.local_propensity_b_total, local_b,
+            rs.local_drift[1].bound());
+    if (rs.use_fenwick_a)
+      exact("sampler total of reactant 1", rs.fenwick_a.sum(), a);
+    if (rs.use_fenwick_b)
+      exact("sampler total of reactant 2", rs.fenwick_b.sum(), b);
+    if (rs.per_complex_a)
+      audit_per_complex(where, ri, 0);
+    if (rs.per_complex_b)
+      audit_per_complex(where, ri, 1);
+  }
+
+  // What a per-complex tally should hold for one complex.
+  struct AuditedComplex {
+    int hits = 0;
+    int lowest = -1;
+  };
+
+  // The part of a tally check the two kinds of rule share: `fresh` is the
+  // matching complexes counted from the pool, and `rep_of(cx, hits, lowest)`
+  // the molecule that should represent one.
+  template <typename RepOf>
+  void audit_tally(const char* where, int ri, int slot, const PerCxTally& t,
+                   const std::unordered_map<int, AuditedComplex>& fresh, RepOf rep_of) const {
+    auto check = [&](const std::string& what, double stored, double recounted) {
+      if (stored != recounted)
+        audit_fail(where, ri, -1, what + ", reactant " + std::to_string(slot + 1), stored,
+                   recounted);
+    };
+    check("matching complexes", static_cast<double>(t.list.size()),
+          static_cast<double>(fresh.size()));
+    check("tallied complexes", static_cast<double>(t.entries.size()),
+          static_cast<double>(fresh.size()));
+    for (int pos = 0; pos < static_cast<int>(t.list.size()); ++pos) {
+      int const cx = t.list[pos];
+      auto const eit = t.entries.find(cx);
+      auto const fit = fresh.find(cx);
+      std::string const of = " of complex " + std::to_string(cx);
+      int const hits = fit != fresh.end() ? fit->second.hits : 0;
+      if (eit == t.entries.end() || fit == fresh.end())
+        audit_fail(where, ri, -1, "matches" + of, eit != t.entries.end() ? eit->second.hits : 0,
+                   hits);
+      check("matches" + of, eit->second.hits, hits);
+      check("list position" + of, eit->second.pos, pos);
+      check("representative" + of, eit->second.rep, rep_of(cx, hits, fit->second.lowest));
+    }
+  }
+
+  // The per-complex tally of slot `slot` (0 or 1) of a two-slot rule.  The
+  // rows have been checked, so they stand for the pool here.
+  void audit_per_complex(const char* where, int ri, int slot) {
+    auto& rs = rule_states[ri];
+    const PerCxTally& t = tally_of(rs, slot);
+    std::unordered_map<int, AuditedComplex> fresh;
+    for (int mid = 0; mid < static_cast<int>(rs.mol_aux.size()); ++mid) {
+      int const want = count_of(rs.mol_data[mid], slot) > 0 ? pool.complex_of(mid) : -1;
+      int const cur = percx_cx_of(rs.mol_aux[mid], slot);
+      if (cur != want)
+        audit_fail(where, ri, mid, slot != 0 ? "percx_cx_b" : "percx_cx_a", cur, want);
+      if (want < 0)
+        continue;
+      auto& f = fresh[want];
+      if (f.hits++ == 0)
+        f.lowest = mid; // ids are walked in order
+    }
+    bool const canon = percx_canon_of(rs, slot);
+    audit_tally(where, ri, slot, t, fresh, [&](int cx, int hits, int lowest) {
+      return (canon && hits > 1) ? percx_find_rep(rs, slot, cx, hits) : lowest;
+    });
+    if (audit_unpriceable(ri))
+      return;
+    double rate_sum = 0;
+    for (int const cx : t.list) {
+      const auto& e = t.entries.at(cx);
+      double const rate = percx_rate_of(rs, rs.mol_aux[e.rep], slot);
+      if (!audit_close(e.rep_rate, rate, kAuditRateTolerance))
+        audit_fail(where, ri, e.rep, "rate of the representative", e.rep_rate, rate);
+      rate_sum += rate;
+    }
+    if (!audit_close(t.rate_sum, rate_sum, kAuditSumTolerance) &&
+        std::fabs(t.rate_sum - rate_sum) > rs.percx_drift[slot].bound())
+      audit_fail(where, ri, -1, slot != 0 ? "percx_b.rate_sum" : "percx_a.rate_sum", t.rate_sum,
+                 rate_sum);
+  }
+
+  // The slot tables of a rule with three or more reactants (NaryState).
+  void audit_nary_rows(const char* where, int ri) {
+    const auto& rule = model.rules[ri];
+    const auto& ns = rule_states[ri].nary;
+    auto of = [](const char* what, int slot) {
+      return std::string(what) + " of reactant " + std::to_string(slot + 1);
+    };
+    int n_mols = pool.molecule_count();
+    for (int slot = 0; slot < ns.n_slots; ++slot)
+      n_mols = std::max(n_mols, static_cast<int>(ns.counts[slot].size()));
+
+    std::vector<std::vector<int>> counts(ns.n_slots, std::vector<int>(n_mols, 0));
+    for (int slot = 0; slot < ns.n_slots; ++slot) {
+      bool const context = ns.slot_context[slot] != 0;
+      std::unordered_map<int, AuditedComplex> fresh;
+      for (int mid = 0; mid < n_mols; ++mid) {
+        bool const seeds = mid < pool.molecule_count() && pool.molecule(mid).active &&
+                           pool.molecule(mid).type_index == ns.slot_type_index[slot];
+        int const c = seeds ? nary_slot_count(rule, ns, slot, mid) : 0;
+        if (!context) {
+          counts[slot][mid] = c;
+          continue;
+        }
+        // A context slot counts its complexes, each at one molecule of it.
+        int const raw = mid < static_cast<int>(ns.raw[slot].size()) ? ns.raw[slot][mid] : 0;
+        if (raw != c)
+          audit_fail(where, ri, mid, of("matches", slot), raw, c);
+        int const cur = mid < static_cast<int>(ns.cx_of[slot].size()) ? ns.cx_of[slot][mid] : -1;
+        int const want = c > 0 ? pool.complex_of(mid) : -1;
+        if (cur != want)
+          audit_fail(where, ri, mid, of("complex", slot), cur, want);
+        if (want < 0)
+          continue;
+        auto& f = fresh[want];
+        if (f.hits++ == 0) {
+          f.lowest = mid;
+          counts[slot][mid] = 1;
+        }
+      }
+      if (context)
+        audit_tally(where, ri, slot, ns.percx[slot], fresh,
+                    [](int /*cx*/, int /*hits*/, int lowest) { return lowest; });
+      double total = 0;
+      for (int mid = 0; mid < n_mols; ++mid) {
+        if (ns.count_for(slot, mid) != counts[slot][mid])
+          audit_fail(where, ri, mid, of("count", slot), ns.count_for(slot, mid), counts[slot][mid]);
+        total += counts[slot][mid];
+      }
+      if (ns.slot_totals[slot] != total)
+        audit_fail(where, ri, -1, of("total", slot), ns.slot_totals[slot], total);
+      if (ns.use_fenwick[slot] != 0 && ns.fenwick[slot].sum() != total)
+        audit_fail(where, ri, -1, of("sampler total", slot), ns.fenwick[slot].sum(), total);
+    }
+
+    // T_B over every non-empty subset B of the slots.  The counts have been
+    // checked, so the stored ones give the fresh sum.
+    for (uint32_t mask = 1; mask < (uint32_t{1} << ns.n_slots); ++mask) {
+      double total = 0;
+      for (int mid = 0; mid < n_mols; ++mid)
+        total += nary_mol_product(ns, mid, mask);
+      if (ns.subset_totals[mask] != total)
+        audit_fail(where, ri, -1, "subset total " + std::to_string(mask), ns.subset_totals[mask],
+                   total);
+    }
+  }
+
+  // The propensity, from the stored totals, by the branch incremental_update
+  // ends each rule on and with the two values set_rule_propensity replaces.
+  void audit_propensity(const char* where, int ri) {
+    const auto& rule = model.rules[ri];
+    const auto& rs = rule_states[ri];
+    bool const seeded = rs.seed_pat_a < static_cast<int>(rule.reactant_pattern.molecules.size());
+    if (audit_unpriceable(ri))
+      return;
+    double fresh = 0;
+    if (rs.nary.enabled) {
+      fresh = compute_propensity(rs, rule, evaluate_rate(rule));
+    } else if (!seeded) {
+      fresh = rule.molecularity == 0 ? evaluate_rate(rule) : 0.0;
+    } else if (rule.rate_law.type == RateLawType::FunctionProduct) {
+      double const s1 = rs.per_complex_a ? rs.percx_a.rate_sum : rs.local_propensity_total;
+      double const s2 = rs.per_complex_b ? rs.percx_b.rate_sum : rs.local_propensity_b_total;
+      fresh = std::max(0.0, s1 * s2 * dor_symmetry(rule));
+    } else if (rs.has_local_rates) {
+      double const s1 = rs.per_complex_a ? rs.percx_a.rate_sum : rs.local_propensity_total;
+      fresh = std::max(0.0, s1 * dor_symmetry(rule));
+    } else {
+      fresh = compute_propensity(rs, rule, evaluate_rate(rule), percx_a(ri), percx_b(ri));
+    }
+    if (rs.never_fires)
+      fresh = 0;
+    if (!audit_close(rs.propensity, fresh, kAuditSumTolerance))
+      audit_fail(where, ri, -1, "propensity", rs.propensity, fresh);
+  }
+
   struct FireResult {
     std::unordered_set<int> affected;
     // True if the event made or broke a bond, including the bonds a
     // molecule deleted out of a complex takes with it: whenever a complex's
     // membership may have changed.
     bool bond_changed;
-    // The molecules the event deleted, for the kDeletedRowSelfCheck audit.
-    std::vector<int> deleted;
+    // The molecules the event deleted.  incremental_update visits the rules
+    // over their types, and the kDeletedRowSelfCheck audit reads them.
+    std::vector<DeletedMolecule> deleted;
   };
 
   FireResult fire_rule(int rule_idx, const ReactionMatch& match) {
     auto& rule = model.rules[rule_idx];
     std::unordered_set<int> affected;
-    std::vector<int> deleted_mols; // track deletions for count bookkeeping
+    std::vector<DeletedMolecule> deleted_mols; // track deletions for count bookkeeping
     bool bond_changed = false;
 
     // Profile sampling: every Kth call is timed at sub-phase resolution.
@@ -11177,8 +11968,10 @@ struct Engine::Impl {
       auto& mol = pool.molecule(mid);
       for (int i = 0; i < static_cast<int>(mol.comp_ids.size()); ++i) {
         if (mol.comp_ids[i] == comp_id) {
-          if (i < 64)
-            mark_mol(mid, uint64_t{1} << i);
+          // A component past the mask's 64 bits marks them all: the change
+          // has to reach the whole-complex trigger (cx_state_mask_), and a
+          // rule over such a type keeps no per-molecule cache to lose.
+          mark_mol(mid, i < 64 ? uint64_t{1} << i : ~uint64_t{0});
           return;
         }
       }
@@ -11345,7 +12138,7 @@ struct Engine::Impl {
           int const cx = pool.complex_of(mid);
           auto members = pool.molecules_in_complex(cx); // copy
           for (int const m : members) {
-            deleted_mols.push_back(m);
+            deleted_mols.push_back({m, pool.molecule(m).type_index});
             affected.erase(m);
             pool.delete_molecule(m);
           }
@@ -11365,7 +12158,7 @@ struct Engine::Impl {
               bond_changed = true;
             }
           }
-          deleted_mols.push_back(mid);
+          deleted_mols.push_back({mid, mol.type_index});
           affected.erase(mid);
           pool.delete_molecule(mid);
         }
@@ -11405,9 +12198,9 @@ struct Engine::Impl {
 
     // Re-include deleted molecules so incremental_update can zero out their
     // stale embedding counts from rule state totals (a_total, b_total, etc.)
-    for (int const mid : deleted_mols)
-      if (mid >= 0 && mid < pool.molecule_count())
-        affected.insert(mid);
+    for (auto const& d : deleted_mols)
+      if (d.mid >= 0 && d.mid < pool.molecule_count())
+        affected.insert(d.mid);
 
     std::chrono::steady_clock::time_point prof_t_bfs_start;
     if constexpr (kFireRuleProfile) {
@@ -11549,7 +12342,13 @@ struct Engine::Impl {
   // (here) or mark_mol (fire_rule AddMolecule op), so stale bits cannot
   // leak into a future event.  Fixed v1 matches only singletons, so there
   // are also no neighbors to mark.
-  void replenish_fixed_species(std::unordered_set<int>& affected, std::vector<int>& deleted) {
+  //
+  // An added molecule can take a slot freed earlier in the event, by the
+  // rule or by the clamp on another Fixed species, and be of another type
+  // than the molecule that left.  `deleted` carries the type that left, so
+  // that the rules over it drop the slot's old row.
+  void replenish_fixed_species(std::unordered_set<int>& affected,
+                               std::vector<DeletedMolecule>& deleted) {
     if (model.fixed_species.empty())
       return;
 
@@ -11615,7 +12414,7 @@ struct Engine::Impl {
           int const mid = matching[k];
           pool.delete_molecule(mid);
           affected.insert(mid);
-          deleted.push_back(mid);
+          deleted.push_back({mid, fs.mol_type_idx});
         }
       }
     }
@@ -11759,10 +12558,9 @@ struct Engine::Impl {
   // affected set are in now, and the affected set as fire_rule returned it,
   // before any expansion.  The affected set holds every molecule the event
   // changed, plus reactant molecules it did not; those sit in complexes the
-  // event read, which the analysis counts as written anyway.  Not
-  // event_mol_change_epoch: fire_rule stamps a molecule there only for a
-  // change to one of its first 64 components, so a split at a later
-  // component (v21's mRNA has 400) would go unseen.
+  // event read, which the analysis counts as written anyway.  It reads
+  // that set, not event_mol_change_epoch, which until issue #216 missed a
+  // change past a molecule's 64th component (v21's mRNA has 400).
   void event_trace_post(int64_t event, int rule_idx, const std::unordered_set<int>& affected,
                         bool bond_changed, bool deleted_any) {
     auto& tr = event_trace_;
@@ -12348,10 +13146,20 @@ struct Engine::Impl {
         replenish_fixed_species(affected, fire_result.deleted);
 
       // Expand affected_mols to full complexes for rules with disjoint
-      // multi-mol patterns (e.g. L(r).R(l) ring closure).  Only needed
-      // when complex membership changed (bond add/remove), not on pure
-      // state changes.
-      if (any_needs_complex_expansion_ && fire_result.bond_changed) {
+      // multi-mol patterns (e.g. L(r).R(l) ring closure).  Needed when
+      // complex membership changed (bond add/remove), and when the event
+      // changed a component cx_state_mask_ flags (issue #216):
+      // `E(s~1).E(s~0)` at one E reads every other E of the complex, beyond
+      // the max_pattern_depth the BFS above walks.
+      if (any_needs_complex_expansion_ &&
+          (fire_result.bond_changed || std::any_of(affected.begin(), affected.end(), [&](int mid) {
+             if (mid < 0 || mid >= pool.molecule_count() ||
+                 mid >= static_cast<int>(event_mol_change_epoch.size()) ||
+                 event_mol_change_epoch[mid] != event_epoch)
+               return false;
+             uint64_t const m = cx_state_mask_[pool.molecule(mid).type_index];
+             return m == ~uint64_t{0} || (event_mol_change_mask[mid] & m) != 0;
+           }))) {
         bool cx_prof_sampled = false;
         std::chrono::steady_clock::time_point cx_prof_t0;
         if constexpr (kFireRuleProfile) {
@@ -12428,11 +13236,12 @@ struct Engine::Impl {
         timing_fire += std::chrono::duration<double>(t2 - t1).count();
         timing_obs += std::chrono::duration<double>(t3 - t2).count();
         ++event_count;
+        recount_audit_cadence_.stopped_at_limit();
         break;
       }
 
       // Incremental update (recomputes propensities using fresh observables)
-      incremental_update(affected);
+      incremental_update(affected, fire_result.deleted);
       auto t4 = std::chrono::steady_clock::now();
       if constexpr (kDeletedRowSelfCheck)
         audit_deleted_rows(fire_result.deleted, selected);
@@ -12443,6 +13252,10 @@ struct Engine::Impl {
       timing_update += std::chrono::duration<double>(t4 - t3).count();
 
       ++event_count;
+      if constexpr (kRecountAudit) {
+        if (recount_audit_cadence_.due(event_count))
+          audit_rule_state("after an event");
+      }
     }
 
     // Record remaining samples
@@ -12457,6 +13270,14 @@ struct Engine::Impl {
     }
 
     timing_wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - wall_t0).count();
+
+    if constexpr (kRecountAudit) {
+      // A call of no length leaves the clock-driven rules as the call before
+      // priced them, which can be an ulp short of this call's clock.
+      bool const priced = t_end_el > 0 || clock_rules.empty();
+      if (recount_audit_cadence_.due_at_end() && priced)
+        audit_rule_state("at the end of the run");
+    }
 
     // Diagnostic stderr blocks (per-phase timing + per-rule fire counts) are
     // off by default — embedders and CLI users want a quiet stderr.  Set
@@ -12499,6 +13320,8 @@ struct Engine::Impl {
                   100.0 * unaccounted / timing_wall);
         }
       }
+
+      recount_audit_cadence_.report();
 
       // Per-rule fire counts and final propensities.
       int const n_rules = static_cast<int>(model.rules.size());
@@ -12822,9 +13645,14 @@ void Engine::add_molecules(const std::string& type_name, int count) {
   for (int i = 0; i < count; ++i)
     impl_->pool.add_molecule(ti);
 
-  // Refresh observables first so dynamic-rate rules see the post-add state
-  // when their propensities are recomputed below.
-  impl_->compute_observables();
+  // Refresh the observables first, so the rules rescanned below see the
+  // post-add state.  Global rates read obs_values.  Local rates read the
+  // tracker's per-molecule table, where a molecule in a reused slot still has
+  // the deleted molecule's entry (issue #238), and the per-event updates
+  // apply their deltas to the same tables, so those need the new molecules
+  // too.
+  impl_->init_incremental_observables();
+  impl_->compute_observables(/*skip_tracked=*/impl_->use_incremental_obs);
 
   // Targeted rescan: only rules whose propensities can actually change.
   //   1. type_to_rules[ti]:        rules whose seed reactant pattern walks
@@ -12834,6 +13662,9 @@ void Engine::add_molecules(const std::string& type_name, int count) {
   //                                may have shifted.
   //   3. dynamic_synthesis_rules:  zero-reactant rules with dynamic rates;
   //                                same rationale.
+  //   4. global_dep_local_rules:   rules with a local rate that also reads
+  //                                a global, which moves every instance's
+  //                                rate (issue #239).
   // Other rules' a_total is unaffected by adding free, unbound molecules
   // of type ti — their reactant patterns either don't reference ti, or
   // reference it only as a non-seed bonded position (which a free ti
@@ -12848,6 +13679,10 @@ void Engine::add_molecules(const std::string& type_name, int count) {
     needed[ri] = 1;
   for (int const ri : impl.dynamic_synthesis_rules)
     needed[ri] = 1;
+  for (auto& w : impl_->global_dep_local_rules) {
+    needed[w.rule_index] = 1;
+    w.primed = false;
+  }
   for (int ri = 0; ri < static_cast<int>(impl.model.rules.size()); ++ri) {
     if (needed[ri])
       impl_->rescan_all_molecules_for_rule(ri);
@@ -12858,15 +13693,6 @@ void Engine::add_molecules(const std::string& type_name, int count) {
   // credited deltas already, but a fresh sum is cheap and avoids drift on
   // long sequences of add_molecules calls).
   impl_->recompute_total_propensity();
-
-  // Re-seed the incremental observable tracker.  Without this, the
-  // kSpeciesIncrObs delta-update path keeps applying offsets relative
-  // to its pre-add baseline and Species observable counts drift on
-  // every subsequent SSA event (the post-add full compute_observables
-  // above gives the right value at this instant, but the tracker's
-  // dirty-cx / per-mol contribution caches don't know about the
-  // new molecules).
-  impl_->init_incremental_observables();
 }
 
 void Engine::save_state(const std::string& path) const { impl_->save_state_to(path); }

@@ -410,10 +410,51 @@ after firing — rules with a `.` between pattern molecules and local-rate
 rules need the expansion; pure StateChange rules do not. A molecule the
 event deleted stays in the affected set through every expansion, so the
 per-molecule pass of `incremental_update` takes its counts out of each
-rule's totals. `kDeletedRowSelfCheck` (Debug and ASan builds, gated from
+rule's totals. Its slot can go to a new molecule in the same event: the
+Fixed-species clamp adds after the rule has deleted, and an XML can list a
+`Delete` before an `Add`. The new molecule can be of another type, so
+`FireResult::deleted` keeps the type of each deleted molecule, and
+`incremental_update` visits the rules over that type as well as those over
+the slot's present one. `kDeletedRowSelfCheck` (Debug and ASan builds, gated from
 CMakeLists.txt) checks that after every event those builds run: each
 molecule the event deleted, unless its slot was reused, holds no count,
 no local propensity and no observable contribution in any rule.
+
+## Recount audit
+
+`incremental_update` refreshes only the rows it decides an event could
+have moved. A row it should have refreshed and did not is a wrong
+propensity, usually slightly wrong, and no crash. The recount audit (#129)
+looks for one. `audit_rule_state` works every rule's state out again from
+the pool and compares it with what the event loop has kept:
+
+- each molecule's row, and the totals over the rows;
+- the Fenwick samplers' totals;
+- the per-complex tallies;
+- the slot tables of a rule with three or more reactants;
+- each rule's propensity, and their sum.
+
+Counts must match exactly. Rates and sums of rates may differ by rounding.
+A sum kept by adding and subtracting is also allowed the rounding its own
+writes can have left in it (`RunningSumDrift`), because a sum whose large
+terms have gone is left holding their rounding. On the first
+value that differs the audit prints the rule, the molecule, the field, both
+values and the event count, and aborts.
+
+`kRecountAudit` gates it: on in Debug and ASan builds, out of Release. It
+runs at the end of every `run_ssa` call, with two exceptions: a call the
+molecule limit stopped, whose last event is left out of the rules on
+purpose, and a call of no length in a model with a rate that reads the
+clock.
+`RM_RECOUNT_AUDIT_EVERY=N` in the environment also runs it after every Nth
+event; it is read once, as the engine is built. One audit costs O(rules x
+molecules) and changes nothing in the engine.
+
+It does not cover the `cache_init` flags, a sampler's weights one by one,
+the observables (#172), or the rates of a rule the loader refuses and
+`--ignore-unsupported` lets through (three or more reactants with a local
+rate). Another model the loader refuses can fail the audit when run that
+way, since RuleMonkey does not price it correctly.
 
 ## Event trace
 
@@ -525,6 +566,22 @@ The per-time-point `|z|` it also prints is a screen and does not gate.
 The default of 20 replicates sees a shift of about 1.6 replicate
 standard deviations; a class B PR runs 200. Reference replicates are
 cached under the reference directory.
+
+**The recount audit**, for either class, runs the PR's own code with the
+[recount audit](#recount-audit) on. Debug and ASan drivers have it but are
+slow over whole suites, so build an optimized one:
+
+```bash
+cmake -S . -B build/audit -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DRULEMONKEY_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS=-DRULEMONKEY_RECOUNT_AUDIT
+cmake --build build/audit --target rm_driver
+python3 harness/refactor_equivalence.py --mode audit \
+    --audit-driver build/audit/rm_driver --jobs 12
+```
+
+Every model runs once at seed 1 with about 200 audits spread over its
+events, and passes if the driver exits 0. A driver without the audit is
+an error, not a pass, and one older than the sources is refused.
 
 `--quick` skips models whose reference run takes over 5 s, timed once
 per reference and cached. `--suite` and `--models` narrow the set.
