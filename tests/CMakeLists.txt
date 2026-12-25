@@ -406,6 +406,22 @@ add_test(
         ${_rulemonkey_test_dir}/bng_oracle/xml/observable_dot_joined.xml
 )
 
+# The same comparison on observables whose patterns are all one molecule,
+# which after an event are recounted only where it changed a component they
+# read (issue #172).  Chains that break and rejoin, molecules made and
+# deleted, and one that takes the slot of a deleted one of another type.
+add_test(
+    NAME observable_index_test
+    COMMAND observable_dot_test ${_rulemonkey_test_dir}/cpp/observable_index_model.xml
+)
+
+# And on Species observables of chains that break and rejoin, where a
+# complex's count moves with its members and no molecule's own count does.
+add_test(
+    NAME observable_rejoin_test
+    COMMAND observable_dot_test ${_rulemonkey_test_dir}/cpp/observable_rejoin_model.xml
+)
+
 # The multi-pattern half of the same defect (issue #81).  #80 admitted a
 # Species observable to the tracker only when it declared exactly one
 # pattern, so a multi-pattern one kept the per-event O(pool) walk.  Lifting

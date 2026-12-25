@@ -162,9 +162,13 @@ inline constexpr bool kProductMolInvariant = false;
 // FastMatchSlot select_reactants fast path vs generic select_multi_mol_unimolecular.
 inline constexpr bool kFastSelectInvariant = false;
 
-// Species-observable incremental tracker vs full-walk reference.
-// Feature flag itself is `kSpeciesIncrObs` in engine.cpp.
+// Every tracked observable vs a full-walk reference, at each sample.  On
+// wherever the recount audit (kRecountAudit, below) is.
+#ifdef RULEMONKEY_RECOUNT_AUDIT
+inline constexpr bool kSpeciesIncrObsInvariant = true;
+#else
 inline constexpr bool kSpeciesIncrObsInvariant = false;
+#endif
 
 // 2-mol-1-bond-fc obs-tracking specialization vs generic.  Feature flag
 // itself is `kObsFastMatch` in engine.cpp.
@@ -249,11 +253,12 @@ inline constexpr bool kDeletedRowSelfCheck = false;
 // moved.  A row it should have refreshed and did not leaves a slightly wrong
 // propensity and no crash.  With this on, Engine::Impl::audit_rule_state
 // works all of it out again from the pool and std::abort()s on the first
-// value that differs, naming it.  It runs at the end of a run_ssa call (see
-// docs/internals.md for the two exceptions) and, with
+// value that differs, naming it.  audit_observable_state does the same for
+// the tracked observables (issue #172).  Both run at the end of a run_ssa
+// call (see docs/internals.md for the exceptions) and, with
 // RM_RECOUNT_AUDIT_EVERY=N in the environment, after every Nth event too.
-// One audit is O(rules x molecules).  Build-type driven like the
-// gates above: RULEMONKEY_RECOUNT_AUDIT is set by CMakeLists.txt for Debug
+// One audit is O((rules + observables) x molecules).  Build-type driven like
+// the gates above: RULEMONKEY_RECOUNT_AUDIT is set by CMakeLists.txt for Debug
 // and ASan and left unset for Release.
 #ifdef RULEMONKEY_RECOUNT_AUDIT
 inline constexpr bool kRecountAudit = true;

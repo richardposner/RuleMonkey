@@ -29,7 +29,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   event too. `harness/refactor_equivalence.py --mode audit` runs it over all
   five model suites. Release builds do not contain it.
 
+- **Those audits now cover the observables too (issue #172).** Debug and
+  ASan builds check every observable count kept between events against a
+  fresh one wherever they check the rules, and every tracked observable
+  against a full count at each sample.
+
 ### Changed
+
+- **After an event, observables look only at the molecules it changed for
+  them (issue #172).** Every observable used to be recounted at every
+  molecule near the event. Where each of an observable's patterns is a
+  single molecule, an index from each component to the observables that
+  read it now gives the counts to refresh. On `tcr` the time spent on
+  observables falls by a factor of 5 and the run takes 16% less time. Most
+  other models gain a few percent or nothing. Observables with a
+  multi-molecule pattern are recounted as before. Output is byte-identical.
 
 - **After an event, rules look only at the molecules it changed for them
   (issue #134).** Every rule over a touched molecule type used to visit
