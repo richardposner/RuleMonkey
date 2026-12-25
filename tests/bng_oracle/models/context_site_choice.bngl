@@ -1,0 +1,136 @@
+# An untransformed (context) reactant pattern that is bonded together through
+# a molecule with a choice of sites (issue #236).
+#
+# `A(b!1).B(a!1,c!2).C(b!2,s~1)` on a B(a,c,c) that holds a C(s~0) on its
+# first c and a C(s~1) on its second matches through the second.  RuleMonkey
+# 3.14.3 walked the pattern's bonds out of the A, took the first c for bond 2
+# and never tried the other, so it counted no match and the rule never fired;
+# with the two C written in the other order it fired at BNG2's rate.
+#
+# Every channel has its own molecule types.  The substrates are not consumed
+# and the catalysts are fixed or change by first-order steps, so each product
+# count is linear in the catalyst populations and the ODE is its exact mean.
+#
+#   Uni_miss     the issue's rule: the match is through the second c
+#   Uni_hit      the control: the same complex written with the C(s~1) first
+#   Uni_both     both C are s~1: two matches, one reaction per complex
+#   Bi_A, Bi_B   the context in slot A and in slot B of a two-reactant rule
+#   Tri_miss     the context in the third slot of a three-reactant rule, which
+#   Tri_hit      takes separate code; the control has the C(s~1) first
+#   Deep         the choice two molecules from the seed, and again at the next:
+#                only the last of four paths reaches the F(s~1)
+#   Ring         a ring that closes through the second c, with a decoy on the
+#                first; a walk that takes the first c finds the ring open
+#   Flip         both C change state for the whole run, so matches come and go
+#                through either c
+#   Break        a C(s~1) on each c, whose bonds break
+begin model
+begin parameters
+  N    50
+  S    20
+  ks   0.2
+  kb   0.01
+  kt   0.0005
+  kf   0.1
+  kr   0.2
+  kd   0.05
+end parameters
+begin molecule types
+  Aa(b)
+  Ba(a,c,c)
+  Ca(b,s~0~1)
+  Pa()
+  Ab(b)
+  Bb(a,c,c)
+  Cb(b,s~0~1)
+  Pb()
+  Ac(b)
+  Bc(a,c,c)
+  Cc(b,s~0~1)
+  Pc()
+  Ad(b)
+  Bd(a,c,c)
+  Cd(b,s~0~1)
+  Sd()
+  Pd()
+  Qd()
+  Ae(b)
+  Be(a,c,c)
+  Ce(b,s~0~1)
+  Se()
+  Te()
+  Pe()
+  Af(b)
+  Bf(a,c,c)
+  Cf(b,s~0~1)
+  Sf()
+  Tf()
+  Pf()
+  Ag(b)
+  Bg(a,c,c)
+  Dg(b,e,e)
+  Fg(d,s~0~1)
+  Pg()
+  Ah(b,d)
+  Bh(a,c,c)
+  Dh(c,a)
+  Ph()
+  Ai(b)
+  Bi(a,c,c)
+  Ci(b,s~0~1)
+  Pi()
+  Aj(b)
+  Bj(a,c,c)
+  Cj(b,s~0~1)
+  Pj()
+end molecule types
+begin seed species
+  Aa(b!1).Ba(a!1,c!2,c!3).Ca(b!2,s~0).Ca(b!3,s~1)  N
+  Ab(b!1).Bb(a!1,c!2,c!3).Cb(b!2,s~1).Cb(b!3,s~0)  N
+  Ac(b!1).Bc(a!1,c!2,c!3).Cc(b!2,s~1).Cc(b!3,s~1)  N
+  Ad(b!1).Bd(a!1,c!2,c!3).Cd(b!2,s~0).Cd(b!3,s~1)  N
+  Sd()                                             S
+  Ae(b!1).Be(a!1,c!2,c!3).Ce(b!2,s~0).Ce(b!3,s~1)  N
+  Se()                                             S
+  Te()                                             S
+  Af(b!1).Bf(a!1,c!2,c!3).Cf(b!2,s~1).Cf(b!3,s~0)  N
+  Sf()                                             S
+  Tf()                                             S
+  Ag(b!1).Bg(a!1,c!2,c!3).Dg(b!2,e!4,e!5).Dg(b!3,e!6,e!7).Fg(d!4,s~0).Fg(d!5,s~0).Fg(d!6,s~0).Fg(d!7,s~1)  N
+  Ah(b!1,d!4).Bh(a!1,c!2,c!3).Dh(c!2,a).Dh(c!3,a!4)  N
+  Ai(b!1).Bi(a!1,c!2,c!3).Ci(b!2,s~0).Ci(b!3,s~1)  N
+  Aj(b!1).Bj(a!1,c!2,c!3).Cj(b!2,s~1).Cj(b!3,s~1)  N
+end seed species
+begin observables
+  Molecules Uni_miss  Pa()
+  Molecules Uni_hit   Pb()
+  Molecules Uni_both  Pc()
+  Molecules Bi_A      Pd()
+  Molecules Bi_B      Qd()
+  Molecules Tri_miss  Pe()
+  Molecules Tri_hit   Pf()
+  Molecules Deep      Pg()
+  Molecules Ring      Ph()
+  Molecules Flip      Pi()
+  Molecules Break     Pj()
+end observables
+begin reaction rules
+  R_miss:  Aa(b!1).Ba(a!1,c!2).Ca(b!2,s~1) -> Aa(b!1).Ba(a!1,c!2).Ca(b!2,s~1) + Pa()  ks
+  R_hit:   Ab(b!1).Bb(a!1,c!2).Cb(b!2,s~1) -> Ab(b!1).Bb(a!1,c!2).Cb(b!2,s~1) + Pb()  ks
+  R_both:  Ac(b!1).Bc(a!1,c!2).Cc(b!2,s~1) -> Ac(b!1).Bc(a!1,c!2).Cc(b!2,s~1) + Pc()  ks
+  R_bi_a:  Ad(b!1).Bd(a!1,c!2).Cd(b!2,s~1) + Sd() -> Ad(b!1).Bd(a!1,c!2).Cd(b!2,s~1) + Sd() + Pd()  kb
+  R_bi_b:  Sd() + Ad(b!1).Bd(a!1,c!2).Cd(b!2,s~1) -> Sd() + Ad(b!1).Bd(a!1,c!2).Cd(b!2,s~1) + Qd()  kb
+  R_tri_m: Se() + Te() + Ae(b!1).Be(a!1,c!2).Ce(b!2,s~1) -> Se() + Te() + Ae(b!1).Be(a!1,c!2).Ce(b!2,s~1) + Pe()  kt
+  R_tri_h: Sf() + Tf() + Af(b!1).Bf(a!1,c!2).Cf(b!2,s~1) -> Sf() + Tf() + Af(b!1).Bf(a!1,c!2).Cf(b!2,s~1) + Pf()  kt
+  R_deep:  Ag(b!1).Bg(a!1,c!2).Dg(b!2,e!3).Fg(d!3,s~1) -> Ag(b!1).Bg(a!1,c!2).Dg(b!2,e!3).Fg(d!3,s~1) + Pg()  ks
+  R_ring:  Ah(b!1,d!3).Bh(a!1,c!2).Dh(c!2,a!3) -> Ah(b!1,d!3).Bh(a!1,c!2).Dh(c!2,a!3) + Ph()  ks
+  R_flip:  Ai(b!1).Bi(a!1,c!2).Ci(b!2,s~1) -> Ai(b!1).Bi(a!1,c!2).Ci(b!2,s~1) + Pi()  ks
+  R_state: Ci(s~0) <-> Ci(s~1)  kf, kr
+  R_brk:   Aj(b!1).Bj(a!1,c!2).Cj(b!2,s~1) -> Aj(b!1).Bj(a!1,c!2).Cj(b!2,s~1) + Pj()  ks
+  R_loss:  Bj(c!1).Cj(b!1) -> Bj(c) + Cj(b)  kd
+end reaction rules
+end model
+
+begin actions
+  writeXML({overwrite=>1})
+end actions

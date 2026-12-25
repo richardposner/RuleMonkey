@@ -26,6 +26,12 @@
 // here too: the complex stays in the matching set after its last match is
 // gone, and every draw of it is a null event.  Then the issue's rule on its
 // own, and the same-complex pair under -no-bscb, against their closed forms.
+//
+// context_site_choice.bngl (issue #236) holds the same requirement on context
+// patterns their bonds do join, through a molecule with two sites the next
+// bond could use.  Count and draw both took the first site, so where only the
+// second led to a match the rule never fired, and made no null event either:
+// for that model it is the fire counts below that catch the defect.
 
 #include "rulemonkey/simulator.hpp"
 
@@ -122,7 +128,7 @@ void test_oracle_model(const std::string& model, const std::string& xml,
     Run const r = run(xml, seed, err_path, 20.0);
     check(r.report.null_events == 0,
           model + at + ": " + std::to_string(r.report.null_events) +
-              " null events, expected none -- a draw of a `.`-joined context pattern failed to "
+              " null events, expected none -- a draw of a context pattern failed to "
               "place a molecule the count had placed");
     for (const auto& name : context_rules) {
       unsigned long long fires = 0;
@@ -200,17 +206,19 @@ void test_same_complex(const std::string& xml, const std::string& err_path) {
 } // namespace
 
 int main(int argc, char* argv[]) {
-  if (argc < 6) {
+  if (argc < 7) {
     std::fprintf(stdout, "Usage: dot_context_test <context_dot_joined.xml>"
                          " <context_dot_joined_b.xml> <dot_context_issue.xml>"
-                         " <dot_context_samecx.xml> <stderr_capture_path>\n");
+                         " <dot_context_samecx.xml> <context_site_choice.xml>"
+                         " <stderr_capture_path>\n");
     return 2;
   }
   const std::string oracle_xml = argv[1];
   const std::string oracle_b_xml = argv[2];
   const std::string issue_xml = argv[3];
   const std::string samecx_xml = argv[4];
-  const std::string err_path = argv[5];
+  const std::string choice_xml = argv[5];
+  const std::string err_path = argv[6];
 
   // Before the first run: the engine latches the gate into a function-local
   // static the first time a run finishes.  MSVC has no `setenv`.
@@ -235,6 +243,10 @@ int main(int argc, char* argv[]) {
                        "R_wide_uni"},
                       err_path);
     test_oracle_model("context_dot_joined_b", oracle_b_xml, {"R_part_B", "R_flip_B", "R_cen_B"},
+                      err_path);
+    test_oracle_model("context_site_choice", choice_xml,
+                      {"R_miss", "R_hit", "R_both", "R_bi_a", "R_bi_b", "R_tri_m", "R_tri_h",
+                       "R_deep", "R_ring", "R_flip", "R_brk"},
                       err_path);
     test_issue_model(issue_xml, err_path);
     test_same_complex(samecx_xml, err_path);
