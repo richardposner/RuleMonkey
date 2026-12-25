@@ -25,6 +25,7 @@
 
 #include "rulemonkey/simulator.hpp"
 
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -172,6 +173,43 @@ void test_molecule_limit_stops_at_the_cap(const std::string& xml) {
   unbounded.destroy_session();
 }
 
+// A session goes on after a limit stop as if it had not stopped (issue #243).
+// The rules used to keep their counts from before the event that passed the
+// limit.
+//
+// A limit of 1 stops the session after every event.  A stop draws no random
+// number, so the session has to make the same events as one with no limit
+// from the same seed, and end with the same molecules.
+void test_session_goes_on_after_a_limit_stop(const std::string& xml) {
+  constexpr double kEnd = 5.0;
+  for (std::uint64_t seed = 1; seed <= 5; ++seed) {
+    rulemonkey::RuleMonkeySimulator free_run(xml);
+    free_run.initialize(seed);
+    std::vector<double> const seeded = free_run.get_observable_values();
+    free_run.step_to(kEnd);
+    std::vector<double> const want = free_run.get_observable_values();
+    check(want != seeded, "the unlimited session should have changed the pool");
+
+    rulemonkey::RuleMonkeySimulator limited(xml);
+    limited.set_molecule_limit(1);
+    limited.initialize(seed);
+    int calls = 0;
+    // Bounded, so that a clock that stopped moving fails instead of hanging.
+    while (limited.current_time() < kEnd && calls < 1000000) {
+      limited.step_to(kEnd);
+      ++calls;
+    }
+    check(limited.current_time() == kEnd, "the limited session should reach the end");
+    check(calls > 100, "the limit should have stopped the session at every event (got " +
+                           std::to_string(calls) + " calls)");
+    std::vector<double> const got = limited.get_observable_values();
+    for (size_t i = 0; i < want.size(); ++i)
+      check(got[i] == want[i], "seed " + std::to_string(seed) + ", " +
+                                   limited.observable_names()[i] + ": " + std::to_string(got[i]) +
+                                   " with stops, " + std::to_string(want[i]) + " without");
+  }
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -185,6 +223,7 @@ int main(int argc, char* argv[]) {
     test_type_index_survives_churn(xml);
     test_species_walk_dedupes_complexes(xml);
     test_molecule_limit_stops_at_the_cap(xml);
+    test_session_goes_on_after_a_limit_stop(xml);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "ERROR: %s\n", e.what());
     return 2;
