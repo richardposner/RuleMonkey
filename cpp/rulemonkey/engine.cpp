@@ -2869,15 +2869,6 @@ template <bool On> struct RecountAuditCadence {
   }
   void end() { running = false; }
   bool in_audit() const { return running; }
-  // The molecule limit stopped this call: the event that passed it is in the
-  // pool and not in the rules, on purpose, so the call ends unaudited.
-  bool limit_stop = false;
-  void stopped_at_limit() { limit_stop = true; }
-  bool due_at_end() {
-    bool const due_now = !limit_stop;
-    limit_stop = false;
-    return due_now;
-  }
   // Lets a harness tell a run that passed the audit from one by a driver that
   // has none.
   void report() const {
@@ -2891,9 +2882,6 @@ template <> struct RecountAuditCadence<false> {
   void end() {}
   // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
   bool in_audit() const { return false; }
-  void stopped_at_limit() {}
-  // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
-  bool due_at_end() { return false; }
   void report() const {}
 };
 
@@ -13662,22 +13650,6 @@ struct Engine::Impl {
         compute_rate_dependent_observables();
       auto t3 = std::chrono::steady_clock::now();
 
-      // Molecule limit check.  After the observable refresh, not before:
-      // the event that breached the limit is not rolled back, so leaving
-      // it out of obs_values left the trailing sample rows one event
-      // behind the pool they describe — and only for the incrementally
-      // tracked observables, since the untracked ones full-walk the live
-      // pool at sample time.  Recomputing propensities we are about to
-      // throw away is the one event of wasted work this costs.
-      if (molecule_limit > 0 && pool.active_molecule_count() > molecule_limit) {
-        timing_sample += std::chrono::duration<double>(t1 - t0).count();
-        timing_fire += std::chrono::duration<double>(t2 - t1).count();
-        timing_obs += std::chrono::duration<double>(t3 - t2).count();
-        ++event_count;
-        recount_audit_cadence_.stopped_at_limit();
-        break;
-      }
-
       // Incremental update (recomputes propensities using fresh observables)
       incremental_update(affected, fire_result.deleted);
       auto t4 = std::chrono::steady_clock::now();
@@ -13694,6 +13666,13 @@ struct Engine::Impl {
         if (recount_audit_cadence_.due(event_count))
           audit_rule_state("after an event");
       }
+
+      // Molecule limit check.  Last, because the event that passed the limit
+      // is not rolled back and a session may go on from here: the trailing
+      // sample rows need its observables, and the next call its rule counts
+      // (issue #243).
+      if (molecule_limit > 0 && pool.active_molecule_count() > molecule_limit)
+        break;
     }
 
     // Record remaining samples
@@ -13713,7 +13692,7 @@ struct Engine::Impl {
       // A call of no length leaves the clock-driven rules as the call before
       // priced them, which can be an ulp short of this call's clock.
       bool const priced = t_end_el > 0 || clock_rules.empty();
-      if (recount_audit_cadence_.due_at_end() && priced)
+      if (priced)
         audit_rule_state("at the end of the run");
     }
 

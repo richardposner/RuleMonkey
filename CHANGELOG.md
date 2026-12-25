@@ -73,6 +73,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A session that goes on after a molecule-limit stop no longer uses rule
+  counts from before the stop (issue #243).** The run stopped before the
+  event that passed the limit had been counted in the rules, so the next
+  `step_to` or `simulate` went on at the old rates, with no warning. With a
+  limit every event breaks, `X() -> Z() + Z()` left 5.8 of 200 X at t = 1
+  for 73.6. The rules are now brought up to date before the stop. Runs that
+  end at the limit, or never reach it, are unchanged. The recount audit
+  (#129) now covers limit-stopped calls too.
+
 - **A rule whose context reactant is bonded through a molecule with a choice
   of sites no longer misses its match (issue #236).**
   `A(b!1).B(a!1,c!2).C(b!2,s~1)` matches an A-B complex whose B holds a

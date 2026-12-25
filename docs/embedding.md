@@ -150,7 +150,9 @@ first. The getters work at any time.
   toward zero when the molecules are made, as in NFsim.
 - **`set_molecule_limit(limit)`** stops a run once an event takes the molecule
   count above the limit. That event is kept, the run holds its state for the
-  remaining samples, and a session's clock stays at that event.
+  remaining samples, and a session's clock stays at that event. The session
+  can go on: the next `step_to` or `simulate` continues from there, and stops
+  again after each event that leaves the count above the limit.
 
 ```cpp
 for (double dose : {1.0, 7.0, 68.0}) {

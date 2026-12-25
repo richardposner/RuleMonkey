@@ -485,10 +485,8 @@ value that differs the audit prints the rule, the molecule, the field, both
 values and the event count, and aborts.
 
 `kRecountAudit` gates it: on in Debug and ASan builds, out of Release. It
-runs at the end of every `run_ssa` call, with two exceptions: a call the
-molecule limit stopped, whose last event is left out of the rules on
-purpose, and a call of no length in a model with a rate that reads the
-clock.
+runs at the end of every `run_ssa` call, except a call of no length in a
+model with a rate that reads the clock.
 `RM_RECOUNT_AUDIT_EVERY=N` in the environment also runs it after every Nth
 event; it is read once, as the engine is built. One audit costs O(rules x
 molecules) and changes nothing in the engine.
