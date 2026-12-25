@@ -1,0 +1,117 @@
+# Fixture for site_index_test: the site index over a molecule type with more
+# components than an event's change mask has bits (issue #135), as the mRNA
+# of the scaled v21 model is.  M steps along the 70 sites of W, whose g and h
+# come after them and f before, so changes fall on both sides of the 64th
+# component and are read from W and, over the bond, from M.  W is made and
+# deleted.
+begin model
+begin parameters
+  ki  0.05
+  kon 1
+  ke  10
+  kt  4
+  kg  2
+end parameters
+begin molecule types
+  W(f~0~1,p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25,p26,p27,p28,p29,p30,p31,p32,p33,p34,p35,p36,p37,p38,p39,p40,p41,p42,p43,p44,p45,p46,p47,p48,p49,p50,p51,p52,p53,p54,p55,p56,p57,p58,p59,p60,p61,p62,p63,p64,p65,p66,p67,p68,p69,g~0~1,h~0~1)
+  M(a,s~0~1)
+end molecule types
+begin seed species
+  W(f~0,p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25,p26,p27,p28,p29,p30,p31,p32,p33,p34,p35,p36,p37,p38,p39,p40,p41,p42,p43,p44,p45,p46,p47,p48,p49,p50,p51,p52,p53,p54,p55,p56,p57,p58,p59,p60,p61,p62,p63,p64,p65,p66,p67,p68,p69,g~0,h~0)  4
+  M(a,s~0)  60
+end seed species
+begin observables
+  Molecules On     M(a!+)
+  Molecules Early  M(a!1).W(p3!1)
+  Molecules Late   M(a!1).W(p67!1)
+  Molecules M_1    M(s~1)
+  Molecules W_g    W(g~1)
+end observables
+begin reaction rules
+  Load: M(a) + W(p0) -> M(a!1).W(p0!1)  kon
+  Step1: M(a!1).W(p0!1,p1) -> M(a!1).W(p0,p1!1)  ke
+  Step2: M(a!1).W(p1!1,p2) -> M(a!1).W(p1,p2!1)  ke
+  Step3: M(a!1).W(p2!1,p3) -> M(a!1).W(p2,p3!1)  ke
+  Step4: M(a!1).W(p3!1,p4) -> M(a!1).W(p3,p4!1)  ke
+  Step5: M(a!1).W(p4!1,p5) -> M(a!1).W(p4,p5!1)  ke
+  Step6: M(a!1).W(p5!1,p6) -> M(a!1).W(p5,p6!1)  ke
+  Step7: M(a!1).W(p6!1,p7) -> M(a!1).W(p6,p7!1)  ke
+  Step8: M(a!1).W(p7!1,p8) -> M(a!1).W(p7,p8!1)  ke
+  Step9: M(a!1).W(p8!1,p9) -> M(a!1).W(p8,p9!1)  ke
+  Step10: M(a!1).W(p9!1,p10) -> M(a!1).W(p9,p10!1)  ke
+  Step11: M(a!1).W(p10!1,p11) -> M(a!1).W(p10,p11!1)  ke
+  Step12: M(a!1).W(p11!1,p12) -> M(a!1).W(p11,p12!1)  ke
+  Step13: M(a!1).W(p12!1,p13) -> M(a!1).W(p12,p13!1)  ke
+  Step14: M(a!1).W(p13!1,p14) -> M(a!1).W(p13,p14!1)  ke
+  Step15: M(a!1).W(p14!1,p15) -> M(a!1).W(p14,p15!1)  ke
+  Step16: M(a!1).W(p15!1,p16) -> M(a!1).W(p15,p16!1)  ke
+  Step17: M(a!1).W(p16!1,p17) -> M(a!1).W(p16,p17!1)  ke
+  Step18: M(a!1).W(p17!1,p18) -> M(a!1).W(p17,p18!1)  ke
+  Step19: M(a!1).W(p18!1,p19) -> M(a!1).W(p18,p19!1)  ke
+  Step20: M(a!1).W(p19!1,p20) -> M(a!1).W(p19,p20!1)  ke
+  Step21: M(a!1).W(p20!1,p21) -> M(a!1).W(p20,p21!1)  ke
+  Step22: M(a!1).W(p21!1,p22) -> M(a!1).W(p21,p22!1)  ke
+  Step23: M(a!1).W(p22!1,p23) -> M(a!1).W(p22,p23!1)  ke
+  Step24: M(a!1).W(p23!1,p24) -> M(a!1).W(p23,p24!1)  ke
+  Step25: M(a!1).W(p24!1,p25) -> M(a!1).W(p24,p25!1)  ke
+  Step26: M(a!1).W(p25!1,p26) -> M(a!1).W(p25,p26!1)  ke
+  Step27: M(a!1).W(p26!1,p27) -> M(a!1).W(p26,p27!1)  ke
+  Step28: M(a!1).W(p27!1,p28) -> M(a!1).W(p27,p28!1)  ke
+  Step29: M(a!1).W(p28!1,p29) -> M(a!1).W(p28,p29!1)  ke
+  Step30: M(a!1).W(p29!1,p30) -> M(a!1).W(p29,p30!1)  ke
+  Step31: M(a!1).W(p30!1,p31) -> M(a!1).W(p30,p31!1)  ke
+  Step32: M(a!1).W(p31!1,p32) -> M(a!1).W(p31,p32!1)  ke
+  Step33: M(a!1).W(p32!1,p33) -> M(a!1).W(p32,p33!1)  ke
+  Step34: M(a!1).W(p33!1,p34) -> M(a!1).W(p33,p34!1)  ke
+  Step35: M(a!1).W(p34!1,p35) -> M(a!1).W(p34,p35!1)  ke
+  Step36: M(a!1).W(p35!1,p36) -> M(a!1).W(p35,p36!1)  ke
+  Step37: M(a!1).W(p36!1,p37) -> M(a!1).W(p36,p37!1)  ke
+  Step38: M(a!1).W(p37!1,p38) -> M(a!1).W(p37,p38!1)  ke
+  Step39: M(a!1).W(p38!1,p39) -> M(a!1).W(p38,p39!1)  ke
+  Step40: M(a!1).W(p39!1,p40) -> M(a!1).W(p39,p40!1)  ke
+  Step41: M(a!1).W(p40!1,p41) -> M(a!1).W(p40,p41!1)  ke
+  Step42: M(a!1).W(p41!1,p42) -> M(a!1).W(p41,p42!1)  ke
+  Step43: M(a!1).W(p42!1,p43) -> M(a!1).W(p42,p43!1)  ke
+  Step44: M(a!1).W(p43!1,p44) -> M(a!1).W(p43,p44!1)  ke
+  Step45: M(a!1).W(p44!1,p45) -> M(a!1).W(p44,p45!1)  ke
+  Step46: M(a!1).W(p45!1,p46) -> M(a!1).W(p45,p46!1)  ke
+  Step47: M(a!1).W(p46!1,p47) -> M(a!1).W(p46,p47!1)  ke
+  Step48: M(a!1).W(p47!1,p48) -> M(a!1).W(p47,p48!1)  ke
+  Step49: M(a!1).W(p48!1,p49) -> M(a!1).W(p48,p49!1)  ke
+  Step50: M(a!1).W(p49!1,p50) -> M(a!1).W(p49,p50!1)  ke
+  Step51: M(a!1).W(p50!1,p51) -> M(a!1).W(p50,p51!1)  ke
+  Step52: M(a!1).W(p51!1,p52) -> M(a!1).W(p51,p52!1)  ke
+  Step53: M(a!1).W(p52!1,p53) -> M(a!1).W(p52,p53!1)  ke
+  Step54: M(a!1).W(p53!1,p54) -> M(a!1).W(p53,p54!1)  ke
+  Step55: M(a!1).W(p54!1,p55) -> M(a!1).W(p54,p55!1)  ke
+  Step56: M(a!1).W(p55!1,p56) -> M(a!1).W(p55,p56!1)  ke
+  Step57: M(a!1).W(p56!1,p57) -> M(a!1).W(p56,p57!1)  ke
+  Step58: M(a!1).W(p57!1,p58) -> M(a!1).W(p57,p58!1)  ke
+  Step59: M(a!1).W(p58!1,p59) -> M(a!1).W(p58,p59!1)  ke
+  Step60: M(a!1).W(p59!1,p60) -> M(a!1).W(p59,p60!1)  ke
+  Step61: M(a!1).W(p60!1,p61) -> M(a!1).W(p60,p61!1)  ke
+  Step62: M(a!1).W(p61!1,p62) -> M(a!1).W(p61,p62!1)  ke
+  Step63: M(a!1).W(p62!1,p63) -> M(a!1).W(p62,p63!1)  ke
+  Step64: M(a!1).W(p63!1,p64) -> M(a!1).W(p63,p64!1)  ke
+  Step65: M(a!1).W(p64!1,p65) -> M(a!1).W(p64,p65!1)  ke
+  Step66: M(a!1).W(p65!1,p66) -> M(a!1).W(p65,p66!1)  ke
+  Step67: M(a!1).W(p66!1,p67) -> M(a!1).W(p66,p67!1)  ke
+  Step68: M(a!1).W(p67!1,p68) -> M(a!1).W(p67,p68!1)  ke
+  Step69: M(a!1).W(p68!1,p69) -> M(a!1).W(p68,p69!1)  ke
+  Leave: M(a!1).W(p69!1) -> M(a) + W(p69)  kt
+  W(g~0) <-> W(g~1)  kg, kg
+  W(h~0) <-> W(h~1)  kg, kg
+  W(f~0) <-> W(f~1)  kg, kg
+  FarG:  M(a!1,s~0).W(p69!1,g~1) -> M(a!1,s~1).W(p69!1,g~1)   ke
+  FarH:  M(a!1,s~1).W(p66!1,h~1) -> M(a!1,s~0).W(p66!1,h~1)   ke
+  LowF:  M(a!1,s~0).W(p5!1,f~1) -> M(a!1,s~1).W(p5!1,f~1)     ke
+  LowG:  M(a!1,s~1).W(p8!1,f~0,g~0) -> M(a!1,s~0).W(p8!1,f~0,g~0)  ke
+  OnW:   M(a!1,s~1).W(p68!1,g~0) -> M(a!1,s~1).W(p68!1,g~1)   kg
+  M(a,s~1) -> M(a,s~0)  kg
+  0 -> W(f~0,p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25,p26,p27,p28,p29,p30,p31,p32,p33,p34,p35,p36,p37,p38,p39,p40,p41,p42,p43,p44,p45,p46,p47,p48,p49,p50,p51,p52,p53,p54,p55,p56,p57,p58,p59,p60,p61,p62,p63,p64,p65,p66,p67,p68,p69,g~0,h~0)  ki
+  W() -> 0  0.01 DeleteMolecules
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

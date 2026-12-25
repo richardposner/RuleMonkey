@@ -2998,26 +2998,11 @@ struct RuleState {
     return seed_in_center_b ? &reacting_local_b : nullptr;
   }
 
-  // Relevant-component bitmask.  Bit i is set
-  // iff component i of the A-seed (or B-seed) molecule type is referenced
-  // by this rule's reactant pattern.  A component is "referenced" if it
-  // appears in the pattern with any state or bond constraint, or if it is
-  // a bond endpoint in a multi-mol pattern.  A molecule-side state or bond
-  // change that touches only components outside this mask cannot alter
-  // count_a (resp. count_b) for this rule on that molecule.  Set in
-  // init_rule_states; build_site_index turns them into the site index.
-  // a_mask_complete/b_mask_complete is false iff the seed type has >64
-  // components (bitmask overflow) — in that case every change is relevant.
-  uint64_t a_relevant_mask = 0;
-  uint64_t b_relevant_mask = 0;
-  bool a_mask_complete = false;
-
-  bool b_mask_complete = false;
-
-  // The rule is in the site index (issue #134): what a molecule contributes
-  // to it depends on that molecule's own components alone, and only on the
-  // relevant ones.  incremental_update then refreshes just the rows
-  // collect_rows_to_refresh lists.  Set by build_site_index.
+  // The rule is in the site index (issues #134 and #135): each of its slots
+  // is one molecule or molecules joined by bonds, so what a molecule
+  // contributes depends on the components the slot names, on that molecule
+  // and on those its bonds lead to.  incremental_update then refreshes just
+  // the rows collect_rows_to_refresh lists.  Set by build_site_index.
   bool site_indexed = false;
 };
 
@@ -3759,18 +3744,51 @@ struct Engine::Impl {
   std::vector<char> rule_needed_buf; // pre-allocated, reused each update
   int max_pattern_depth = 0;         // max pattern diameter across all rules
 
-  // Site index (issue #134): for one molecule type, the indexed rules
-  // (RuleState::site_indexed) seeded on it, by the components they read.
-  // Every list is ascending and holds a rule once.
+  // The way from the image of a slot's pattern molecule back to the slot's
+  // seed, over the bonds of the pattern (issue #135): the steps of `parent`,
+  // then `last`.  Slots that agree on a route share it, whatever else their
+  // patterns ask for, and so do the first steps of two routes that part later.
+  struct SeedRoute {
+    struct Step {
+      std::vector<int> near; // the components the bond can leave by
+      int type = -1;         // the molecule type it has to lead to
+      std::vector<int> far;  // the components it can arrive at; empty for any
+      bool operator==(const Step& o) const {
+        return type == o.type && near == o.near && far == o.far;
+      }
+    };
+    int from_type = -1;
+    int parent = -1; // into seed_routes, always an earlier one; -1 for none
+    Step last;
+    // The seeds found for the molecule of visit `visit` (seeds_from).
+    uint64_t visit = 0;
+    std::vector<int> seeds;
+  };
+  std::vector<SeedRoute> seed_routes;
+  uint64_t seed_route_visit = 0;
+
+  // Site index (issues #134 and #135): for one molecule type, the indexed
+  // rules (RuleState::site_indexed) with a pattern molecule of it, by the
+  // components that pattern molecule reads.  The first four fields are for
+  // the slots' seeds, and `far_*` for the other molecules of a slot, with the
+  // route to the seed.  Every list is ascending by rule and has no repeats.
   struct TypeSiteIndex {
+    struct Far {
+      int rule;
+      int route; // into seed_routes
+      bool operator==(const Far& o) const { return rule == o.rule && route == o.route; }
+    };
     std::vector<std::vector<int>> by_site; // [component] -> rules that read it
-    uint64_t sites = 0;                    // the components with a rule in by_site
+    uint64_t sites = 0;          // the first 64 components with an entry in either by_site
     std::vector<int> any_change; // rules whose pattern names no component: any change counts
     std::vector<int> all;        // every indexed rule seeded on the type
+    std::vector<std::vector<Far>> far_by_site;
+    std::vector<Far> far_all;
   };
   std::vector<TypeSiteIndex> site_index; // [type], from build_site_index
-  // Which rows the present event can have moved: [rule] -> molecules, in the
-  // order of the affected set, and the rules whose list is not empty.
+  // Which rows the present event can have moved: [rule] -> molecules, and the
+  // rules whose list is not empty.  In the order of the affected set, or by
+  // ascending id for a rule with a multi-molecule slot.
   // Filled by collect_rows_to_refresh.
   std::vector<std::vector<int>> rows_to_refresh;
   std::vector<int> rules_with_rows;
@@ -3875,6 +3893,9 @@ struct Engine::Impl {
   std::vector<uint64_t> event_mol_change_mask;
   std::vector<uint64_t> event_mol_change_epoch;
   uint64_t event_epoch = 0;
+  // The same record for molecules with more components than the mask has bits:
+  // (molecule, component), or component -1 for a new molecule.
+  std::vector<std::pair<int, int>> event_wide_changes;
 
   // Event trace (issue #177); inert unless kEventTrace and RM_EVENT_TRACE.
   detail::EventTrace event_trace_;
@@ -5517,40 +5538,6 @@ struct Engine::Impl {
                            rule.rate_law.local_arg_is_molecule_b;
       }
 
-      // Relevant-component bitmask for the A-seed.
-      // A component index ci is relevant iff the A-seed pattern molecule
-      // has a PatternComponent that can match the type's component ci —
-      // using the same matching rules as count_embeddings_single.  For
-      // symmetric components (multiple same-named comps), all matching
-      // bits are set, since the pattern can match any of them.
-      {
-        rs.a_relevant_mask = 0;
-        rs.a_mask_complete = false;
-        if (rs.seed_pat_a < static_cast<int>(rule.reactant_pattern.molecules.size())) {
-          auto& pm = rule.reactant_pattern.molecules[rs.seed_pat_a];
-          int const type_idx = pm.type_index;
-          if (type_idx >= 0 && type_idx < static_cast<int>(model.molecule_types.size())) {
-            int const n_type_comps =
-                static_cast<int>(model.molecule_types[type_idx].components.size());
-            if (n_type_comps <= 64) {
-              rs.a_mask_complete = true;
-              auto& mtype = model.molecule_types[type_idx];
-              for (auto& pc : pm.components) {
-                bool any_match = false;
-                for (int ci = 0; ci < n_type_comps; ++ci) {
-                  if (pattern_component_fits(mtype, pc, ci)) {
-                    rs.a_relevant_mask |= (uint64_t{1} << ci);
-                    any_match = true;
-                  }
-                }
-                if (!any_match)
-                  rs.a_mask_complete = false;
-              }
-            }
-          }
-        }
-      }
-
       // For multi-molecule patterns, use full-match counting (scoped to
       // each reactant): count_multi_mol_fast collapses a slot's whole
       // matches on its reaction center (count_slot_instances, issue #88).
@@ -5664,33 +5651,6 @@ struct Engine::Impl {
           }
         } else {
           rs.embedding_correction_b = 1.0;
-        }
-
-        // Relevant-component bitmask for the B-seed (mirrors A-side above).
-        rs.b_relevant_mask = 0;
-        rs.b_mask_complete = false;
-        if (rs.seed_pat_b < static_cast<int>(rule.reactant_pattern.molecules.size())) {
-          auto& pm = rule.reactant_pattern.molecules[rs.seed_pat_b];
-          int const type_idx = pm.type_index;
-          if (type_idx >= 0 && type_idx < static_cast<int>(model.molecule_types.size())) {
-            int const n_type_comps =
-                static_cast<int>(model.molecule_types[type_idx].components.size());
-            if (n_type_comps <= 64) {
-              rs.b_mask_complete = true;
-              auto& mtype = model.molecule_types[type_idx];
-              for (auto& pc : pm.components) {
-                bool any_match = false;
-                for (int ci = 0; ci < n_type_comps; ++ci) {
-                  if (pattern_component_fits(mtype, pc, ci)) {
-                    rs.b_relevant_mask |= (uint64_t{1} << ci);
-                    any_match = true;
-                  }
-                }
-                if (!any_match)
-                  rs.b_mask_complete = false;
-              }
-            }
-          }
         }
       }
 
@@ -9681,68 +9641,256 @@ struct Engine::Impl {
 
   std::vector<DeletedMolecule> retyped_slots; // scratch of collect_rows_to_refresh
 
+  // The components of a molecule of its type that pattern molecule `pm` can
+  // read, ascending, into `sites`.  False if `pm` names one the type lacks.
+  bool component_sites(const PatternMolecule& pm, std::vector<int>& sites) const {
+    sites.clear();
+    if (pm.type_index < 0 || pm.type_index >= static_cast<int>(model.molecule_types.size()))
+      return false;
+    for (int local = 0; local < static_cast<int>(pm.components.size()); ++local) {
+      std::vector<int> const fits = component_sites(pm, local);
+      if (fits.empty())
+        return false;
+      sites.insert(sites.end(), fits.begin(), fits.end());
+    }
+    std::sort(sites.begin(), sites.end());
+    sites.erase(std::unique(sites.begin(), sites.end()), sites.end());
+    return true;
+  }
+
+  // The same for its component `local` alone.
+  std::vector<int> component_sites(const PatternMolecule& pm, int local) const {
+    const auto& mtype = model.molecule_types[pm.type_index];
+    std::vector<int> fits;
+    for (int ci = 0; ci < static_cast<int>(mtype.components.size()); ++ci)
+      if (pattern_component_fits(mtype, pm.components[local], ci))
+        fits.push_back(ci);
+    return fits;
+  }
+
+  // One slot of a rule as the site index sees it: each pattern molecule with
+  // the components it reads, and for all but the seed the route to the seed.
+  struct IndexedSlot {
+    struct Mol {
+      int type = -1;
+      std::vector<int> sites;
+      std::vector<SeedRoute::Step> steps; // empty for the seed
+    };
+    std::vector<Mol> mols;
+  };
+
+  // False if the slot cannot be indexed: it has no seed, names a component
+  // its type lacks, or has a molecule no bond path joins to the seed.
+  bool index_slot(const Rule& rule, const RuleState& rs, int slot, IndexedSlot& out) const {
+    out.mols.clear();
+    const auto& pat = rule.reactant_pattern;
+    int const begin = slot_begin(rule, slot);
+    int const end = slot_end(rule, slot);
+    int const seed = slot == 0 ? rs.seed_pat_a : rs.seed_pat_b;
+    if (begin < 0 || seed < begin || seed >= end || end > static_cast<int>(pat.molecules.size()))
+      return false;
+
+    // Breadth first from the seed, so that each route is a shortest one.
+    std::vector<std::vector<SeedRoute::Step>> steps(end);
+    std::vector<char> reached(end, 0);
+    std::vector<int> order{seed};
+    reached[seed] = 1;
+    for (std::size_t i = 0; i < order.size(); ++i) {
+      int const p = order[i];
+      IndexedSlot::Mol m;
+      m.type = pat.molecules[p].type_index;
+      if (!component_sites(pat.molecules[p], m.sites))
+        return false;
+      m.steps = steps[p];
+      out.mols.push_back(std::move(m));
+      if (end - begin == 1)
+        break; // the adjacency is built for multi-molecule slots only
+      const PatternAdj& adj = slot == 0 ? rs.pat_adj_a : rs.pat_adj_b;
+      for (const auto& e : adj.adj[p]) {
+        int const q = e.other_mol;
+        if (reached[q] != 0)
+          continue;
+        reached[q] = 1;
+        order.push_back(q);
+        // The way back from q crosses this bond first, then goes on as from p.
+        SeedRoute::Step step;
+        step.near = component_sites(pat.molecules[q], e.other_local);
+        step.type = pat.molecules[p].type_index;
+        step.far = component_sites(pat.molecules[p], e.my_local);
+        if (step.far.size() == model.molecule_types[step.type].components.size())
+          step.far.clear(); // any component will do
+        steps[q].push_back(std::move(step));
+        steps[q].insert(steps[q].end(), steps[p].begin(), steps[p].end());
+      }
+    }
+    return static_cast<int>(order.size()) == end - begin;
+  }
+
+  // The route of `steps` from a molecule of `from_type`, made if there is none.
+  int seed_route_for(int from_type, const std::vector<SeedRoute::Step>& steps) {
+    int route = -1;
+    for (const auto& step : steps) {
+      int next = route + 1;
+      while (next < static_cast<int>(seed_routes.size()) &&
+             (seed_routes[next].from_type != from_type || seed_routes[next].parent != route ||
+              !(seed_routes[next].last == step)))
+        ++next;
+      if (next == static_cast<int>(seed_routes.size())) {
+        SeedRoute r;
+        r.from_type = from_type;
+        r.parent = route;
+        r.last = step;
+        seed_routes.push_back(std::move(r));
+      }
+      route = next;
+    }
+    return route;
+  }
+
   // Sort the rules into the site index.  Run by init_rule_states once every
-  // rule has its masks and its first rescan, which sets has_local_rates.
+  // rule has its slots and its first rescan, which sets has_local_rates.
   void build_site_index() {
     int const n_rules = static_cast<int>(model.rules.size());
     int const n_types = static_cast<int>(model.molecule_types.size());
     site_index.assign(n_types, {});
+    for (int t = 0; t < n_types; ++t) {
+      site_index[t].by_site.resize(model.molecule_types[t].components.size());
+      site_index[t].far_by_site.resize(model.molecule_types[t].components.size());
+    }
+    seed_routes.clear();
+    seed_route_visit = 0;
     rows_to_refresh.assign(n_rules, {});
     rules_with_rows.clear();
+    // Entries of one rule follow each other, so a repeat is near the end.
     auto add = [](std::vector<int>& rules, int ri) {
       if (rules.empty() || rules.back() != ri)
         rules.push_back(ri);
     };
+    auto add_far = [](std::vector<TypeSiteIndex::Far>& list, TypeSiteIndex::Far const& f) {
+      for (auto it = list.rbegin(); it != list.rend() && it->rule == f.rule; ++it)
+        if (*it == f)
+          return;
+      list.push_back(f);
+    };
+    IndexedSlot slots[2];
     for (int ri = 0; ri < n_rules; ++ri) {
       auto& rs = rule_states[ri];
       const Rule& rule = model.rules[ri];
-      bool const two_slots = rule.molecularity >= 2;
-      rs.site_indexed = !rs.nary.enabled && !rs.use_multi_mol_count && !rs.use_multi_mol_count_b &&
-                        !rs.has_local_rates && !rs.needs_complex_expansion && rs.a_mask_complete &&
-                        (!two_slots || rs.b_mask_complete);
+      int const n_slots = rule.molecularity;
+      rs.site_indexed = !rs.nary.enabled && !rs.has_local_rates && !rs.needs_complex_expansion &&
+                        (n_slots == 1 || n_slots == 2);
+      for (int slot = 0; slot < n_slots && rs.site_indexed; ++slot)
+        rs.site_indexed = index_slot(rule, rs, slot, slots[slot]);
       if (!rs.site_indexed)
         continue;
-      // A complete mask says the slot has a seed, of a type with at most 64
-      // components.
-      for (int slot = 0; slot < (two_slots ? 2 : 1); ++slot) {
-        int const seed = slot == 0 ? rs.seed_pat_a : rs.seed_pat_b;
-        uint64_t const mask = slot == 0 ? rs.a_relevant_mask : rs.b_relevant_mask;
-        int const type = rule.reactant_pattern.molecules[seed].type_index;
-        auto& idx = site_index[type];
-        idx.by_site.resize(model.molecule_types[type].components.size());
-        add(idx.all, ri);
-        if (mask == 0)
-          add(idx.any_change, ri);
-        idx.sites |= mask;
-        for (uint64_t left = mask; left != 0; left &= left - 1)
-          add(idx.by_site[lowest_bit(left)], ri);
+      for (int slot = 0; slot < n_slots; ++slot) {
+        for (const auto& m : slots[slot].mols) {
+          auto& idx = site_index[m.type];
+          for (int const ci : m.sites)
+            if (ci < 64)
+              idx.sites |= uint64_t{1} << ci;
+          if (m.steps.empty()) {
+            add(idx.all, ri);
+            if (m.sites.empty())
+              add(idx.any_change, ri);
+            for (int const ci : m.sites)
+              add(idx.by_site[ci], ri);
+          } else {
+            TypeSiteIndex::Far const f{ri, seed_route_for(m.type, m.steps)};
+            add_far(idx.far_all, f);
+            for (int const ci : m.sites)
+              add_far(idx.far_by_site[ci], f);
+          }
+        }
       }
     }
   }
 
-  // Work out, for every indexed rule, which molecules of `affected_list` the
-  // event can have moved a row of.
+  // The molecules `route` leads to from `mid`, over the bonds there are now.
+  // Worked out once per molecule and route: the caller moves
+  // seed_route_visit on for each molecule it looks up.
+  const std::vector<int>& seeds_from(int route, int mid) {
+    SeedRoute& r = seed_routes[route];
+    if (r.visit == seed_route_visit)
+      return r.seeds;
+    r.visit = seed_route_visit;
+    r.seeds.clear();
+    if (r.parent < 0)
+      add_step(r.last, mid, r.seeds);
+    else
+      for (int const m : seeds_from(r.parent, mid))
+        add_step(r.last, m, r.seeds);
+    return r.seeds;
+  }
+
+  // Add to `out` the molecules one step of a route leads to from `mid`.
+  void add_step(const SeedRoute::Step& step, int mid, std::vector<int>& out) const {
+    const auto& comps = pool.molecule(mid).comp_ids;
+    for (int const ci : step.near) {
+      int const partner = pool.component(comps[ci]).bond_partner;
+      if (partner < 0)
+        continue;
+      int const far = pool.mol_of_comp(partner);
+      const auto& far_mol = pool.molecule(far);
+      if (far_mol.type_index != step.type)
+        continue;
+      if (!step.far.empty() && std::none_of(step.far.begin(), step.far.end(), [&](int fc) {
+            return far_mol.comp_ids[fc] == partner;
+          }))
+        continue;
+      if (std::find(out.begin(), out.end(), far) == out.end())
+        out.push_back(far);
+    }
+  }
+
+  // Work out, for every indexed rule, which molecules the event can have
+  // moved a row of.
   //
-  // An indexed rule's row for a molecule depends on that molecule's own
-  // relevant components alone.  So a molecule the event did not itself change
-  // (one the affected set reached over bonds) moves no row, and one it did
-  // change moves only the rows of rules that read a changed component.  A new
-  // molecule carries every bit, which covers its first row in every rule, and
-  // a deleted one has to leave them all.
+  // A one-molecule slot counts by its molecule's own components alone.  So a
+  // molecule the event did not itself change (one the affected set reached
+  // over bonds) moves no such row, and one it did change moves only the rows
+  // of rules that read a changed component.  A new molecule carries every
+  // bit, which covers its first row in every rule, and a deleted one has to
+  // leave them all.
+  //
+  // A bonded slot counts by the components its pattern molecules name, each
+  // on the molecule the bonds from the seed lead to.  A changed molecule that
+  // can stand for one of them moves the rows of the seeds its route leads
+  // back to.  Walking the bonds there are after the event is enough.  A match
+  // that used a bond now gone met the first such bond, going out from its
+  // seed, at a molecule stamped for losing it, and the bonds from there back
+  // to the seed are all still there.  If that molecule is gone too, the bond
+  // before it is, so it was the seed, whose row is taken out as a deleted
+  // molecule's.
   void collect_rows_to_refresh(const std::vector<DeletedMolecule>& deleted) {
     for (int const ri : rules_with_rows)
       rows_to_refresh[ri].clear();
     rules_with_rows.clear();
 
+    auto add_row = [&](int ri, int mid) {
+      auto& rows = rows_to_refresh[ri];
+      if (rows.empty())
+        rules_with_rows.push_back(ri);
+      else if (rows.back() == mid)
+        return; // the rule reads two of the changed components
+      rows.push_back(mid);
+    };
     auto add = [&](const std::vector<int>& rules, int mid) {
-      for (int const ri : rules) {
-        auto& rows = rows_to_refresh[ri];
-        if (rows.empty())
-          rules_with_rows.push_back(ri);
-        else if (rows.back() == mid)
-          continue; // the rule reads two of the changed components
-        rows.push_back(mid);
-      }
+      for (int const ri : rules)
+        add_row(ri, mid);
+    };
+    auto add_far = [&](const std::vector<TypeSiteIndex::Far>& list, int mid) {
+      for (const auto& f : list)
+        for (int const seed : seeds_from(f.route, mid))
+          add_row(f.rule, seed);
+    };
+    auto add_site = [&](const TypeSiteIndex& idx, int ci, int mid) {
+      add(idx.by_site[ci], mid);
+      add_far(idx.far_by_site[ci], mid);
+    };
+    auto add_new = [&](const TypeSiteIndex& idx, int mid) {
+      add(idx.all, mid);
+      add_far(idx.far_all, mid);
     };
 
     // The slot of a deleted molecule can already hold one of another type.
@@ -9768,15 +9916,39 @@ struct Engine::Impl {
       if (mid >= static_cast<int>(event_mol_change_epoch.size()) ||
           event_mol_change_epoch[mid] != event_epoch)
         continue;
+      ++seed_route_visit;
       uint64_t const changed = event_mol_change_mask[mid];
-      if (changed == ~uint64_t{0}) {
-        add(idx.all, mid);
+      if (idx.by_site.size() > 64) {
+        // More components than the mask has bits.  A record can also be of a
+        // molecule the event deleted from this slot, whose type had more
+        // components than this one.  The new molecule has its own.
+        for (auto const& [m, ci] : event_wide_changes) {
+          if (m != mid || ci >= static_cast<int>(idx.by_site.size()))
+            continue;
+          if (ci < 0)
+            add_new(idx, mid);
+          else
+            add_site(idx, ci, mid);
+        }
+      } else if (changed == ~uint64_t{0}) {
+        add_new(idx, mid);
         continue;
+      } else {
+        for (uint64_t left = changed & idx.sites; left != 0; left &= left - 1)
+          add_site(idx, lowest_bit(left), mid);
       }
-      for (uint64_t left = changed & idx.sites; left != 0; left &= left - 1)
-        add(idx.by_site[lowest_bit(left)], mid);
       if (changed != 0)
         add(idx.any_change, mid);
+    }
+
+    // Two changed molecules can lead to one seed.
+    for (int const ri : rules_with_rows) {
+      auto& rows = rows_to_refresh[ri];
+      if (rows.size() < 2 ||
+          (!rule_states[ri].use_multi_mol_count && !rule_states[ri].use_multi_mol_count_b))
+        continue;
+      std::sort(rows.begin(), rows.end());
+      rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
     }
   }
 
@@ -12655,6 +12827,7 @@ struct Engine::Impl {
     // Advance the per-event epoch.  Any mol whose stored epoch
     // doesn't match `event_epoch` is treated as unchanged this event.
     ++event_epoch;
+    event_wide_changes.clear();
 
     auto ensure_mask_capacity = [&](int mid) {
       if (mid >= static_cast<int>(event_mol_change_mask.size())) {
@@ -12692,9 +12865,11 @@ struct Engine::Impl {
       auto& mol = pool.molecule(mid);
       for (int i = 0; i < static_cast<int>(mol.comp_ids.size()); ++i) {
         if (mol.comp_ids[i] == comp_id) {
+          if (mol.comp_ids.size() > 64)
+            event_wide_changes.emplace_back(mid, i);
           // A component past the mask's 64 bits marks them all: the change
-          // has to reach the whole-complex trigger (cx_state_mask_), and a
-          // rule over such a type keeps no per-molecule cache to lose.
+          // has to reach the whole-complex trigger (cx_state_mask_), and the
+          // site index reads event_wide_changes instead.
           mark_mol(mid, i < 64 ? uint64_t{1} << i : ~uint64_t{0});
           return;
         }
@@ -12840,6 +13015,7 @@ struct Engine::Impl {
         // Every bit changed: every rule over its type has to compute the
         // new molecule's row, whichever components it reads.
         mark_mol(new_mid, ~uint64_t{0});
+        event_wide_changes.emplace_back(new_mid, -1);
         affected.insert(new_mid);
         if (op.add_product_mol_idx >= 0)
           product_mol_to_actual[op.add_product_mol_idx] = new_mid;
@@ -13111,6 +13287,7 @@ struct Engine::Impl {
               pool.set_state(new_mol.comp_ids[ci], req);
           }
           mark_mol_all_bits(new_mid);
+          event_wide_changes.emplace_back(new_mid, -1);
           affected.insert(new_mid);
         }
       } else if (delta < 0) {

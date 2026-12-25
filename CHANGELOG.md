@@ -36,6 +36,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Rules whose reactants are molecules joined by bonds look only where
+  the event matters to them too (issue #135).** Such a rule was recounted
+  at every molecule near every event. It is now recounted only where the
+  event changed a component it names, or where the bonds lead from such a
+  change to the molecule it is counted at. `machine`, `fceri_ji`,
+  `ensemble` and `tcr` take 35 to 45% less time, `lat` and `egfr_net` 15 to
+  20%. NFsim's v21 model scaled to 400 codons, with a rule per codon, is 43
+  times faster. Small models change by a few percent at most. Rules with a
+  local rate, three or more reactants, or reactant molecules not joined by
+  bonds are visited as before. Output is byte-identical.
+
 - **After an event, observables look only at the molecules it changed for
   them (issue #172).** Every observable used to be recounted at every
   molecule near the event. Where each of an observable's patterns is a

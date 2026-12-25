@@ -1,0 +1,74 @@
+# Fixture for site_index_test: the site index on rules whose reactants are
+# molecules joined by bonds (issue #135).  A rule's row for a molecule can
+# move with a change some bonds away, and the index has to walk back to it.
+# Each rule shape that walk has to get right is here:
+#
+#   A-B-C     three in a chain, counted from the middle and from either end
+#   D(x,x)    two components of one name, so a bond can leave by either
+#   R-R-R     chains that close into a ring of three, and open again
+#   Cut       deletes the molecule in the middle of a chain
+#   Split     removes both bonds of its pattern at once
+#   Swap      deletes a bound B and makes a D, which can take its slot
+begin model
+begin parameters
+  kb   0.02
+  ku   0.3
+  kf   0.6
+  kr   0.4
+  kcut 0.1
+  ks   3
+  kx   0.05
+end parameters
+begin molecule types
+  A(b,s~U~P)
+  B(a,c,s~U~P)
+  C(b,s~U~P)
+  D(x,x,s~U~P)
+  E(d,s~U~P)
+  R(l,r,s~U~P)
+end molecule types
+begin seed species
+  A(b,s~U)    60
+  B(a,c,s~U)  60
+  C(b,s~U)    60
+  D(x,x,s~U)  30
+  E(d,s~U)    50
+  R(l,r,s~U)  60
+end seed species
+begin observables
+  Molecules ABC    A(b!1).B(a!1,c!2).C(b!2)
+  Molecules B_P    B(s~P)
+  Molecules E_P    E(s~P)
+  Molecules D_two  D(x!+,x!+)
+  Molecules R_P    R(s~P)
+  Molecules Ring   R(l!1,r!2).R(l!2,r!3).R(l!3,r!1)
+end observables
+begin reaction rules
+  A(b) + B(a) <-> A(b!1).B(a!1)          kb, ku
+  B(c) + C(b) <-> B(c!1).C(b!1)          kb, ku
+  A(s~P) -> A(s~U)                       kr
+  B(s~P) -> B(s~U)                       kr
+  C(s~U) <-> C(s~P)                      kf, kr
+  Middle: A(b!1,s~P).B(a!1,c!2,s~U).C(b!2,s~P) -> A(b!1,s~P).B(a!1,c!2,s~P).C(b!2,s~P)  kf
+  End:    A(b!1,s~U).B(a!1,c!2).C(b!2,s~P) -> A(b!1,s~P).B(a!1,c!2).C(b!2,s~P)          kf
+  Alone:  A(b!1,s~U).B(a!1,c) -> A(b!1,s~P).B(a!1,c)                                    kr
+  Cut:    A(b!1).B(a!1,c!2).C(b!2) -> A(b) + C(b)                      kcut DeleteMolecules
+  Split:  A(b!1,s~P).B(a!1,c!2).C(b!2) -> A(b,s~P) + B(a,c) + C(b)     kcut
+  Swap:   A(b!1).B(a!1,c) -> A(b) + D(x,x,s~P)                         kx DeleteMolecules
+  0 -> A(b!1,s~U).B(a!1,c,s~P)           ks
+  A(b) -> 0                              kx DeleteMolecules
+  D(x) + E(d) <-> D(x!1).E(d!1)          kb, ku
+  E(s~P) -> E(s~U)                       kr
+  D(s~U) <-> D(s~P)                      kf, kr
+  Pair:   E(d!1,s~U).D(x!1,x!2,s~P).E(d!2) -> E(d!1,s~P).D(x!1,x!2,s~P).E(d!2)          kf
+  D() -> 0                               kx DeleteMolecules
+  R(r) + R(l) <-> R(r!1).R(l!1)          kb, ku
+  Close:  R(l,r!1).R(l!1,r!2).R(l!2,r) -> R(l!3,r!1).R(l!1,r!2).R(l!2,r!3)              kf
+  Turn:   R(l!1,r!2,s~U).R(l!2,r!3,s~P).R(l!3,r!1) -> R(l!1,r!2,s~P).R(l!2,r!3,s~P).R(l!3,r!1)  kf
+  R(s~U) <-> R(s~P)                      kr, kr
+  Two:    A(b!1,s~P).B(a!1) + E(d!2,s~P).D(x!2) -> A(b!1,s~U).B(a!1) + E(d!2,s~U).D(x!2)  kb
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

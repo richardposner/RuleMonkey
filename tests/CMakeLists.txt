@@ -422,6 +422,20 @@ add_test(
     COMMAND observable_dot_test ${_rulemonkey_test_dir}/cpp/observable_rejoin_model.xml
 )
 
+# The site index on rules whose reactants are molecules joined by bonds
+# (issue #135): chains, rings, repeated component names, a molecule deleted
+# from the middle of a chain, two bonds broken at once, and a molecule type
+# with more than 64 components.  What checks the rules is the recount audit,
+# after every event, so this has teeth in the Debug and ASan builds; a
+# Release build has no audit and compares the observables only.
+foreach(_model site_index site_index_wide)
+    add_test(
+        NAME ${_model}_test
+        COMMAND observable_dot_test ${_rulemonkey_test_dir}/cpp/${_model}_model.xml
+    )
+    set_tests_properties(${_model}_test PROPERTIES ENVIRONMENT "RM_RECOUNT_AUDIT_EVERY=1")
+endforeach()
+
 # The multi-pattern half of the same defect (issue #81).  #80 admitted a
 # Species observable to the tracker only when it declared exactly one
 # pattern, so a multi-pattern one kept the per-event O(pool) walk.  Lifting

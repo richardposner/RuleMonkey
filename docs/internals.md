@@ -381,11 +381,10 @@ they must.
 
 A slot that is one molecule counts the same as long as none of the
 components its pattern names changes. `build_site_index` (issue #134) uses
-that for each rule whose slots are all of that kind and whose rate is not
-local. For every molecule type it lists those rules by the component they
-read. `fire_rule` stamps each molecule it changes with the components
-changed (`event_mol_change_mask`), and `collect_rows_to_refresh` looks
-those up:
+that for each rule whose rate is not local. For every molecule type it lists
+those rules by the component they read. `fire_rule` stamps each molecule it
+changes with the components changed (`event_mol_change_mask`), and
+`collect_rows_to_refresh` looks those up:
 
 - a molecule the event did not itself change, reached only over bonds:
   no row;
@@ -395,11 +394,28 @@ those up:
   new molecule of another type took a deleted one's slot in the same event,
   the rules over the type that left as well.
 
+A slot of several molecules joined by bonds (issue #135) also counts by the
+components of the molecules its bonds lead to, and is counted at one of
+them, its seed. So each of its other pattern molecules is listed under the
+components it reads, with the route over the pattern's bonds back to the
+seed (`SeedRoute`). When such a component changes, `seeds_from` walks that
+route from the changed molecule, over the bonds there are after the event,
+and the rows of the seeds it reaches are refreshed. The walk needs no record
+of the bonds the event removed: a match that used one had its near end on a
+molecule that was stamped for losing it, and the way from there to the seed
+is intact. Reaching a seed whose count did not change costs a recount and
+nothing else. Rules whose slots agree on a route, or on the first steps of
+one, share the walk.
+
+A molecule type may have more components than the change mask has bits, as
+the mRNA of a long v21 model does. For those `fire_rule` also lists the
+changed components one by one (`event_wide_changes`).
+
 Which rules are candidates does not depend on the index, and each still has
 its propensity worked out again even when none of its rows moved: a tally
-or a rate can move without one. Rules with a multi-molecule slot, a local
-rate, three or more reactants, or a seed type of more than 64 components
-are not indexed (`RuleState::site_indexed`). A mistake here is a row not
+or a rate can move without one. Rules with a local rate, three or more
+reactants, or a slot whose molecules are not all joined by bonds are not
+indexed (`RuleState::site_indexed`). A mistake here is a row not
 refreshed, which is what the recount audit looks for.
 
 The tracked observables have an index of the same kind (issue #172). An
