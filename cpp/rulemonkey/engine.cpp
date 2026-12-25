@@ -1889,7 +1889,8 @@ SlotInstances collect_slot_instances(const AgentPool& pool, int seed_mol_id, con
 }
 
 // A pure-context slot whose own bonds do not join its molecules
-// (`E(s~1).E(s~0)`; RuleState::ctx_walk_a), counted at `seed_mol_id` the way
+// (`E(s~1).E(s~0)`), or join them through a choice of sites (issue #236;
+// RuleState::ctx_walk_a covers both), counted at `seed_mol_id` the way
 // its sampler draws it: over walk_slot_embeddings' complete embeddings, which
 // place the `.`-joined pieces anywhere in the seed's complex and check only
 // this slot's bonds (issue #216).  A slot counted per complex is read only as
@@ -1927,8 +1928,10 @@ bool fastmatch_counts_instances(const FastMatchSlot& fm, const SlotCenter& cente
 // a reaction center counts its reaction instances (count_slot_instances),
 // and a pure-context slot — `center` null or empty — keeps the generic BFS
 // below, which only has to say whether, and how often, the context matches.
-// The two-slot rules count a pure-context slot their bonds do not join with
-// count_ctx_walk instead (issue #216), and the n-ary path refuses one, so
+// The BFS commits to the first site each bond can use, so a pure-context slot
+// where that is a choice is counted with count_ctx_walk instead (issue #236).
+// So is one its bonds do not join (issue #216), in a two-slot rule, and the
+// n-ary path refuses such a slot, so
 // the BFS's disjoint branch counts only for an n-ary rule that
 // --ignore-unsupported keeps.
 int count_multi_mol_fast(const AgentPool& pool, int seed_mol_id, const Pattern& pat,
@@ -2589,6 +2592,7 @@ struct NaryState {
   std::vector<int> slot_end;
   std::vector<int> slot_seed;
   std::vector<char> slot_multi;                 // span > 1: a `.`-joined complex
+  std::vector<char> slot_walk;                  // context with a choice of sites (#236)
   std::vector<PatternAdj> slot_adj;             // bond adjacency, multi-molecule slots
   bool any_multi = false;                       // any slot spans > 1 molecule
   std::vector<int> slot_type_index;             // molecule type of the seed, per slot
@@ -2745,6 +2749,43 @@ bool nary_slot_connected(const Pattern& pat, int start, int end) {
     if (seen[mi] == 0)
       return false;
   return true;
+}
+
+// Can the bond by which a match reaches some molecule of the slot
+// [start, end), other than its seed, leave open where another of that
+// molecule's pattern bonds goes?  `B(a!1,c!2)` on a B(a,c,c) reached through
+// `a` can put bond 2 on either `c`, and which one decides whether the rest of
+// the pattern matches.  The breadth-first matchers take the first choice and
+// never go back, so they can miss a match that is there (issue #236); a slot
+// with such a choice is walked over all of them.  May say yes where the
+// molecule's other pattern components settle the choice, which costs only the
+// walk.  The seed is not asked about: every matcher tries all its embeddings.
+bool slot_has_partner_choice(const Model& model, const Pattern& pat, int start, int end, int seed) {
+  PatternAdj const pa = build_pattern_adjacency(pat, start, end);
+  for (int mi = start; mi < end; ++mi) {
+    const auto& pm = pat.molecules[mi];
+    if (mi == seed || pm.type_index < 0)
+      continue;
+    const auto& mt = model.molecule_types[pm.type_index];
+    int const n_comps = static_cast<int>(mt.components.size());
+    for (const auto& in : pa.adj[mi]) {
+      for (const auto& out : pa.adj[mi]) {
+        if (out.my_local == in.my_local)
+          continue;
+        // Type components bond `out` can use, less the one `in` arrives on.
+        int open = 0;
+        for (int ci = 0; ci < n_comps; ++ci)
+          if (pattern_component_fits(mt, pm.components[out.my_local], ci))
+            ++open;
+        int const in_type = pm.components[in.my_local].comp_type_index;
+        if (in_type >= 0 && pattern_component_fits(mt, pm.components[out.my_local], in_type))
+          --open;
+        if (open > 1)
+          return true;
+      }
+    }
+  }
+  return false;
 }
 
 // Is this >= 3-pattern rule a shape the n-ary path implements?  Kept as one
@@ -2929,13 +2970,18 @@ struct RuleState {
   // context.
   SlotCenter center_a;
   SlotCenter center_b;
-  // Slot A / B spans several pattern molecules, has an empty center, and its
-  // own bonds do not join them all: `E(s~1).E(s~0)`, or `A(b!1).B(a!1).C()`.
-  // The pattern's unbonded pieces may sit anywhere in the seed's complex, so
-  // it is counted (count_ctx_walk) and drawn over the complete embeddings
-  // walk_slot_embeddings finds, not by walking bonds out of the seed, which
-  // never reaches those pieces (issue #216).  Its count depends on the whole
-  // complex, so the rule also sets needs_complex_expansion.
+  // Slot A / B spans several pattern molecules, has an empty center, and is
+  // counted (count_ctx_walk) and drawn over the complete embeddings
+  // walk_slot_embeddings finds, because a breadth-first walk of its bonds out
+  // of the seed can miss a match.  Either of two shapes:
+  //   - Its own bonds do not join its molecules: `E(s~1).E(s~0)`, or
+  //     `A(b!1).B(a!1).C()`.  The unbonded pieces may sit anywhere in the
+  //     seed's complex, and that walk never reaches them (issue #216).  The
+  //     count depends on the whole complex, so the rule also sets
+  //     needs_complex_expansion.
+  //   - They do, but through a molecule with two or more sites the next bond
+  //     could use, of which that walk tries one (issue #236; see
+  //     slot_has_partner_choice).
   bool ctx_walk_a = false;
   bool ctx_walk_b = false;
   // Local (within-seed-molecule) indices of pattern components that are
@@ -5375,19 +5421,21 @@ struct Engine::Impl {
       }
 
       // A pure-context slot whose molecules are not all joined by its own
-      // bonds is drawn over complete embeddings (issue #216; see ctx_walk_a).
-      // Uni- and bimolecular rules only: the n-ary path refuses such a slot
-      // at load (nary_shape_supported).
+      // bonds (issue #216), or are through a choice of sites (issue #236), is
+      // drawn over complete embeddings; see ctx_walk_a.  Uni- and bimolecular
+      // rules only: nary_setup decides for the n-ary path.
       {
-        auto walks = [&](const SlotCenter& c, int start, int end) {
+        auto walks = [&](const SlotCenter& c, int start, int end, int seed) {
           return c.empty() && end - start > 1 &&
-                 !nary_slot_connected(rule.reactant_pattern, start, end);
+                 (!nary_slot_connected(rule.reactant_pattern, start, end) ||
+                  slot_has_partner_choice(model, rule.reactant_pattern, start, end, seed));
         };
         bool const two_slot = rule.reactant_pattern_starts.size() <= 2 && rule.molecularity <= 2;
-        rs.ctx_walk_a = two_slot && rule.molecularity >= 1 && walks(rs.center_a, start_a, end_a);
-        rs.ctx_walk_b = two_slot && rule.molecularity == 2 &&
-                        rule.reactant_pattern_starts.size() == 2 &&
-                        walks(rs.center_b, rule.reactant_pattern_starts[1], n_rp_mols);
+        rs.ctx_walk_a =
+            two_slot && rule.molecularity >= 1 && walks(rs.center_a, start_a, end_a, rs.seed_pat_a);
+        rs.ctx_walk_b =
+            two_slot && rule.molecularity == 2 && rule.reactant_pattern_starts.size() == 2 &&
+            walks(rs.center_b, rule.reactant_pattern_starts[1], n_rp_mols, rs.seed_pat_b);
       }
 
       // Collect reacting-component LOCAL indices within the seed molecules of
@@ -5880,6 +5928,7 @@ struct Engine::Impl {
     ns.slot_end.assign(n, 0);
     ns.slot_seed.assign(n, 0);
     ns.slot_multi.assign(n, 0);
+    ns.slot_walk.assign(n, 0);
     ns.slot_adj.assign(n, PatternAdj{});
     ns.slot_type_index.assign(n, -1);
     ns.center.assign(n, SlotCenter{});
@@ -5928,6 +5977,12 @@ struct Engine::Impl {
           ns.reacting_local[slot].push_back(local);
       std::sort(ns.reacting_local[slot].begin(), ns.reacting_local[slot].end());
       ns.seed_in_center[slot] = ns.center[slot].has_mol(mi) ? 1 : 0;
+      ns.slot_walk[slot] =
+          ns.slot_multi[slot] != 0 && ns.center[slot].empty() &&
+                  slot_has_partner_choice(model, rule.reactant_pattern, ns.slot_start[slot],
+                                          ns.slot_end[slot], mi)
+              ? 1
+              : 0;
     }
 
     // Which slots are counted per complex — pure context (issue #42), or a
@@ -5994,6 +6049,9 @@ struct Engine::Impl {
     if (ns.slot_multi[slot] == 0)
       return count_embeddings_single(pool, mid, rule.reactant_pattern.molecules[seed], model,
                                      nullptr, ns.seed_dedup(slot));
+    if (ns.slot_walk[slot] != 0)
+      return count_ctx_walk(pool, mid, rule.reactant_pattern, model, ns.slot_start[slot],
+                            ns.slot_end[slot], seed, ns.slot_adj[slot], ns.slot_context[slot] != 0);
     return count_multi_mol_fast(pool, mid, rule.reactant_pattern, model, ns.slot_start[slot],
                                 ns.slot_end[slot], seed, ns.slot_adj[slot], &cm_profile_,
                                 &cmm_fc_profile_, /*fm=*/nullptr, &ns.center[slot]);
@@ -6824,8 +6882,9 @@ struct Engine::Impl {
   }
 
   // A two-slot rule's count of its multi-molecule slot `slot` (0 = A,
-  // 1 = B) at molecule `mid`.  A `.`-joined pure-context slot is counted by
-  // the walk its sampler draws from (count_ctx_walk, issue #216); every other
+  // 1 = B) at molecule `mid`.  A pure-context slot that a breadth-first walk
+  // could miss a match of (see ctx_walk_a) is counted by the walk its sampler
+  // draws from (count_ctx_walk, issues #216 and #236); every other
   // slot by count_multi_mol_fast.
   int count_multi_slot(const Rule& rule, const RuleState& rs, int slot, int mid) {
     bool const b = slot != 0;
@@ -9979,6 +10038,27 @@ struct Engine::Impl {
           continue;
         }
 
+        // A context slot with a choice of sites (issue #236): drawn over the
+        // complete embeddings its count came from.  Any of them fires the
+        // same reaction, so the first will do, unless two slots may share a
+        // complex, where one may use a molecule another slot holds.
+        if (ns.slot_walk[slot] != 0) {
+          SlotInstances const si = collect_slot_instances(
+              pool, chosen[slot], rule.reactant_pattern, model, ns.slot_start[slot],
+              ns.slot_end[slot], pat_mi, ns.slot_adj[slot], ns.center[slot],
+              /*first_only=*/model.block_same_complex_binding);
+          if (si.mols.empty()) {
+            match.mol_ids.clear();
+            sr_finish(SrProfile::kPathNary, /*outcome=*/1);
+            return match;
+          }
+          int const n = static_cast<int>(si.mols.size());
+          int const pick = n > 1 ? std::min(static_cast<int>(uniform() * n), n - 1) : 0;
+          apply_slot_embedding(pool, rule.reactant_pattern, ns.slot_start[slot], ns.slot_end[slot],
+                               si, pick, match);
+          continue;
+        }
+
         std::vector<std::vector<int>> embs;
         count_embeddings_single(pool, chosen[slot], pm, model, &embs, ns.seed_dedup(slot));
         if (embs.empty()) {
@@ -10294,8 +10374,9 @@ struct Engine::Impl {
       // the weight this molecule was drawn by (issue #88).
       bool const inst_a = multi_a && !rs.center_a.empty();
       bool const inst_b = multi_b && !rs.center_b.empty();
-      // A pure-context pattern its own bonds do not join (`E(s~1).E(s~0)`)
-      // is drawn over its complete embeddings at the seed, which place the
+      // A pure-context pattern its own bonds do not join (`E(s~1).E(s~0)`),
+      // or join through a choice of sites (issue #236), is drawn over its complete embeddings at
+      // the seed, which place the
       // `.`-joined pieces anywhere in the seed's complex, as count_ctx_walk
       // counted them.  apply_slot below walks bonds out of the seed and never
       // reaches those pieces, so every draw of such a rule used to be a null
@@ -11251,9 +11332,9 @@ struct Engine::Impl {
   // Resolve a full multi-molecule match for a unimolecular rule.
   // Given the seed molecule (seed_mol_id at pattern position rs.seed_pat_a),
   // draw one of the reaction instances count_multi_mol_fast counted for it.
-  // A pure-context pattern has no instances to tell apart: one its own
-  // bonds do not join is drawn over its complete embeddings (ctx_walk_a,
-  // issue #216), and a connected one keeps the BFS below, the same logic as
+  // A pure-context pattern has no instances to tell apart: one the BFS below
+  // could miss a match of is drawn over its complete embeddings (ctx_walk_a,
+  // issues #216 and #236), and any other keeps that BFS, the same logic as
   // count_multi_molecule_embeddings.
   ReactionMatch select_multi_mol_unimolecular(const Rule& rule, const RuleState& rs,
                                               int seed_mol_id) {
@@ -11312,7 +11393,8 @@ struct Engine::Impl {
       return match;
     }
 
-    // A pure-context pattern its own bonds do not join is drawn the way
+    // A pure-context pattern its own bonds do not join, or join through a
+    // choice of sites (issue #236), is drawn the way
     // count_ctx_walk counted it, over its complete embeddings at the seed
     // (issue #216).  The BFS below commits to the first seed embedding whose
     // bonds extend and only then places the `.`-joined pieces, so where that

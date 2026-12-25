@@ -112,6 +112,7 @@ MODELS = {
     "same_site_binding": {"kind": "ode", "t_end": 1, "n_steps": 2},
     "context_dot_joined": {"kind": "ode", "t_end": 20, "n_steps": 2},
     "context_dot_joined_b": {"kind": "ode", "t_end": 20, "n_steps": 2},
+    "context_site_choice": {"kind": "ode", "t_end": 20, "n_steps": 2},
     "observable_dot_joined": {"kind": "ode", "t_end": 20, "n_steps": 2},
 }
 

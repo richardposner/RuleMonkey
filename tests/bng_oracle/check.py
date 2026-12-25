@@ -68,6 +68,7 @@ MODELS = {
     "same_site_binding": {"t_end": 1, "n_steps": 2, "seeds": 24},
     "context_dot_joined": {"t_end": 20, "n_steps": 2, "seeds": 48},
     "context_dot_joined_b": {"t_end": 20, "n_steps": 2, "seeds": 48},
+    "context_site_choice": {"t_end": 20, "n_steps": 2, "seeds": 48},
     "observable_dot_joined": {"t_end": 20, "n_steps": 2, "seeds": 96, "z": 4.0},
 }
 

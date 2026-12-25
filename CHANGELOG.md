@@ -73,6 +73,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A rule whose context reactant is bonded through a molecule with a choice
+  of sites no longer misses its match (issue #236).**
+  `A(b!1).B(a!1,c!2).C(b!2,s~1)` matches an A-B complex whose B holds a
+  C(s~0) on its first `c` and a C(s~1) on its second. When the rule changes
+  nothing in that pattern, RuleMonkey tried only the first `c`, counted no
+  match, and the rule never fired, with no warning. Whether it fired
+  depended on the order the sites were filled: on the issue's model it made
+  0 P for BNG2's 200, and 200 with the two C written the other way round.
+  Such patterns are now searched over every site, in rules with one, two or
+  three or more reactants. Observables, and reactants the rule changes, were
+  right already. New `bng_oracle` model `context_site_choice` scores eleven
+  channels against BNG2. Only rules with such a pattern draw differently;
+  every other model's output is byte-identical.
+
 - **An observable whose pattern joins molecules by `.` no longer keeps an old
   count (issue #237).** `E(s~1).E(s~0)` means an E(s~1) and an E(s~0)
   anywhere in one complex. After an event, RuleMonkey recounted observables
