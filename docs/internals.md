@@ -402,6 +402,19 @@ rate, three or more reactants, or a seed type of more than 64 components
 are not indexed (`RuleState::site_indexed`). A mistake here is a row not
 refreshed, which is what the recount audit looks for.
 
+The tracked observables have an index of the same kind (issue #172). An
+observable is in it if each of its patterns is one molecule, of a type with
+at most 64 components (`build_obs_site_index`).
+`refresh_indexed_observables` picks the rows to recount by the rules above,
+except that a pattern naming no component moves only when its molecule is
+made or deleted. Any other observable is recounted at every molecule of the
+affected set, or over whole complexes (`ObsSpan`).
+
+A Species observable also keeps a count per complex, and that can move when
+no row does, because the complex gained or lost members. So the complex of
+every molecule the event changed is marked for recounting, whichever
+components changed.
+
 ## `select_reactants` — five paths
 
 Lines 4983–5350+. The paths are exclusive and labeled in
@@ -477,6 +490,17 @@ the pool and compares it with what the event loop has kept:
 - the slot tables of a rule with three or more reactants;
 - each rule's propensity, and their sum.
 
+`audit_observable_state` (#172) does the same for the tracked observables:
+
+- each molecule's row;
+- a Molecules observable's value;
+- a Species observable's count and verdict for each complex.
+
+It skips what is waiting for the next sample: a complex marked dirty, and an
+observable whose recount is deferred. At every sample these builds also
+compare all tracked observables with a full walk
+(`kSpeciesIncrObsInvariant`).
+
 Counts must match exactly. Rates and sums of rates may differ by rounding.
 A sum kept by adding and subtracting is also allowed the rounding its own
 writes can have left in it (`RunningSumDrift`), because a sum whose large
@@ -485,16 +509,16 @@ value that differs the audit prints the rule, the molecule, the field, both
 values and the event count, and aborts.
 
 `kRecountAudit` gates it: on in Debug and ASan builds, out of Release. It
-runs at the end of every `run_ssa` call, except a call of no length in a
-model with a rate that reads the clock.
+runs at the end of every `run_ssa` call, except that the rules are not
+audited after a call of no length in a model with a rate that reads the
+clock.
 `RM_RECOUNT_AUDIT_EVERY=N` in the environment also runs it after every Nth
-event; it is read once, as the engine is built. One audit costs O(rules x
-molecules) and changes nothing in the engine.
+event; it is read once, as the engine is built. One audit costs O((rules
++ observables) x molecules) and changes nothing in the engine.
 
-It does not cover a sampler's weights one by one, the observables (#172),
-or the rates of a rule the loader refuses and
-`--ignore-unsupported` lets through (three or more reactants with a local
-rate). Another model the loader refuses can fail the audit when run that
+It does not cover a sampler's weights one by one, or the rates of a rule the
+loader refuses and `--ignore-unsupported` lets through (three or more
+reactants with a local rate). Another model the loader refuses can fail the audit when run that
 way, since RuleMonkey does not price it correctly.
 
 ## Event trace

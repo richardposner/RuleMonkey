@@ -1,0 +1,36 @@
+# Fixture for observable_dot_test: a Species observable's count per complex
+# when members move and no molecule's own count does (issue #172).
+#
+# Ten A form a few long chains that keep breaking and joining.  The s site
+# seldom changes, so what a chain's A(s~P) add up to moves almost only with
+# its members.  A bond that breaks moves molecules the event's update never
+# visits, and when such a piece binds back to the chain it left, its end last
+# saw the complex id it has again.  Comparing the two ids then shows no
+# change, and only the bond that formed says that the chain has grown.
+begin model
+begin parameters
+  kp  5
+  km  1
+  ks  0.05
+end parameters
+begin molecule types
+  A(l,r,s~U~P)
+end molecule types
+begin seed species
+  A(l,r,s~U)  5
+  A(l,r,s~P)  5
+end seed species
+begin observables
+  Species P1  A(s~P)==1
+  Species P2  A(s~P)>=2
+  Species U0  A(s~U)<1
+  Species U3  A(s~U)>=3, A(s~P)>=3
+end observables
+begin reaction rules
+  A(r) + A(l) <-> A(r!1).A(l!1)  kp, km
+  A(s~U) <-> A(s~P)              ks, ks
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

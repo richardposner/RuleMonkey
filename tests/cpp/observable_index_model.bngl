@@ -1,0 +1,62 @@
+# Fixture for observable_dot_test, on the observables the site index holds
+# (issue #172): those whose patterns are all one molecule.  After an event
+# only the rows that read a changed component are recounted, so each way a
+# row or a complex's total can move is here.
+#
+# A polymerises into chains.  A bond breaks far from most of a chain, and an
+# end can bind back to the piece it came from; the complex that is left has
+# more or fewer A(s~P) though no A changed its s.  C joins the chains and is
+# named by no Species observable.  X and Y are made and deleted, and Swap
+# deletes an X and makes a Y, which can take its slot.
+begin model
+begin parameters
+  kp    0.02
+  km    0.6
+  kphos 0.3
+  kdeph 0.4
+  kc    0.01
+  kd    0.5
+  ks    4
+  kx    0.1
+end parameters
+begin molecule types
+  A(l,r,s~U~P,k~0~1,k~0~1,c)
+  C(a,a)
+  X(z~0~1)
+  Y(z~0~1)
+end molecule types
+begin seed species
+  A(l,r,s~U,k~0,k~0,c)  80
+  C(a,a)                20
+  X(z~0)                30
+  Y(z~0)                10
+end seed species
+begin observables
+  Molecules M_P      A(s~P)
+  Molecules M_site   A(k~1)
+  Molecules M_bound  A(r!+)
+  Molecules M_mix    A(s~P,r), A(k~1), X(), Y(z~1)
+  Molecules M_A      A()
+  Molecules M_X      X(z~0)
+  Species   S_P2     A(s~P)>=2
+  Species   S_P0     A(s~P)<1
+  Species   S_mix    A(s~U)>=3, A(l)==1, X(z~1), Y()
+  Species   S_long   A(l!+,r!+)>2
+end observables
+begin reaction rules
+  A(r) + A(l) <-> A(r!1).A(l!1)   kp, km
+  A(s~U) <-> A(s~P)               kphos, kdeph
+  A(k~0) <-> A(k~1)               kphos, kdeph
+  A(c) + C(a) <-> A(c!1).C(a!1)   kc, kd
+  0 -> X(z~0)                     ks
+  X(z~0) <-> X(z~1)               kphos, kdeph
+  Y(z~0) <-> Y(z~1)               kphos, kdeph
+  Swap: X() -> Y(z~1)             kx
+  Y() -> 0                        kx
+  0 -> A(l,r,s~P,k~0,k~1,c)       ks
+  A() -> 0                        0.05 DeleteMolecules
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions
