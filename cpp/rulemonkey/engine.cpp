@@ -3966,6 +3966,24 @@ struct Engine::Impl {
   // to expand `affected` further before recomputing per-mid contribs.
   int obs_max_pattern_depth = 0;
 
+  // Tracked observables with a pattern its own bonds do not join, such as
+  // `E(s~1).E(s~0)`, flagged by observable index.  Its other pieces can sit
+  // any number of bonds from the seed, so no depth bounds what an event can
+  // change: they are recounted over whole complexes (issue #237).
+  //
+  // One a rate reads (kEachEvent) is recounted after every event that changed
+  // a bond or a component obs_cx_state_mask_ flags, cx_state_mask_'s
+  // counterpart for these patterns.  On one large complex that costs the
+  // square of its size an event, so one no rate reads (kEachSample) waits for
+  // the next sample: obs_deferred_mols_ gathers the molecules events touched,
+  // and their complexes are recounted once.
+  enum class ObsSpan : char { kNone, kEachEvent, kEachSample };
+  std::vector<ObsSpan> obs_span_;
+  bool any_obs_each_event_ = false;
+  bool any_obs_each_sample_ = false;
+  std::vector<uint64_t> obs_cx_state_mask_;
+  std::unordered_set<int> obs_deferred_mols_;
+
   // Per-(tracked-obs, pattern) FastMatchSlot for the 2-mol-1-bond-fc
   // specialization on the obs-tracking path.  obs_pat_fm[oi][pi].enabled
   // is true iff patterns[pi] matches the 2-mol-1-bond eligibility
@@ -5158,6 +5176,77 @@ struct Engine::Impl {
     return changed;
   }
 
+  // Add to `mask` (bit ci of a type's entry for its component ci; all bits
+  // for a type with more than 64) the components whose state the molecules
+  // [begin, end) of `pat` test on a piece the pattern's bonds do not join to
+  // its molecule `seed`.  Such a piece can sit anywhere in the seed's
+  // complex, so a change of one of those states can change the count at a
+  // seed any distance away (issues #216, #237).
+  void mark_remote_states(const Pattern& pat, int begin, int end, int seed,
+                          std::vector<uint64_t>& mask) const {
+    std::vector<char> seed_piece(pat.molecules.size(), 0);
+    if (seed >= begin && seed < end)
+      seed_piece = slot_bonded_to(pat, begin, end, seed);
+    for (int mi = begin; mi < end; ++mi) {
+      const auto& pm = pat.molecules[mi];
+      if (seed_piece[mi] != 0 || pm.type_index < 0 ||
+          pm.type_index >= static_cast<int>(mask.size()))
+        continue;
+      const auto& mtype = model.molecule_types[pm.type_index];
+      int const n_comps = static_cast<int>(mtype.components.size());
+      for (const auto& pc : pm.components) {
+        if (pc.required_state.empty())
+          continue;
+        if (n_comps > 64) {
+          mask[pm.type_index] = ~uint64_t{0};
+          continue;
+        }
+        for (int ci = 0; ci < n_comps; ++ci)
+          if (pattern_component_fits(mtype, pc, ci))
+            mask[pm.type_index] |= uint64_t{1} << ci;
+      }
+    }
+  }
+
+  // Did this event change, on a molecule of `affected`, a component `mask`
+  // flags?  Reads what fire_rule marked; a type whose bits are all set
+  // answers yes for any change to a molecule of it.
+  bool event_changed_flagged(const std::unordered_set<int>& affected,
+                             const std::vector<uint64_t>& mask) const {
+    return std::any_of(affected.begin(), affected.end(), [&](int mid) {
+      if (mid < 0 || mid >= pool.molecule_count() ||
+          mid >= static_cast<int>(event_mol_change_epoch.size()) ||
+          event_mol_change_epoch[mid] != event_epoch)
+        return false;
+      uint64_t const m = mask[pool.molecule(mid).type_index];
+      return m == ~uint64_t{0} || (event_mol_change_mask[mid] & m) != 0;
+    });
+  }
+
+  // Every active molecule of the complexes `affected` touches.  A molecule
+  // the event deleted stays in the set: it has no complex to expand, but the
+  // updates have to see it to take its counts out of their totals (issue
+  // #148).
+  std::unordered_set<int> whole_complexes(const std::unordered_set<int>& affected) const {
+    std::unordered_set<int> out;
+    std::unordered_set<int> seen_cx;
+    for (int const mid : affected) {
+      if (mid < 0 || mid >= pool.molecule_count())
+        continue;
+      if (!pool.molecule(mid).active) {
+        out.insert(mid);
+        continue;
+      }
+      int const cx = pool.complex_of(mid);
+      if (!seen_cx.insert(cx).second)
+        continue;
+      for (int const m : pool.molecules_in_complex(cx))
+        if (pool.molecule(m).active)
+          out.insert(m);
+    }
+    return out;
+  }
+
   // Is reactant slot `slot` counted once per matching complex?  Pure context
   // is (issue #33).  So is a whole species the rule deletes, whose reaction
   // center is the species — but only where a complex can hold two matches
@@ -5719,29 +5808,8 @@ struct Engine::Impl {
         int const end = slot_end(rule, slot);
         if (begin < 0 || end - begin <= 1 || nary_slot_connected(rule.reactant_pattern, begin, end))
           continue;
-        int const seed = slot == 0 ? rs.seed_pat_a : rs.seed_pat_b;
-        std::vector<char> seed_piece(rule.reactant_pattern.molecules.size(), 0);
-        if (seed >= begin && seed < end)
-          seed_piece = slot_bonded_to(rule.reactant_pattern, begin, end, seed);
-        for (int mi = begin; mi < end; ++mi) {
-          const auto& pm = rule.reactant_pattern.molecules[mi];
-          if (seed_piece[mi] != 0 || pm.type_index < 0 ||
-              pm.type_index >= static_cast<int>(cx_state_mask_.size()))
-            continue;
-          const auto& mtype = model.molecule_types[pm.type_index];
-          int const n_comps = static_cast<int>(mtype.components.size());
-          for (const auto& pc : pm.components) {
-            if (pc.required_state.empty())
-              continue;
-            if (n_comps > 64) {
-              cx_state_mask_[pm.type_index] = ~uint64_t{0};
-              continue;
-            }
-            for (int ci = 0; ci < n_comps; ++ci)
-              if (pattern_component_fits(mtype, pc, ci))
-                cx_state_mask_[pm.type_index] |= uint64_t{1} << ci;
-          }
-        }
+        mark_remote_states(rule.reactant_pattern, begin, end,
+                           slot == 0 ? rs.seed_pat_a : rs.seed_pat_b, cx_state_mask_);
       }
     }
 
@@ -7462,6 +7530,9 @@ struct Engine::Impl {
   // in sync incrementally and must not be overwritten here.  Untracked
   // obs fall through to the existing full-walk evaluator.
   void compute_observables(bool skip_tracked = false) {
+    // A full walk writes obs_values and not the tracker's tables, so changes
+    // still waiting for a sample would be added on top of it later.
+    recount_deferred_observables();
     ++eval_vars_gen; // obs_values about to change → invalidate cached eval_vars_flat
     obs_values.resize(model.observables.size(), 0.0);
     if constexpr (kRecordAtProfile) {
@@ -7513,6 +7584,7 @@ struct Engine::Impl {
   // re-computing full-walk into a reference vector and aborts on
   // mismatch (P6/P7-style gate).
   void refresh_observables_for_sample() {
+    recount_deferred_observables();
     flush_species_incr_observables();
     if constexpr (kSpeciesIncrObsInvariant) {
       std::vector<double> ref(obs_values); // starts with incremental values
@@ -7651,6 +7723,11 @@ struct Engine::Impl {
     species_incr_rate_dep = false;
     use_incremental_obs = false;
     obs_max_pattern_depth = 0;
+    obs_span_.assign(n_obs, ObsSpan::kNone);
+    any_obs_each_event_ = false;
+    any_obs_each_sample_ = false;
+    obs_deferred_mols_.clear();
+    obs_cx_state_mask_.assign(model.molecule_types.size(), 0);
     obs_pat_fm.clear();
     obs_pat_fm.resize(n_obs);
 
@@ -7659,6 +7736,14 @@ struct Engine::Impl {
     //   Species path: per-pattern per-cx aggregation via pattern-seeded
     //                  contribs, flushed from a dirty-cx set.
     // Either path takes any number of patterns of any molecule count.
+    //
+    // The observables a local function reads at its tag are not marked
+    // rate_dependent, though a rate reads them after every event.  Taken
+    // from the model: local_obs_indices is not built yet on the first call.
+    std::unordered_set<std::string> read_locally;
+    for (const auto& gf : model.functions)
+      if (gf.is_local())
+        read_locally.insert(gf.local_observable_names.begin(), gf.local_observable_names.end());
     // What is left for the rate-dep full-walk fallback is an observable
     // of neither type, or one carrying a pattern with no molecules to
     // seed on — both tables here are indexed from `pat.molecules[0]`.
@@ -7795,11 +7880,25 @@ struct Engine::Impl {
 
     // Compute the max pattern diameter across tracked obs.  This
     // tells incremental_update_observables how far to BFS from each
-    // directly-affected mid before per-mid contribs stabilise.
+    // directly-affected mid before per-mid contribs stabilise.  It bounds
+    // only the piece of a pattern the seed's bonds reach; a pattern with
+    // another piece needs whole complexes (see obs_span_).
     for (int const oi : incr_tracked_obs_indices) {
       for (auto& pat : model.observables[oi].patterns) {
         int const d = pattern_diameter(pat);
         obs_max_pattern_depth = std::max(d, obs_max_pattern_depth);
+        int const n_pm = static_cast<int>(pat.molecules.size());
+        if (nary_slot_connected(pat, 0, n_pm))
+          continue;
+        const auto& obs = model.observables[oi];
+        if (obs.rate_dependent || read_locally.count(obs.name) != 0) {
+          obs_span_[oi] = ObsSpan::kEachEvent;
+          any_obs_each_event_ = true;
+          mark_remote_states(pat, 0, n_pm, /*seed=*/0, obs_cx_state_mask_);
+        } else {
+          obs_span_[oi] = ObsSpan::kEachSample;
+          any_obs_each_sample_ = true;
+        }
       }
     }
 
@@ -8080,6 +8179,76 @@ struct Engine::Impl {
     return static_cast<double>(c);
   }
 
+  // Recount tracked observable `oi` at each molecule of `mids`, and carry the
+  // changes into its tables.
+  void recount_tracked_obs(int oi, const std::unordered_set<int>& mids) {
+    int const n_mols = pool.molecule_count();
+    bool const is_species = incr_obs_is_species[oi];
+    int const n_pat = static_cast<int>(model.observables[oi].patterns.size());
+    if (is_species) {
+      for (auto& contribs : obs_species_pat_contrib[oi])
+        if (static_cast<int>(contribs.size()) < n_mols)
+          contribs.resize(n_mols, 0.0);
+    } else if (static_cast<int>(obs_mol_contrib[oi].size()) < n_mols) {
+      obs_mol_contrib[oi].resize(n_mols, 0.0);
+    }
+
+    // Molecules: contrib is summed across all patterns straight into
+    // obs_values.  Species: contrib is kept per pattern in
+    // obs_species_pat_contrib and aggregated at flush time per
+    // (pattern, cx), because each pattern carries its own quantity
+    // relation and contributes its own complex count.
+    for (int const mid : mids) {
+      if (mid < 0 || mid >= n_mols)
+        continue;
+      auto& mol = pool.molecule(mid);
+      if (is_species) {
+        auto& pat_contribs = obs_species_pat_contrib[oi];
+        for (int pi = 0; pi < n_pat; ++pi) {
+          double const new_c = tracked_obs_pattern_contrib(oi, pi, mid);
+          if (new_c != pat_contribs[pi][mid]) {
+            pat_contribs[pi][mid] = new_c;
+            if constexpr (kObsIncrProfile) {
+              obs_incr_profile_.obs[oi].contrib_deltas++;
+            }
+          }
+        }
+        int const cx_now = mol.active ? pool.complex_of(mid) : -1;
+        if (cx_now >= 0) {
+          obs_dirty_cx[oi].insert(cx_now);
+          if constexpr (kObsIncrProfile) {
+            obs_incr_profile_.obs[oi].dirty_inserts++;
+          }
+        }
+        continue;
+      }
+      double const old_c = obs_mol_contrib[oi][mid];
+      double const new_c = tracked_obs_contrib(oi, mid);
+      if (new_c != old_c) {
+        obs_mol_contrib[oi][mid] = new_c;
+        obs_values[oi] += (new_c - old_c);
+        if constexpr (kObsIncrProfile) {
+          obs_incr_profile_.obs[oi].contrib_deltas++;
+        }
+      }
+    }
+  }
+
+  // Bring the observables that wait for a sample up to date (ObsSpan).  Any
+  // molecule whose count an event changed is, now, in the complex of one an
+  // event touched: a later event can part the two only by breaking a bond
+  // between them, and that touches the molecules at both ends of it.
+  void recount_deferred_observables() {
+    if (obs_deferred_mols_.empty())
+      return;
+    ++eval_vars_gen; // obs_values about to change
+    std::unordered_set<int> const mids = whole_complexes(obs_deferred_mols_);
+    for (int const oi : incr_tracked_obs_indices)
+      if (obs_span_[oi] == ObsSpan::kEachSample)
+        recount_tracked_obs(oi, mids);
+    obs_deferred_mols_.clear();
+  }
+
   // Incrementally update tracked-observable values after affected
   // molecules have changed.
   //
@@ -8089,7 +8258,10 @@ struct Engine::Impl {
   // Species path (new in Step 2): per affected mid, recompute contrib
   // and mark the mid's previous + current complexes dirty.  Flushed in
   // record_at before the next sample output.
-  void incremental_update_observables(const std::unordered_set<int>& affected) {
+  //
+  // `bond_changed` says whether the event made or broke a bond, which can
+  // change a pattern its bonds do not join anywhere in the complex.
+  void incremental_update_observables(const std::unordered_set<int>& affected, bool bond_changed) {
     if (incr_tracked_obs_indices.empty())
       return;
     ++eval_vars_gen;
@@ -8153,64 +8325,31 @@ struct Engine::Impl {
       }
       affected_ptr = &obs_expanded;
     }
-    const auto& eff_affected = *affected_ptr;
+
+    // No depth covers a pattern its own bonds do not join (issue #237), so
+    // the observables with one are recounted over whole complexes, which
+    // hold everything the walk above reached.
+    if (any_obs_each_sample_)
+      obs_deferred_mols_.insert(affected.begin(), affected.end());
+    std::unordered_set<int> complexes;
+    bool const recount_complexes =
+        any_obs_each_event_ &&
+        (bond_changed || event_changed_flagged(affected, obs_cx_state_mask_));
+    if (recount_complexes)
+      complexes = whole_complexes(affected);
 
     for (int const oi : incr_tracked_obs_indices) {
-      bool const is_species = incr_obs_is_species[oi];
-      int const n_pat = static_cast<int>(model.observables[oi].patterns.size());
-      if (is_species) {
-        for (auto& contribs : obs_species_pat_contrib[oi])
-          if (static_cast<int>(contribs.size()) < n_mols)
-            contribs.resize(n_mols, 0.0);
-      } else if (static_cast<int>(obs_mol_contrib[oi].size()) < n_mols) {
-        obs_mol_contrib[oi].resize(n_mols, 0.0);
-      }
-
+      if (obs_span_[oi] == ObsSpan::kEachSample)
+        continue;
       oip_clock::time_point oip_t_obs_start;
       if constexpr (kObsIncrProfile) {
         if (oip_sampled)
           oip_t_obs_start = oip_clock::now();
       }
 
-      // Molecules: contrib is summed across all patterns straight into
-      // obs_values.  Species: contrib is kept per pattern in
-      // obs_species_pat_contrib and aggregated at flush time per
-      // (pattern, cx), because each pattern carries its own quantity
-      // relation and contributes its own complex count.
-      for (int const mid : eff_affected) {
-        if (mid < 0 || mid >= n_mols)
-          continue;
-        auto& mol = pool.molecule(mid);
-        if (is_species) {
-          auto& pat_contribs = obs_species_pat_contrib[oi];
-          for (int pi = 0; pi < n_pat; ++pi) {
-            double const new_c = tracked_obs_pattern_contrib(oi, pi, mid);
-            if (new_c != pat_contribs[pi][mid]) {
-              pat_contribs[pi][mid] = new_c;
-              if constexpr (kObsIncrProfile) {
-                obs_incr_profile_.obs[oi].contrib_deltas++;
-              }
-            }
-          }
-          int const cx_now = mol.active ? pool.complex_of(mid) : -1;
-          if (cx_now >= 0) {
-            obs_dirty_cx[oi].insert(cx_now);
-            if constexpr (kObsIncrProfile) {
-              obs_incr_profile_.obs[oi].dirty_inserts++;
-            }
-          }
-          continue;
-        }
-        double const old_c = obs_mol_contrib[oi][mid];
-        double const new_c = tracked_obs_contrib(oi, mid);
-        if (new_c != old_c) {
-          obs_mol_contrib[oi][mid] = new_c;
-          obs_values[oi] += (new_c - old_c);
-          if constexpr (kObsIncrProfile) {
-            obs_incr_profile_.obs[oi].contrib_deltas++;
-          }
-        }
-      }
+      recount_tracked_obs(oi, recount_complexes && obs_span_[oi] == ObsSpan::kEachEvent
+                                  ? complexes
+                                  : *affected_ptr);
 
       if constexpr (kObsIncrProfile) {
         if (oip_sampled) {
@@ -11769,6 +11908,8 @@ struct Engine::Impl {
       if (!use_incremental_obs)
         continue;
       for (int const oi : incr_tracked_obs_indices) {
+        if (obs_span_[oi] == ObsSpan::kEachSample)
+          continue; // recounted at the next sample, not yet
         if (incr_obs_is_species[oi]) {
           for (const auto& contribs : obs_species_pat_contrib[oi])
             if (mid < static_cast<int>(contribs.size()) && contribs[mid] != 0)
@@ -13393,14 +13534,7 @@ struct Engine::Impl {
       // `E(s~1).E(s~0)` at one E reads every other E of the complex, beyond
       // the max_pattern_depth the BFS above walks.
       if (any_needs_complex_expansion_ &&
-          (fire_result.bond_changed || std::any_of(affected.begin(), affected.end(), [&](int mid) {
-             if (mid < 0 || mid >= pool.molecule_count() ||
-                 mid >= static_cast<int>(event_mol_change_epoch.size()) ||
-                 event_mol_change_epoch[mid] != event_epoch)
-               return false;
-             uint64_t const m = cx_state_mask_[pool.molecule(mid).type_index];
-             return m == ~uint64_t{0} || (event_mol_change_mask[mid] & m) != 0;
-           }))) {
+          (fire_result.bond_changed || event_changed_flagged(affected, cx_state_mask_))) {
         bool cx_prof_sampled = false;
         std::chrono::steady_clock::time_point cx_prof_t0;
         if constexpr (kFireRuleProfile) {
@@ -13411,26 +13545,7 @@ struct Engine::Impl {
             cx_prof_t0 = std::chrono::steady_clock::now();
           }
         }
-        std::unordered_set<int> cx_expanded;
-        std::unordered_set<int> seen_cx;
-        for (int const mid : affected) {
-          if (mid < 0 || mid >= pool.molecule_count())
-            continue;
-          // A molecule the event deleted stays in the set: it has no complex
-          // to expand, but incremental_update has to see it to take its
-          // counts out of every rule's totals (issue #148).
-          if (!pool.molecule(mid).active) {
-            cx_expanded.insert(mid);
-            continue;
-          }
-          int const cx = pool.complex_of(mid);
-          if (!seen_cx.insert(cx).second)
-            continue;
-          for (int const m : pool.molecules_in_complex(cx))
-            if (pool.molecule(m).active)
-              cx_expanded.insert(m);
-        }
-        affected = std::move(cx_expanded);
+        affected = whole_complexes(affected);
         if constexpr (kFireRuleProfile) {
           if (cx_prof_sampled) {
             auto cx_prof_t1 = std::chrono::steady_clock::now();
@@ -13454,7 +13569,7 @@ struct Engine::Impl {
       // neither type, or one whose patterns have no molecule to seed
       // on — is full-walked here every event.
       if (use_incremental_obs)
-        incremental_update_observables(affected);
+        incremental_update_observables(affected, fire_result.bond_changed);
       // Settle the Species-tracked obs a rate law reads (issue #79).
       // The flush is O(complexes this event dirtied), against the O(pool)
       // full walk compute_rate_dependent_observables would otherwise do
