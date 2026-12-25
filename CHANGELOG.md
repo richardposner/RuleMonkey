@@ -87,6 +87,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   channels against BNG2. Only rules with such a pattern draw differently;
   every other model's output is byte-identical.
 
+- **An observable whose pattern joins molecules by `.` no longer keeps an old
+  count (issue #237).** `E(s~1).E(s~0)` means an E(s~1) and an E(s~0)
+  anywhere in one complex. After an event, RuleMonkey recounted observables
+  only within a fixed number of bonds of it, so an E(s~0) that bound, left,
+  changed state or was deleted further away left the count unchanged for the
+  rest of the run, with no warning. On the issue's model the count read 0 for
+  BNG2's 21.6. Global and local rates that read such an observable used the
+  old count too. Such an observable is now recounted over whole complexes:
+  after any event that can change it where a rate reads it, and once per
+  sample otherwise. All others are updated as before. New `bng_oracle` model
+  `observable_dot_joined` scores fifteen observables against BNG2, and
+  `observable_dot_test` checks each kept count against a full recount.
+
 - **`rm_driver` and `rm_scan` refuse a numeric argument with trailing text
   instead of truncating it (issue #220).** Both read numbers with
   `std::stoi` / `std::stod` / `std::stoull`, which take the longest numeric

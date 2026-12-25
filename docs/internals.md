@@ -443,7 +443,14 @@ Lines 6071–6320+. Switches on `OpType` (definitions in `model.hpp`):
 an `AddBond`, a `DeleteBond`, or a `DeleteMolecule` that takes bonds with
 it (issue #148). It gates expanding the affected set to whole complexes
 after firing — rules with a `.` between pattern molecules and local-rate
-rules need the expansion; pure StateChange rules do not. A molecule the
+rules need the expansion; a StateChange needs it only where it flips a
+state that a `.`-joined piece tests (`cx_state_mask_`, issue #216).
+An observable with a `.`-joined pattern that a rate reads is recounted over
+whole complexes on the same two conditions, with a mask of its own
+(`obs_cx_state_mask_`, issue #237). One that no rate reads waits for the
+next sample, when the complexes of every molecule touched since the last one
+are recounted once (`ObsSpan`, `recount_deferred_observables`). The other
+observables take the depth-limited set. A molecule the
 event deleted stays in the affected set through every expansion, so the
 per-molecule pass of `incremental_update` takes its counts out of each
 rule's totals. Its slot can go to a new molecule in the same event: the
