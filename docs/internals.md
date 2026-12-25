@@ -247,8 +247,14 @@ bond constraints. Three layers:
   on a per-molecule tag — and is generally not the slot's first molecule;
   `RuleState::seed_pat_a/_b` and `NaryState::slot_seed` hold it, and
   `slot_begin`/`slot_end` bound the slot.
-- `count_multi_mol_fast_generic` — pure-context multi-molecule patterns.
-  Enumerates seed embeddings via `count_embeddings_single`, then BFS over
+- `count_ctx_walk` — pure-context multi-molecule patterns that the generic
+  body below could miss a match of: those the pattern's own bonds do not
+  join (issue #216), and those they join through a molecule with two or more
+  sites the next bond could use (issue #236, `slot_has_partner_choice`).
+  `RuleState::ctx_walk_a/_b` and `NaryState::slot_walk` mark the slots. It
+  runs `walk_slot_embeddings`, and the samplers draw from the same walk.
+- `count_multi_mol_fast_generic` — the other pure-context multi-molecule
+  patterns. Enumerates seed embeddings via `count_embeddings_single`, then BFS over
   the pattern adjacency graph, committing to the first consistent partner
   embedding. The recursion is over pattern molecules, not pool molecules;
   termination is guaranteed because the pattern graph is finite and
