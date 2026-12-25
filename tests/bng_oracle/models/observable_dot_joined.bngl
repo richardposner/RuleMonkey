@@ -1,0 +1,119 @@
+# An observable whose pattern joins its molecules with `.` and not all by
+# bonds, while events elsewhere in the complex change what it matches
+# (issue #237).
+#
+# `E(s~1).E(s~0)` means an E(s~1) and an E(s~0) anywhere in one complex.
+# RuleMonkey keeps an observable's count at each molecule of its first
+# pattern molecule's type, and after an event 3.14.3 recounted only the
+# molecules within the deepest pattern's bond count of the ones the event
+# touched.  Here the E(s~1) that holds the count sits three bonds from the
+# E(s~0) that binds, leaves, changes state or is deleted, so the count kept
+# its old value for the rest of the run, and so did every rate that read it.
+#
+# No pattern in the model spans more than one bond and no rule has a
+# `.`-joined reactant: either would widen the recount and hide the defect.
+# Every channel has its own molecule types.  All its events are first-order
+# but Bind's, whose E(s~0) are in 40-fold excess, so the ODE is the mean.
+#
+#   Bind_sp, Bind_mol    the far E(s~0) binds: Species and Molecules
+#   Bind_rev             the pattern the other way round, which was right
+#   Break_sp, Break_mol  the far E(s~0) leaves
+#   Flip_sp, Flip_mol    the far E changes state and back
+#   Gone_mol             the far E(s~0) is deleted
+#   Piece_mol            `Ee(d!1,s~1).Se(a!1).Fe(s~0)`, a bonded pair and a
+#                        third molecule, with the far Fe changing state
+#   Glob_p, Glob_q       products made at a global rate that reads Bind_mol
+#                        and Flip_sp
+#   Loc_cx               a local rate that reads the count over the complex
+#   Loc_mol              a local rate that reads it at the tagged molecule
+begin model
+begin parameters
+  N    50
+  X    2000
+  kb   0.00005
+  kd   0.05
+  kf   0.1
+  kr   0.2
+  kg   0.05
+  kl   0.1
+end parameters
+begin molecule types
+  Ea(d,s~0~1)
+  Sa(a,c)
+  Ta(c,b)
+  Eb(d,s~0~1)
+  Sb(a,c)
+  Tb(c,b)
+  Ec(d,s~0~1)
+  Sc(a,c)
+  Tc(c,b)
+  Ed(d,s~0~1)
+  Sd(a,c)
+  Td(c,b)
+  Ee(d,s~0~1)
+  Se(a,c)
+  Te(c,b)
+  Fe(d,s~0~1)
+  El(d,s~0~1,p~0~1)
+  Sl(a,c)
+  Tl(c,b)
+  Fl(d,s~0~1)
+  Em(d,s~0~1,p~0~1)
+  Sm(a,c)
+  Tm(c,b)
+  Fm(d,s~0~1)
+  P()
+  Q()
+end molecule types
+begin seed species
+  Ea(d!1,s~1).Sa(a!1,c!2).Ta(c!2,b)                     N
+  Ea(d,s~0)                                             X
+  Eb(d!1,s~1).Sb(a!1,c!2).Tb(c!2,b!3).Eb(d!3,s~0)       N
+  Ec(d!1,s~1).Sc(a!1,c!2).Tc(c!2,b!3).Ec(d!3,s~1)       N
+  Ed(d!1,s~1).Sd(a!1,c!2).Td(c!2,b!3).Ed(d!3,s~0)       N
+  Ee(d!1,s~1).Se(a!1,c!2).Te(c!2,b!3).Fe(d!3,s~1)       N
+  El(d!1,s~1,p~0).Sl(a!1,c!2).Tl(c!2,b!3).Fl(d!3,s~1)   N
+  Em(d!1,s~1,p~0).Sm(a!1,c!2).Tm(c!2,b!3).Fm(d!3,s~1)   N
+end seed species
+begin observables
+  Species   Bind_sp    Ea(s~1).Ea(s~0)
+  Molecules Bind_mol   Ea(s~1).Ea(s~0)
+  Molecules Bind_rev   Ea(s~0).Ea(s~1)
+  Species   Break_sp   Eb(s~1).Eb(s~0)
+  Molecules Break_mol  Eb(s~1).Eb(s~0)
+  Species   Flip_sp    Ec(s~1).Ec(s~0)
+  Molecules Flip_mol   Ec(s~1).Ec(s~0)
+  Molecules Gone_mol   Ed(s~1).Ed(s~0)
+  Molecules Piece_mol  Ee(d!1,s~1).Se(a!1).Fe(s~0)
+  Molecules Glob_p     P()
+  Molecules Glob_q     Q()
+  Molecules Dl         El(s~1).Fl(s~0)
+  Molecules Dm         Em(s~1).Fm(s~0)
+  Molecules Loc_cx     El(p~1)
+  Molecules Loc_mol    Em(p~1)
+end observables
+begin functions
+  fp()  = kg*Bind_mol
+  fq()  = kg*Flip_sp
+  fl(x) = kl*Dl(x)
+  fm(x) = kl*Dm(x)
+end functions
+begin reaction rules
+  R_bind:   Ta(b) + Ea(d,s~0) -> Ta(b!1).Ea(d!1,s~0)       kb
+  R_unbind: Ta(b!1).Ea(d!1,s~0) -> Ta(b) + Ea(d,s~0)       kd
+  R_break:  Tb(b!1).Eb(d!1) -> Tb(b) + Eb(d)               kd
+  R_flip:   Tc(b!1).Ec(d!1,s~1) <-> Tc(b!1).Ec(d!1,s~0)    kf, kr
+  R_gone:   Td(b!1).Ed(d!1) -> Td(b)                       kd DeleteMolecules
+  R_piece:  Fe(s~1) <-> Fe(s~0)                            kf, kr
+  R_glob_p: 0 -> P()                                       fp()
+  R_glob_q: 0 -> Q()                                       fq()
+  R_l:      Fl(s~1) <-> Fl(s~0)                            kf, kr
+  R_loc_cx: %x:El(p~0) -> El(p~1)                          fl(x)
+  R_m:      Fm(s~1) <-> Fm(s~0)                            kf, kr
+  R_loc_m:  Em(p~0)%x -> Em(p~1)%x                         fm(x)
+end reaction rules
+end model
+
+begin actions
+  writeXML({overwrite=>1})
+end actions

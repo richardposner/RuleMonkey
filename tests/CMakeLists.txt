@@ -393,6 +393,19 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/species_zero_count_state.txt
 )
 
+# An observable whose pattern joins molecules by `.` (issue #237): the count
+# the event loop keeps must equal a full recount of the same pool, while
+# events three bonds from the counted molecule change what it matches.  Runs
+# the bng_oracle model observable_dot_joined, whose means that suite scores.
+add_executable(observable_dot_test cpp/observable_dot_test.cpp)
+target_link_libraries(observable_dot_test PRIVATE rulemonkey)
+
+add_test(
+    NAME observable_dot_test
+    COMMAND observable_dot_test
+        ${_rulemonkey_test_dir}/bng_oracle/xml/observable_dot_joined.xml
+)
+
 # The multi-pattern half of the same defect (issue #81).  #80 admitted a
 # Species observable to the tracker only when it declared exactly one
 # pattern, so a multi-pattern one kept the per-event O(pool) walk.  Lifting
