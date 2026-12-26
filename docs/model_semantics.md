@@ -577,7 +577,7 @@ The runtime severity model is two-level:
   the same `set_params` call. Before, it kept its loaded value without a
   word.
 - **Only `expr` is respelled.** In a function, an energy pattern or a
-  `value` attribute, `**`, `!` and `~=` are refused with ExprTk's message.
+  `value` attribute, `**`, `!`, `~` and `~=` are refused with an error.
   BNG2.pl's own ODE solver and NFsim refuse them in a function too. Write
   `^`, `if(x,0,1)` and `!=` there.
 

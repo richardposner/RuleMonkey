@@ -340,6 +340,19 @@ the ExprTk evaluator.  Common causes:
 
 The ExprTk parser message after the `—` pinpoints the offending token.
 
+### "… is not part of a BNGL expression" or "… is more than one statement to ExprTk"
+
+The expression uses something from ExprTk's own language that BNGL does not
+have, such as an assignment (`k := 5`), a `;`, a `var` declaration or two
+expressions with no operator between them.  BNG2.pl refuses nearly all of
+these, so they usually come from hand-edited XML.
+
+The exception is `~`.  BNG2.pl accepts `~(x)` as logical NOT and writes it
+into the XML as it stands, but in a function its own simulators and NFsim
+refuse the model, and so does RuleMonkey.  Write `if(x, 0, 1)` there.  In a
+derived parameter `~(x)` works (see `model_semantics.md` § "Parameter
+overrides").
+
 ### Differs from NFsim by a small but reproducible amount
 
 RuleMonkey applies **strict BNGL semantics**: the `+` holds on both sides
@@ -444,7 +457,7 @@ Four things to verify:
    the `expr=` derivations.  Upgrade rather than working around it.
 
 4. **Is a parameter in between written with `**`, `!`, `~` or `~=`?**  Up
-   to 3.14.2 such a parameter kept its loaded value, with no error.  The
+   to 3.14.3 such a parameter kept its loaded value, with no error.  The
    cascade now reads those operators as BNG2 does, and refuses an override
    that reaches an expression it cannot evaluate.
 
