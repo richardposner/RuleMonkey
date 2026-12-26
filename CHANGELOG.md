@@ -98,6 +98,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A standalone build refuses ExprTk's own statements instead of running
+  them.** ExprTk, which evaluates rate laws, functions and parameters, has a
+  language of its own that BNGL does not share. A function written `k := 5`
+  set the model's parameter `k` to 5 at every evaluation, `k += 1` made its
+  own rate climb without end, and `1 if(k > 0, 2, 3)` read the `if()` alone.
+  Assignments, `;`, `~` blocks, `[*]` switches, `var`, `null`, the statement
+  form of `if`, shifts, `$f00()` functions and two expressions with no
+  operator between them now stop the load, or `evaluate_expression`, with an
+  error that names the form. BNG2.pl refuses all of these but one: it accepts
+  `~(x)`, logical NOT, and writes it into the XML. In a function RuleMonkey
+  read it as `x`, so `if(~(k==1),2,3)` gave 2 at k = 1 where the answer is 3.
+  It is now refused there, as BNG2's own simulators and NFsim refuse it. In a
+  derived parameter it is read as logical NOT (next entry). The fix comes with
+  the vendored BNGsim expression layer, which moves from lanl/bngsim
+  `3ba0551` to `006ce23` (lanl/bngsim#2449); ExprTk itself does not change.
+  BNGsim already refused these forms under `method="rm"`. No model in the
+  repository uses any of them, and every model gives byte-identical output.
+
 - **`set_param` now reaches a derived parameter written with `**`, `!`, `~`
   or `~=`.** BNG2.pl accepts those operators and writes them unchanged into
   the XML, and RuleMonkey's evaluator refuses or misreads them. The failure

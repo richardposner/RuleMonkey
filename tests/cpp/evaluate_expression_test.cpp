@@ -154,6 +154,15 @@ void test_compile_error_throws(const std::string& xml) {
     threw_unknown = true;
   }
   check(threw_unknown, "evaluate_expression should throw on an unresolved identifier");
+
+  // ExprTk's assignment, which is no BNGL expression.
+  bool threw_assignment = false;
+  try {
+    sim.evaluate_expression("k0 := 5");
+  } catch (const std::runtime_error&) {
+    threw_assignment = true;
+  }
+  check(threw_assignment, "evaluate_expression should throw on an assignment");
   sim.destroy_session();
 }
 

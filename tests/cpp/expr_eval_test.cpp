@@ -22,6 +22,8 @@
 //          epsilon-based
 //        - 3-arg `if(c,a,b)` lazily evaluates only the taken branch
 //        - the `ln` alias is natural log
+//        - ExprTk's own statements (`k := 5`, `a; b`, a `~` block, ...),
+//          which BNGL does not have, are refused and never run
 //
 //   3. The rate-law scanners of issue #183 -- expr::split_product,
 //      expr::negated, expr::whole_call, expr::calls_in,
@@ -38,6 +40,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -283,6 +286,67 @@ void expect_negated(const std::string& expr, const std::string& want) {
             std::to_string(minus));
 }
 
+// ExprTk has statements of its own that BNGL does not: assignments,
+// declarations, blocks.  Compiled, `k := 5` writes 5 into the model's `k` at
+// every evaluation, and `1 if(k > 0, 2, 3)` reads the if() alone.  Each must
+// be refused at compile, with the bound variables unwritten.
+void test_exprtk_statements_refused() {
+  double k = 1.0;
+  double j = 2.0;
+  bngsim::ExprTkEvaluator ev;
+  ev.define_variable("k", &k);
+  ev.define_variable("j", &j);
+
+  // Each form, and what its message must say.
+  const std::vector<std::pair<std::string, std::string>> refused = {
+      {"k := 5", "assignment ':='"},
+      {"k += 1", "assignment '+='"},
+      {"k <=> j", "swap"},
+      {"swap(k, j)", "swap"},
+      {"j; k", "separator ';'"},
+      {"~{j; k}", "block '~'"},
+      {"[*]{case k > 0 : j; case j > 0 : k;}", "multi-switch"},
+      {"var x := 3", "variable declaration"},
+      {"null", "null"},
+      {"if (k > 0) j", "if statement"},
+      {"if (k > 0) j; else k;", "if statement"},
+      {"shl(k, 2)", "shift operator"},
+      {"$f00(k, j, 3)", "special function"},
+      {"1 if(k > 0, 2, 3)", "more than one statement"},
+      {"(k)(j) true", "more than one statement"},
+      // BNGL's `~(x)`, logical NOT, which BNG2.pl writes as it stands.  ExprTk
+      // reads it as a block with the value of x, the opposite.
+      {"if((~(k==1)),2,3)", "block '~'"},
+  };
+  for (const auto& [src, says] : refused) {
+    std::string message;
+    try {
+      ev.evaluate(ev.compile(src));
+    } catch (const std::runtime_error& e) {
+      message = e.what();
+    }
+    std::string failed = "`" + src + "` must be refused naming \"";
+    failed.append(says).append("\", got \"").append(message).append("\"");
+    check(message.find(says) != std::string::npos, failed);
+    check(k == 1.0 && j == 2.0, "`" + src + "` must not write to a variable");
+    k = 1.0;
+    j = 2.0;
+  }
+
+  // Their neighbours that are BNGL, or that ExprTk reads as BNGL would.
+  const std::vector<std::pair<std::string, double>> kept = {
+      {"if(k > 0, j, 3)", 2.0},
+      {"if((k==1),if((j<=2),4,5),6)", 4.0},
+      {"if((k!=1),2,3)", 3.0},
+      {"(k)*(j)", 2.0},
+      {"2 k", 2.0},
+      {"if((((k==1)!=0) and ((j==2)!=0)),7,8)", 7.0},
+      {"max(k, j) - min(k, j)", 1.0},
+  };
+  for (const auto& [src, value] : kept)
+    check(ev.evaluate(ev.compile(src)) == value, "`" + src + "` must still evaluate");
+}
+
 void test_rate_law_scanners() {
   using rulemonkey::expr::calls_in;
   using rulemonkey::expr::negated;
@@ -433,6 +497,7 @@ int main() {
     test_double_equality_exact();
     test_if_lazy_ternary();
     test_builtins_and_variables();
+    test_exprtk_statements_refused();
     test_rate_law_scanners();
     test_respell_bng2_operators();
   } catch (const std::exception& e) {
