@@ -312,6 +312,11 @@ refuse most of these inputs, and hang or quietly fire nothing on the rest:
   `distrib_*` random draw or a syntax error in a `<Parameter value=>`, or a
   dependency cycle among the values. The constructor refuses one, naming
   the parameter, its value and the reason.
+- **An override that reaches a derived parameter with no value**: its
+  `<Parameter expr=>` does not compile, or calls a function that refuses its
+  arguments. `set_param`, `set_params`, `parameter_scan` and `bifurcate`
+  refuse the override, naming the parameter, its expression and the reason,
+  and leave the overrides as they were.
 - **A seed amount that is no molecule count**: NaN, negative, or more than
   2,147,483,647 copies. Each run checks its seed amounts before it starts, so
   an override that makes one negative is refused by the next run. A `Fixed`

@@ -1,0 +1,47 @@
+# Fixture for param_operators_test.  Parameters derived with the operators
+# BNG2.pl accepts and ExprTk does not: `**`, `!`, `~` and `~=`.  BNG2 writes
+# them as they are into <Parameter expr=>, which is what a set_param on k
+# re-derives the others from.  The values the test expects at k = 3 are those
+# BNG2.pl writes for this file with `k 3`.  Nothing depends on u or on D3,
+# which is there because ExprTk reads the number 1D3 as 1*D3.
+#
+# Regenerate: BNG2.pl param_operators_model.bngl (BioNetGen 2.9.6)
+begin model
+begin parameters
+  k     1
+  u     4
+  D3    50
+  sq    k**2
+  nt    3*(!(k > 1))
+  ne    if(k ~= 1, 5, 7)
+  n     ~(k == 1)
+  ok    k^2
+  chain 10*sq
+  neg   -k**2
+  tower 2**k**2
+  bind  !n**2+1
+  both  if(~nt && !(k < 2), 8, 9)
+  mr    mratio(2.5, 0.3, 20*k)
+end parameters
+begin molecule types
+  A()
+  B()
+  C()
+end molecule types
+begin seed species
+  A() 10
+  B() 5*k**2
+end seed species
+begin observables
+  Molecules Atot A()
+  Molecules Btot B()
+  Molecules Ctot C()
+end observables
+begin reaction rules
+  0 -> A() chain
+  0 -> C() 3*k**2
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

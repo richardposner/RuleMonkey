@@ -40,6 +40,20 @@ add_test(
     COMMAND param_expr_gate_test ${_rulemonkey_test_dir}
 )
 
+# A derived parameter written with an operator only BNG2 has (`**`, `!`, `~`,
+# `~=`) follows set_param, set_params and parameter_scan into the rates and
+# seed amounts behind it, and an override that reaches an expression with no
+# value is refused.  Both used to leave the loaded value without a word.
+add_executable(param_operators_test cpp/param_operators_test.cpp)
+target_link_libraries(param_operators_test PRIVATE rulemonkey)
+
+add_test(
+    NAME param_operators_test
+    COMMAND param_operators_test
+        ${_rulemonkey_test_dir}/cpp/param_operators_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/param_operators_scratch.xml
+)
+
 # Seed-species amount API (issue #23): introspection plus pin/release of
 # the initial population, so a driver can walk a dose-response curve on
 # one loaded model instead of re-baking an XML per point.  Covers the two

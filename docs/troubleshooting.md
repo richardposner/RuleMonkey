@@ -427,7 +427,7 @@ engine-side rule.
 
 ### `set_param` had no effect on my run
 
-Three things to verify:
+Four things to verify:
 
 1. **Did you call it before `run()` / `initialize()`?**  Mutators
    throw if a session is active — call `destroy_session()` first.
@@ -442,6 +442,11 @@ Three things to verify:
    dose scan looped over `set_param` ran the same dose at every point
    with no error.  Fixed in 3.7.0 (issue #23): the cascade now follows
    the `expr=` derivations.  Upgrade rather than working around it.
+
+4. **Is a parameter in between written with `**`, `!`, `~` or `~=`?**  Up
+   to 3.14.2 such a parameter kept its loaded value, with no error.  The
+   cascade now reads those operators as BNG2 does, and refuses an override
+   that reaches an expression it cannot evaluate.
 
 `set_param` cascades through derived parameter expressions, iterated to
 fixed point (see `model_semantics.md` § "Parameter overrides"), so
