@@ -892,6 +892,42 @@ add_test(
     COMMAND propensity_drift_test ${_rulemonkey_test_dir}/cpp/propensity_drift_model.xml
 )
 
+# The same rounding inside one rule (issue #226): a local-rate rule's sum of
+# per-molecule terms lost the small ones beside a large one, and never got
+# them back.  Four pools, one for each way the sum is kept, against their
+# closed forms.
+add_executable(local_rate_drift_test cpp/local_rate_drift_test.cpp)
+target_link_libraries(local_rate_drift_test PRIVATE rulemonkey)
+
+add_test(
+    NAME local_rate_drift_test
+    COMMAND local_rate_drift_test ${_rulemonkey_test_dir}/cpp/local_rate_drift_model.xml
+)
+
+# A run of 1e-15 time units or less records its course, not the seed state at
+# every sample (issue #225): the counts at k = 2^60 are those at k = 1.
+add_executable(short_span_test cpp/short_span_test.cpp)
+target_link_libraries(short_span_test PRIVATE rulemonkey)
+
+add_test(
+    NAME short_span_test
+    COMMAND short_span_test ${_rulemonkey_test_dir}/cpp/short_span_model.xml
+)
+
+# A rule's sampling tree that grows in an event that also deletes a molecule
+# keeps every count (issue #244).  The recount audit is what checks it, so
+# this tests nothing in a release build beyond that the model runs.
+add_executable(sampler_growth_test cpp/sampler_growth_test.cpp)
+target_link_libraries(sampler_growth_test PRIVATE rulemonkey)
+
+add_test(
+    NAME sampler_growth_test
+    COMMAND sampler_growth_test ${_rulemonkey_test_dir}/cpp/sampler_growth_model.xml
+)
+set_tests_properties(
+    sampler_growth_test PROPERTIES ENVIRONMENT "RM_RECOUNT_AUDIT_EVERY=1"
+)
+
 # NaN inputs are refused (issues #146, #147).  A table function at a NaN
 # index ran at the table's last value (step) or read one past the end
 # (linear); a NaN parameter was reported as a dependency cycle; BNG2's

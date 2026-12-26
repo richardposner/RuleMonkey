@@ -2820,37 +2820,45 @@ bool nary_shape_supported(const Rule& rule) {
   return true;
 }
 
-// What the recount audit (kRecountAudit, issue #129) keeps while the event
-// loop runs.  Both types are empty, and every call on them nothing, where the
-// audit is compiled out.
-
-// How far rounding can have moved a running sum: each addition, those of the
-// last fresh sum included, is off by at most half a spacing of doubles at the
-// largest value the sum has held, the bound issue #150 puts on
-// total_propensity.  A sum whose large terms have gone is left holding their
-// rounding, so no tolerance relative to the sum allows for it.
-template <bool On> struct RunningSumDrift {
+// How far rounding can have moved a running sum of non-negative terms: each
+// addition, those of the last fresh sum included, is off by at most half a
+// spacing of doubles at the largest value the sum has held, the bound issue
+// #150 puts on total_propensity.  A sum whose large terms have gone is left
+// holding their rounding, in place of the small terms still in it.
+struct RunningSumDrift {
   double high_water = 0;
-  int64_t writes = 0;
-  // `sum` was just added up from `terms` terms, none of them negative.
-  void reset(double sum, std::size_t terms) {
+  int64_t terms = 0;  // added up by the last fresh sum
+  int64_t writes = 0; // since then
+  // `sum` was just added up from `n` terms, none of them negative.
+  void reset(double sum, std::size_t n) {
     high_water = std::fabs(sum);
-    writes = static_cast<int64_t>(terms);
+    terms = static_cast<int64_t>(n);
+    writes = 0;
   }
   void wrote(double sum) {
     high_water = std::max(high_water, std::fabs(sum));
     ++writes;
   }
-  double bound() const {
-    return std::numeric_limits<double>::epsilon() * static_cast<double>(writes) * high_water;
+  // A term was taken out and another put in, leaving `sum`: two writes, of
+  // which the first cannot have passed the high water.
+  void replaced(double sum) {
+    high_water = std::max(high_water, std::fabs(sum));
+    writes += 2;
+  }
+  double bound() const { return rounding(terms + writes); }
+  // The writes alone can have moved `sum` by more than `fraction` of it.  A
+  // fresh sum would mend that.
+  bool stale(double sum, double fraction) const { return rounding(writes) > fraction * sum; }
+
+private:
+  double rounding(int64_t n) const {
+    return std::numeric_limits<double>::epsilon() * static_cast<double>(n) * high_water;
   }
 };
-template <> struct RunningSumDrift<false> {
-  void reset(double /*sum*/, std::size_t /*terms*/) {}
-  void wrote(double /*sum*/) {}
-  // Not static, so that both forms are called alike.
-  double bound() const { return 0; } // NOLINT(readability-convert-member-functions-to-static)
-};
+
+// What the recount audit (kRecountAudit, issue #129) keeps while the event
+// loop runs.  Empty, and every call on it nothing, where the audit is
+// compiled out.
 
 // When to audit besides the end of each run_ssa call: after every Nth event,
 // N from RM_RECOUNT_AUDIT_EVERY as the engine is built; 0 or unset is never.
@@ -2912,6 +2920,9 @@ struct RuleState {
   // FunctionProduct (DOR2): sum of per-mol local_propensity_b over reactant-B
   // matches (S2, B side).  Realized propensity is S1·S2.  0 for other rules.
   double local_propensity_b_total = 0.0;
+  // How many of the terms of each of those two sums are not 0.  At none the
+  // sum is 0, which settle_local_sum need not add up to know.
+  int64_t local_nonzero[2] = {0, 0};
   double embedding_correction_a = 1.0; // overcounting correction for pattern A
   double embedding_correction_b = 1.0; // overcounting correction for pattern B
   // Reactant pattern A / B is counted once per matching complex rather than
@@ -2985,9 +2996,9 @@ struct RuleState {
   // reaction for it and its propensity is held at zero (issue #105).
   bool never_fires = false;
   // Rounding in local_propensity_total / _b_total and in percx_a / percx_b's
-  // rate_sum, by slot, for the recount audit.
-  RunningSumDrift<kRecountAudit> local_drift[2] = {};
-  RunningSumDrift<kRecountAudit> percx_drift[2] = {};
+  // rate_sum, by slot: what settle_local_sum goes by, and the recount audit.
+  RunningSumDrift local_drift[2];
+  RunningSumDrift percx_drift[2];
   // The collapse a single-molecule slot's seed embeddings take: on the
   // reacting components when the seed is in the center (an empty list when
   // it is in it only as a deleted molecule), none when it is pure context.
@@ -4585,7 +4596,8 @@ struct Engine::Impl {
       // terms, each checked where it is evaluated (evaluate_local_rate).  A
       // sum of non-negative terms that reads below zero is rounding left
       // over from adding and removing them: AN, ANx and isingspin_localfcn
-      // reach -1e-19 to -1e-15 where every term is 0.  It is 0.
+      // reach -1e-19 to -1e-15 where every term is 0.  It is 0, and
+      // settle_local_sum adds such a sum up afresh before it gets here.
       bool const running_sum =
           rs.has_local_rates || rule.rate_law.type == RateLawType::FunctionProduct;
       if (running_sum && new_value < 0) {
@@ -6157,7 +6169,7 @@ struct Engine::Impl {
   }
 
   // Write one slot count, keeping that slot's Fenwick sampler in step.
-  void nary_set_count(NaryState& ns, int slot, int mid, int new_count) const {
+  static void nary_set_count(NaryState& ns, int slot, int mid, int new_count) {
     int const old_count = ns.counts[slot][mid];
     if (new_count == old_count)
       return;
@@ -6165,16 +6177,14 @@ struct Engine::Impl {
     if (ns.use_fenwick[slot] == 0)
       return;
     // Growing the tree in place would leave new ancestor nodes at zero,
-    // silently truncating prefix sums — rebuild, as the a/b path does.
+    // silently truncating prefix sums — rebuild from the counts, as the a/b
+    // path does.
     if (mid >= ns.fenwick[slot].n) {
       int const new_n = std::max(mid + 1, ns.fenwick[slot].n * 2);
       ns.fenwick[slot].init(new_n);
-      for (int const m : pool.molecules_of_type(ns.slot_type_index[slot])) {
-        if (m < 0 || m >= pool.molecule_count() || !pool.molecule(m).active)
-          continue;
-        if (ns.count_for(slot, m) > 0)
-          ns.fenwick[slot].update(m, ns.count_for(slot, m));
-      }
+      for (int m = 0; m < static_cast<int>(ns.counts[slot].size()); ++m)
+        if (ns.counts[slot][m] > 0)
+          ns.fenwick[slot].update(m, ns.counts[slot][m]);
       return;
     }
     ns.fenwick[slot].update(mid, new_count - old_count);
@@ -6183,7 +6193,7 @@ struct Engine::Impl {
   // Re-derive every context slot's indicator at one molecule and fold the
   // change into the subset totals.  Used for the molecules a representative
   // change moved, which are not otherwise part of the event at all.
-  void nary_refold_context(NaryState& ns, int mid) const {
+  static void nary_refold_context(NaryState& ns, int mid) {
     if (mid < 0)
       return;
     for (int slot = 0; slot < ns.n_slots; ++slot)
@@ -7148,6 +7158,7 @@ struct Engine::Impl {
       percx_rebuild(rule_idx, 0);
     if (rs.per_complex_b)
       percx_rebuild(rule_idx, 1);
+    rs.local_nonzero[0] = rs.local_nonzero[1] = 0;
     double new_propensity;
     if (rule.rate_law.type == RateLawType::FunctionProduct) {
       // FunctionProduct (DOR2): propensity = S1·S2 where S1 = Σ_a w_a·f1(a)
@@ -7173,6 +7184,7 @@ struct Engine::Impl {
           ax.local_propensity = 0;
         }
         rs.local_propensity_total += ax.local_propensity;
+        rs.local_nonzero[0] += static_cast<int64_t>(ax.local_propensity != 0);
       }
       if (seed_b >= 0 && seed_b < static_cast<int>(rule.reactant_pattern.molecules.size())) {
         auto& pm_b_loc = rule.reactant_pattern.molecules[seed_b];
@@ -7191,6 +7203,7 @@ struct Engine::Impl {
             ax.local_propensity_b = 0;
           }
           rs.local_propensity_b_total += ax.local_propensity_b;
+          rs.local_nonzero[1] += static_cast<int64_t>(ax.local_propensity_b != 0);
         }
       }
       {
@@ -7221,6 +7234,7 @@ struct Engine::Impl {
           ax.local_propensity = 0;
         }
         rs.local_propensity_total += ax.local_propensity;
+        rs.local_nonzero[0] += static_cast<int64_t>(ax.local_propensity != 0);
       }
       if (rs.per_complex_a) {
         percx_resum_rates(rule_idx, 0);
@@ -9480,8 +9494,6 @@ struct Engine::Impl {
     int const ri = rr.ri;
     auto& rule = rr.rule;
     auto& rs = rr.rs;
-    int const seed_b = rr.seed_b;
-    auto& pm_a = rr.pm_a;
     auto& old = rs.mol_data[mid];
 
     if constexpr (kIncrUpdateProfile) {
@@ -9510,11 +9522,11 @@ struct Engine::Impl {
       rs.ab_both_total -= oldx.ab_both;
       if (rs.has_local_rates) {
         rs.local_propensity_total -= oldx.local_propensity;
-        rs.local_drift[0].wrote(rs.local_propensity_total);
+        rs.local_nonzero[0] -= static_cast<int64_t>(oldx.local_propensity != 0);
       }
       if (rule.rate_law.type == RateLawType::FunctionProduct) {
         rs.local_propensity_b_total -= oldx.local_propensity_b;
-        rs.local_drift[1].wrote(rs.local_propensity_b_total);
+        rs.local_nonzero[1] -= static_cast<int64_t>(oldx.local_propensity_b != 0);
       }
     }
 
@@ -9541,11 +9553,13 @@ struct Engine::Impl {
       rs.ab_both_total += ndx.ab_both;
       if (rs.has_local_rates) {
         rs.local_propensity_total += ndx.local_propensity;
-        rs.local_drift[0].wrote(rs.local_propensity_total);
+        rs.local_nonzero[0] += static_cast<int64_t>(ndx.local_propensity != 0);
+        rs.local_drift[0].replaced(rs.local_propensity_total);
       }
       if (rule.rate_law.type == RateLawType::FunctionProduct) {
         rs.local_propensity_b_total += ndx.local_propensity_b;
-        rs.local_drift[1].wrote(rs.local_propensity_b_total);
+        rs.local_nonzero[1] += static_cast<int64_t>(ndx.local_propensity_b != 0);
+        rs.local_drift[1].replaced(rs.local_propensity_b_total);
       }
     }
 
@@ -9563,20 +9577,20 @@ struct Engine::Impl {
     // so prior weights stop contributing to prefix sums at indices past
     // the old size — `find()` then descends through zero-valued nodes
     // and returns out-of-range positions.  Rebuild the tree from
-    // rs.mol_data on growth instead.  Amortized cost is O(N log N) per
-    // doubling — i.e. O(log N) per insertion.
+    // rs.mol_data on growth instead: from every row and not from the live
+    // molecules, since one this event deleted may still have its row, and
+    // is taken out of the tree when its turn comes (issue #244).
+    // Amortized cost is O(N log N) per doubling — i.e. O(log N) per
+    // insertion.
     if (rs.use_fenwick_a && nd.count_a != old.count_a) {
       if constexpr (kIncrUpdateProfile)
         incr_profile_.fenwick_a_updates++;
       if (mid >= rs.fenwick_a.n) {
         int const new_n = std::max(mid + 1, rs.fenwick_a.n * 2);
         rs.fenwick_a.init(new_n);
-        for (int const m : pool.molecules_of_type(pm_a.type_index)) {
-          if (m < 0 || m >= pool.molecule_count() || !pool.molecule(m).active)
-            continue;
-          if (m < static_cast<int>(rs.mol_data.size()) && rs.mol_data[m].count_a > 0)
+        for (int m = 0; m < static_cast<int>(rs.mol_data.size()); ++m)
+          if (rs.mol_data[m].count_a > 0)
             rs.fenwick_a.update(m, rs.mol_data[m].count_a);
-        }
       }
       rs.fenwick_a.update(mid, nd.count_a - old.count_a);
     }
@@ -9586,15 +9600,9 @@ struct Engine::Impl {
       if (mid >= rs.fenwick_b.n) {
         int const new_n = std::max(mid + 1, rs.fenwick_b.n * 2);
         rs.fenwick_b.init(new_n);
-        if (seed_b >= 0 && seed_b < static_cast<int>(rule.reactant_pattern.molecules.size())) {
-          auto& pm_b_local = rule.reactant_pattern.molecules[seed_b];
-          for (int const m : pool.molecules_of_type(pm_b_local.type_index)) {
-            if (m < 0 || m >= pool.molecule_count() || !pool.molecule(m).active)
-              continue;
-            if (m < static_cast<int>(rs.mol_data.size()) && rs.mol_data[m].count_b > 0)
-              rs.fenwick_b.update(m, rs.mol_data[m].count_b);
-          }
-        }
+        for (int m = 0; m < static_cast<int>(rs.mol_data.size()); ++m)
+          if (rs.mol_data[m].count_b > 0)
+            rs.fenwick_b.update(m, rs.mol_data[m].count_b);
       }
       rs.fenwick_b.update(mid, nd.count_b - old.count_b);
     }
@@ -9635,6 +9643,43 @@ struct Engine::Impl {
         incr_profile_.store_ns += iup_dns(incr_mid_mark_, now);
       }
     }
+  }
+
+  // A local-rate rule's summed rate over its slot `slot` (0 = A, 1 = B), added
+  // up afresh if rounding may have moved it by more than
+  // kPropensityDriftTolerance of itself (issue #226).  A term that is large
+  // beside the others rounds them away while it is in the sum, and leaves
+  // its own rounding there when it goes.  Nothing else mends that:
+  // recompute_total_propensity adds up the propensities these sums give.
+  double settle_local_sum(const Rule& rule, RuleState& rs, int slot) const {
+    bool const b = slot != 0;
+    if (b ? rs.per_complex_b : rs.per_complex_a) {
+      PerCxTally& t = tally_of(rs, slot);
+      if (rs.percx_drift[slot].stale(t.rate_sum, kPropensityDriftTolerance)) {
+        t.rate_sum = 0.0;
+        for (int const cx : t.list)
+          t.rate_sum += t.entries.at(cx).rep_rate;
+        rs.percx_drift[slot].reset(t.rate_sum, t.list.size());
+      }
+      return t.rate_sum;
+    }
+    double& sum = b ? rs.local_propensity_b_total : rs.local_propensity_total;
+    if (rs.local_drift[slot].stale(sum, kPropensityDriftTolerance)) {
+      sum = 0.0;
+      // A rule's rate can fall to 0 at every match again and again: 12,000
+      // times in the 58,000 events of AN.
+      if (rs.local_nonzero[slot] == 0) {
+        rs.local_drift[slot].reset(sum, 0);
+        return sum;
+      }
+      int const seed = b ? rs.seed_pat_b : rs.seed_pat_a;
+      const auto& mols = pool.molecules_of_type(rule.reactant_pattern.molecules[seed].type_index);
+      for (int const mid : mols)
+        if (mid < static_cast<int>(rs.mol_aux.size()))
+          sum += b ? rs.mol_aux[mid].local_propensity_b : rs.mol_aux[mid].local_propensity;
+      rs.local_drift[slot].reset(sum, mols.size());
+    }
+    return sum;
   }
 
   // --- Incremental update after reaction firing ---
@@ -10228,15 +10273,11 @@ struct Engine::Impl {
         incr_profile_.propensity_recomputes++;
       double new_propensity;
       if (rule.rate_law.type == RateLawType::FunctionProduct) {
-        {
-          double const s1 = rs.per_complex_a ? rs.percx_a.rate_sum : rs.local_propensity_total;
-          double const s2 = rs.per_complex_b ? rs.percx_b.rate_sum : rs.local_propensity_b_total;
-          new_propensity = s1 * s2 * dor_symmetry(rule);
-        }
+        double const s1 = settle_local_sum(rule, rs, 0);
+        double const s2 = settle_local_sum(rule, rs, 1);
+        new_propensity = s1 * s2 * dor_symmetry(rule);
       } else if (rs.has_local_rates) {
-        new_propensity = rs.local_propensity_total * dor_symmetry(rule);
-        if (rs.per_complex_a)
-          new_propensity = rs.percx_a.rate_sum * dor_symmetry(rule);
+        new_propensity = settle_local_sum(rule, rs, 0) * dor_symmetry(rule);
       } else {
         double const rate = evaluate_rate(rule);
         new_propensity = compute_propensity(rs, rule, rate, percx_a(ri), percx_b(ri));
@@ -12551,6 +12592,7 @@ struct Engine::Impl {
 
     double a = 0, b = 0, a_only = 0, b_only = 0, ab_both = 0, self_pair = 0;
     double local_a = 0, local_b = 0;
+    int64_t nonzero_a = 0, nonzero_b = 0;
     int const n_mols = std::max(pool.molecule_count(), static_cast<int>(rs.mol_data.size()));
     for (int mid = 0; mid < n_mols; ++mid) {
       PerMolRuleData nd;
@@ -12587,11 +12629,13 @@ struct Engine::Impl {
         close("local_rate", x.local_rate, ndx.local_rate);
         close("local_propensity", x.local_propensity, ndx.local_propensity);
         local_a += ndx.local_propensity;
+        nonzero_a += static_cast<int64_t>(x.local_propensity != 0);
       }
       if (priced_b) {
         close("local_rate_b", x.local_rate_b, ndx.local_rate_b);
         close("local_propensity_b", x.local_propensity_b, ndx.local_propensity_b);
         local_b += ndx.local_propensity_b;
+        nonzero_b += static_cast<int64_t>(x.local_propensity_b != 0);
       }
     }
 
@@ -12611,12 +12655,18 @@ struct Engine::Impl {
       exact("b_only_total", rs.b_only_total, b_only);
       exact("ab_both_total", rs.ab_both_total, ab_both);
     }
-    if (priced_a)
+    if (priced_a) {
       close("local_propensity_total", rs.local_propensity_total, local_a,
             rs.local_drift[0].bound());
-    if (priced_b)
+      exact("local_nonzero of reactant 1", static_cast<double>(rs.local_nonzero[0]),
+            static_cast<double>(nonzero_a));
+    }
+    if (priced_b) {
       close("local_propensity_b_total", rs.local_propensity_b_total, local_b,
             rs.local_drift[1].bound());
+      exact("local_nonzero of reactant 2", static_cast<double>(rs.local_nonzero[1]),
+            static_cast<double>(nonzero_b));
+    }
     if (rs.use_fenwick_a)
       exact("sampler total of reactant 1", rs.fenwick_a.sum(), a);
     if (rs.use_fenwick_b)
@@ -13628,13 +13678,15 @@ struct Engine::Impl {
     // a t_end of 1e6 has FP grid spacing ≈ 1.16e-10 between adjacent
     // doubles, so 1e-15 is below the resolution of `current_time` and
     // a sample exactly at t_end could miss its bucket.  Use a relative
-    // tolerance (max(1e-15, 1e-12 * span)) so the check tracks the
-    // representable spacing of the time grid at any scale.  The grid is
-    // the elapsed clock's, so the span is the call's, not |t_end|: from
-    // t_start = 1e13, 1e-12 * |t_end| is 10 time units, and a sample at
-    // t_start + 2 recorded the seed state (issue #110).  Computed once
-    // outside the SSA loop because t_end doesn't change mid-run.
-    const double t_eps = std::max(1e-15, 1e-12 * std::fabs(t_end_el));
+    // tolerance (1e-12 * span) so the check tracks the representable
+    // spacing of the time grid at any scale.  It has no absolute floor: one
+    // of 1e-15 put every sample of a run that short at the seed state
+    // (issue #225).  The grid is the elapsed clock's, so the span is the
+    // call's, not |t_end|: from t_start = 1e13, 1e-12 * |t_end| is 10 time
+    // units, and a sample at t_start + 2 recorded the seed state (issue
+    // #110).  Computed once outside the SSA loop because t_end doesn't
+    // change mid-run.
+    const double t_eps = 1e-12 * std::fabs(t_end_el);
 
     auto wall_t0 = std::chrono::steady_clock::now();
 

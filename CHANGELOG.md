@@ -98,6 +98,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A local-rate rule no longer stalls once a much faster molecule has fired
+  (issue #226).** RuleMonkey keeps such a rule's propensity as a running sum
+  with one term per molecule. A term some 1e16 times larger than the others
+  rounded them away, and when it left the sum stayed at 0 or at a rounding
+  leftover, so the rule never fired again or fired at a wrong rate, with no
+  warning. On the issue's model A1 stayed at 1 for an expected 64.2. The sum
+  is now added up afresh whenever rounding could have moved it by more than
+  1e-10 of itself. The same goes for the second reactant's sum in a
+  `f(x)*g(y)` rate law and for rules priced per complex, which were wrong
+  too. Every model of the test suites with such a rule gives byte-identical
+  output.
+
+- **A run of 1e-15 time units or less no longer reads the seed state at every
+  sample (issue #225).** A sample is taken once the clock is within a
+  tolerance of it, and the tolerance was never less than 1e-15, so in a run
+  that short every sample was taken before the first event. It is now 1e-12
+  of the call's span at any scale. Longer runs are unchanged from a span of
+  1e-3 up; between 1e-15 and 1e-3 the tolerance shrinks from 1e-15 to 1e-12
+  of the span.
+
+- **A rule's sampler no longer loses a molecule when it grows in an event
+  that also deletes one (issue #244).** A rule over more than 300 molecules
+  draws them with a tree of counts. When an event both deleted a molecule and
+  added one past the end of the tree, the rebuilt tree could hold one count
+  too few, and the next molecule in the deleted one's slot was never drawn.
+  The rule's total rate was right throughout. Rules of three or more
+  reactants had the same fault.
+
 - **A session that goes on after a molecule-limit stop no longer uses rule
   counts from before the stop (issue #243).** The run stopped before the
   event that passed the limit had been counted in the rules, so the next

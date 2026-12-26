@@ -258,9 +258,10 @@ The runtime severity model is two-level:
     evaluated (`checked_rate` in `cpp/rulemonkey/engine.cpp`), so a local
     function is refused at the molecule where it goes negative. A local
     rate's propensity is a running sum of those checked per-molecule
-    terms; where every term is 0 the sum can round a little below zero
-    (-1e-19 to -1e-15 on `AN`, `ANx` and `isingspin_localfcn`), and that
-    is read as 0. A model that sets off the refusal is mis-authored for
+    terms. It is added up afresh whenever rounding could have moved it by
+    more than 1e-10 of itself (issue #226), so one that rounds below zero
+    where every term is 0 (-1e-19 to -1e-15 on `AN`, `ANx` and
+    `isingspin_localfcn`) reads 0. A model that sets off the refusal is mis-authored for
     SSA: a single reaction whose rate flips sign with state is really two
     reactions (one for each direction), each guarded by
     `if(expr > 0, expr, 0)` (or the symmetric form for the other
