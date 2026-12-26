@@ -372,8 +372,8 @@ std::vector<UnsupportedFeature> scan_unsupported(const XmlNode& model_node);
 //
 // Throws std::runtime_error if `ev.compile()` rejects `s` (genuine
 // syntax error / unknown identifier).  load_model refuses a parameter
-// value that does; the set_param cascade, which reads `expr`, wraps the
-// call in try/catch.
+// value that does, and the set_param cascade an override that reaches one
+// (Impl::cascade_overrides).
 int compile_cached(const std::string& s, bngsim::ExprTkEvaluator& ev,
                    std::unordered_map<std::string, int>& id_cache) {
   auto it = id_cache.find(s);
@@ -5251,8 +5251,11 @@ struct RuleMonkeySimulator::Impl {
   // reassigned after build_param_evaluator() runs — sync_parameters
   // mutates values in place for exactly this reason.  `param_eval_ids_`
   // memoizes compiled-expression ids keyed by the raw expression string.
+  // `param_expr_ids_` does the same for the `<Parameter expr=>` texts, which
+  // are compiled as respelled (resolve_param_expr).
   bngsim::ExprTkEvaluator param_eval_;
   std::unordered_map<std::string, int> param_eval_ids_;
+  std::unordered_map<std::string, int> param_expr_ids_;
 
   // Bind every model parameter into `param_eval_` by address.  Idempotent:
   // re-initialize replaces `model`, so the evaluator is rebuilt from
@@ -5260,15 +5263,41 @@ struct RuleMonkeySimulator::Impl {
   void build_param_evaluator() {
     param_eval_ = bngsim::ExprTkEvaluator{};
     param_eval_ids_.clear();
+    param_expr_ids_.clear();
     for (auto& name : model.parameter_names_ordered)
       param_eval_.define_variable(name, &model.parameters[name]);
+  }
+
+  // The value of a `<Parameter expr=>` text at the current parameters.  BNG2
+  // writes its own operators there (`k**2`, `~(k==1)`), which ExprTk refuses
+  // or misreads, so the text is compiled with them respelled.  Throws where
+  // it does not compile or has no value.
+  double resolve_param_expr(const std::string& text) {
+    auto it = param_expr_ids_.find(text);
+    if (it == param_expr_ids_.end()) {
+      int const id =
+          compile_cached(expr::respell_bng2_operators(text), param_eval_, param_eval_ids_);
+      it = param_expr_ids_.emplace(text, id).first;
+    }
+    return param_eval_.evaluate(it->second);
+  }
+
+  // Whether `text` reads a parameter that the overrides have moved off its
+  // loaded value.
+  bool reads_moved_parameter(const std::string& text) const {
+    auto const names = expr::collect_variables(text);
+    return std::any_of(names.begin(), names.end(), [this](const std::string& name) {
+      auto const it = model.parameters.find(name);
+      return it != model.parameters.end() &&
+             !same_parameter_value(it->second, base_parameters.at(name));
+    });
   }
 
   // Symbolic-cascade baseline: what each parameter's `<Parameter expr=>`
   // resolves to with NO overrides in force, computed against the loaded
   // `value` numbers.  Memoized on first use — it depends only on the
-  // parsed model.  A parameter whose expr fails to compile gets no entry
-  // and is skipped by the cascade below.
+  // parsed model.  A parameter whose expr does not compile, or has no value
+  // at the loaded parameters, gets no entry (see cascade_overrides).
   //
   // This is the gate that lets sync_parameters re-derive from `expr`
   // without perturbing anything an override does not actually touch: a
@@ -5288,9 +5317,11 @@ struct RuleMonkeySimulator::Impl {
     symbolic_base_ready_ = true;
     for (const auto& [name, expr] : model.parameter_expr_attrs) {
       try {
-        symbolic_base_[name] = resolve_cached(expr, param_eval_, param_eval_ids_);
-      } catch (...) { // NOLINT(bugprone-empty-catch)
-        // Unparseable expr — leave the parameter on its `value` source.
+        symbolic_base_[name] = resolve_param_expr(expr);
+      } catch (const std::exception&) { // NOLINT(bugprone-empty-catch)
+        // No baseline.  The loaded `value` stands until an override moves
+        // something the expr reads, and the cascade tries the expr again
+        // then and refuses the override if it still has no value.
       }
     }
   }
@@ -5315,41 +5346,56 @@ struct RuleMonkeySimulator::Impl {
       if (bit != base_parameters.end())
         val = bit->second;
     }
-    // Snapshot the expr-resolved baseline while the map still holds base
-    // values (see build_symbolic_baseline).  Only needed once there is
-    // something to cascade.
-    if (!param_overrides.empty())
+    if (!param_overrides.empty()) {
+      // Snapshot the expr-resolved baseline while the map still holds base
+      // values (see build_symbolic_baseline).
       build_symbolic_baseline();
-
-    for (auto& [name, val] : param_overrides) {
-      auto it = model.parameters.find(name);
-      if (it != model.parameters.end())
-        it->second = val;
+      for (auto& [name, val] : param_overrides) {
+        auto it = model.parameters.find(name);
+        if (it != model.parameters.end())
+          it->second = val;
+      }
+      cascade_overrides();
     }
 
-    // Re-cascade in declaration order: a parameter not directly
-    // overridden re-resolves its parsed expression against the
-    // current (overridden) map.  Overridden parameters keep their
-    // override regardless of expression.
-    //
-    // Two sources are in play per parameter.  `<Parameter expr=>` is the
-    // symbolic derivation and is the only one that can propagate an
-    // override; `<Parameter value=>` is BNG2's already-collapsed number,
-    // which re-resolves to itself and therefore cannot.  Prefer `expr`,
-    // but only where it moves the parameter off its symbolic baseline —
-    // i.e. where the override genuinely reaches it.  Everything else
-    // keeps the loaded `value` byte for byte, so a model simulated with
-    // an override on parameter X is numerically identical to the
-    // un-overridden model everywhere X does not reach (issue #23).
-    //
-    // Iterate to fixed point so a chain `C = 2*B; B = 2*A; A = ...`
-    // declared in NON-dependency order still settles after a
-    // set_param("A", x), as load_model's dependency-ordered resolution
-    // does at parse time.  BNG2 emits parameters in dependency order so a
-    // single pass settles in practice, but hand-crafted XML or a
-    // future emitter shouldn't silently produce a stale derived
-    // value.  Cap at param_count + 4 to bound the work and bail on
-    // dependency cycles (which can't resolve regardless).
+    // Throws, leaving the parameters as resolved; set_param and the scan
+    // chain then restore the overrides and sync again.
+    refuse_nan_parameters(model, param_overrides);
+    sync_initial_amounts();
+  }
+
+  // Re-cascade in declaration order: a parameter not directly
+  // overridden re-resolves its parsed expression against the
+  // current (overridden) map.  Overridden parameters keep their
+  // override regardless of expression.
+  //
+  // Two sources are in play per parameter.  `<Parameter expr=>` is the
+  // symbolic derivation and is the only one that can propagate an
+  // override; `<Parameter value=>` is BNG2's already-collapsed number,
+  // which re-resolves to itself and therefore cannot.  Prefer `expr`,
+  // but only where it moves the parameter off its symbolic baseline —
+  // i.e. where the override genuinely reaches it.  Everything else
+  // keeps the loaded `value` byte for byte, so a model simulated with
+  // an override on parameter X is numerically identical to the
+  // un-overridden model everywhere X does not reach (issue #23).
+  //
+  // Throws where an override reaches a parameter whose expression has no
+  // value: it does not compile, or a function it calls refuses its
+  // arguments (mratio).  Such a parameter used to keep the value it was
+  // loaded with, without a word.
+  //
+  // Iterate to fixed point so a chain `C = 2*B; B = 2*A; A = ...`
+  // declared in NON-dependency order still settles after a
+  // set_param("A", x), as load_model's dependency-ordered resolution
+  // does at parse time.  BNG2 emits parameters in dependency order so a
+  // single pass settles in practice, but hand-crafted XML or a
+  // future emitter shouldn't silently produce a stale derived
+  // value.  Cap at param_count + 4 to bound the work and bail on
+  // dependency cycles (which can't resolve regardless).
+  void cascade_overrides() {
+    // Why each parameter that has no value has none, as of its last pass: a
+    // pass can meet a parameter before those it reads have settled.
+    std::unordered_map<std::string, std::string> failures;
     const int max_passes = static_cast<int>(model.parameter_names_ordered.size()) + 4;
     bool hit_cap = false;
     for (int pass = 0; pass < max_passes; ++pass) {
@@ -5359,26 +5405,28 @@ struct RuleMonkeySimulator::Impl {
           continue;
         try {
           double resolved = 0.0;
-          auto sit = symbolic_base_.find(name);
-          if (sit != symbolic_base_.end()) {
-            const double from_expr =
-                resolve_cached(model.parameter_expr_attrs.at(name), param_eval_, param_eval_ids_);
+          auto const eit = model.parameter_expr_attrs.find(name);
+          auto const sit = symbolic_base_.find(name);
+          bool const has_baseline = sit != symbolic_base_.end();
+          if (has_baseline ||
+              (eit != model.parameter_expr_attrs.end() && reads_moved_parameter(eit->second))) {
+            const double from_expr = resolve_param_expr(eit->second);
             // Unmoved from baseline => no override reaches this
             // parameter => keep the loaded `value`, not the expr
             // re-rounding of it.
-            resolved = (from_expr == sit->second) ? base_parameters.at(name) : from_expr;
+            resolved =
+                has_baseline && from_expr == sit->second ? base_parameters.at(name) : from_expr;
           } else {
-            auto eit = model.parameter_value_attrs.find(name);
-            if (eit == model.parameter_value_attrs.end())
-              continue;
-            resolved = resolve_cached(eit->second, param_eval_, param_eval_ids_);
+            resolved =
+                resolve_cached(model.parameter_value_attrs.at(name), param_eval_, param_eval_ids_);
           }
+          failures.erase(name);
           if (!same_parameter_value(resolved, model.parameters[name])) {
             model.parameters[name] = resolved;
             changed = true;
           }
-        } catch (...) { // NOLINT(bugprone-empty-catch)
-          // resolution failure leaves the prior value in place
+        } catch (const std::exception& e) {
+          failures[name] = e.what();
         }
       }
       if (!changed) {
@@ -5395,11 +5443,33 @@ struct RuleMonkeySimulator::Impl {
                    "Stale parameter values may be used.\n",
                    max_passes, model.parameter_names_ordered.size());
     }
+    refuse_unresolved_parameter(failures);
+  }
 
-    // Throws, leaving the parameters as resolved; set_param and the scan
-    // chain then restore the overrides and sync again.
-    refuse_nan_parameters(model, param_overrides);
-    sync_initial_amounts();
+  // Refuse the overrides if one of them reaches a parameter in `failures`,
+  // naming the first in declaration order.  One that reads nothing that has
+  // moved keeps its loaded value, which is right: BNG2's `value="Inf"`,
+  // which ExprTk does not read, is one.
+  void
+  refuse_unresolved_parameter(const std::unordered_map<std::string, std::string>& failures) const {
+    for (const auto& name : model.parameter_names_ordered) {
+      auto const fit = failures.find(name);
+      if (fit == failures.end())
+        continue;
+      auto const eit = model.parameter_expr_attrs.find(name);
+      const std::string& source = eit != model.parameter_expr_attrs.end()
+                                      ? eit->second
+                                      : model.parameter_value_attrs.at(name);
+      if (!reads_moved_parameter(source))
+        continue;
+      std::string msg = "parameter '";
+      msg += name;
+      msg += "' (";
+      msg += source;
+      msg += ") depends on an overridden parameter and cannot be evaluated: ";
+      msg += fit->second;
+      throw std::runtime_error(msg);
+    }
   }
 
   // Re-resolve every seed-species amount against the current parameter

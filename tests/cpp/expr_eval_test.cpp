@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -363,6 +364,65 @@ void test_rate_law_scanners() {
         "rename_call_args swaps simultaneously and matches whole names");
 }
 
+// respell_bng2_operators: BNG2's operators in a <Parameter expr=>, with BNG2's
+// binding (Perl2/Expression.pm).  Beside each text, the value BNG2.pl 2.9.6
+// gives it at a = 2, b = 3, z = 0, where it takes the text.
+void test_respell_bng2_operators() {
+  using rulemonkey::expr::respell_bng2_operators;
+  struct Case {
+    const char* text;
+    const char* want;
+  };
+  for (const Case& c : std::vector<Case>{
+           {"a**b", "a^b"},                      // 8
+           {"(a**b)**a", "(a^b)^a"},             // 64
+           {"a**b**a", "(a^b)^a"},               // 64
+           {"a^b**a", "(a^b)^a"},                // 64
+           {"a**b^a", "(a^b)^a"},                // 64
+           {"-a**2", "(-a)^2"},                  // 4
+           {"a**-1", "a^-1"},                    // 0.5
+           {"!z", "if(z,0,1)"},                  // 1
+           {"~ z", "if(z,0,1)"},                 // 1
+           {"!z**2+1", "if(z,0,1)^2+1"},         // 2
+           {"3*(!(a>1))", "3*(if((a>1),0,1))"},  // 0
+           {"!abs(z)", "if(abs(z),0,1)"},        // 1
+           {"if((a~=1),5,7)", "if((a!=1),5,7)"}, // 5
+           {"((~z)!=0) and (!(a>b)!=0)",         // 1
+            "((if(z,0,1))!=0) and (if((a>b),0,1)!=0)"},
+           {"_pi()*a**2", "_pi()*a^2"},        // 12.566371
+           {"-2^b", "(-2)^b"},                 // -8, as BNG2 2.9.3 writes (-2)^b
+           {"1e3*(-2.5^a)", "1e3*((-2.5)^a)"}, // 6250, likewise
+           // Nothing of BNG2's to respell: as they are, white space too.
+           {" a != b ", " a != b "},
+           {"(a^b)^a", "(a^b)^a"},
+           {"a^b^a", "a^b^a"},
+           {"-a^2", "-a^2"},
+           {"3-2^a", "3-2^a"},
+           {"2^-1", "2^-1"},
+           {"(a>=b) or (a<=b)", "(a>=b) or (a<=b)"},
+           {"1.5E-3*a", "1.5E-3*a"},
+           // Not BNG2's grammar, and nothing of BNG2's in it.
+           {"2a", "2a"},
+           {"a%b", "a%b"},
+           {"a*(b", "a*(b"},
+           {"", ""},
+       })
+    check(respell_bng2_operators(c.text) == c.want,
+          std::string("respell_bng2_operators(\"") + c.text + "\") is \"" +
+              respell_bng2_operators(c.text) + "\", want \"" + c.want + "\"");
+
+  for (const char* text : {"a**", "**a", "2a**2", "~", "!(a", "a!b", "~a%2", "f(a,)**2", "a b**2",
+                           "1D3", "a+1.5d-3*b", "2f5", "1G+2"}) {
+    bool refused = false;
+    try {
+      respell_bng2_operators(text);
+    } catch (const std::runtime_error&) {
+      refused = true;
+    }
+    check(refused, std::string("respell_bng2_operators refuses \"") + text + "\"");
+  }
+}
+
 } // namespace
 
 int main() {
@@ -374,6 +434,7 @@ int main() {
     test_if_lazy_ternary();
     test_builtins_and_variables();
     test_rate_law_scanners();
+    test_respell_bng2_operators();
   } catch (const std::exception& e) {
     std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
     return 2;
@@ -385,7 +446,7 @@ int main() {
   }
   std::fprintf(stderr,
                "OK: expr layer (collect_variables, strip_slot_call_args, reads_clock, "
-               "unary -, ^ assoc, bit-exact ==, lazy if, builtins, var binding, rate-law scanners) "
-               "all pass\n");
+               "unary -, ^ assoc, bit-exact ==, lazy if, builtins, var binding, rate-law scanners, "
+               "BNG2 operators) all pass\n");
   return 0;
 }

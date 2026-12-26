@@ -544,6 +544,43 @@ The runtime severity model is two-level:
   overridable even though BNG2 emitted its `value` as a literal. That
   was not true before 3.7.0 — see the issue #23 entry in the changelog.
 
+- **The cascade reads `expr` as BNG2 writes it.** BNG2.pl accepts
+  operators that ExprTk, which evaluates RuleMonkey's expressions, refuses
+  or misreads, and copies them into `expr`. The cascade respells them
+  first, with BNG2's meaning and binding:
+
+  | In `expr` | Meaning | Read as |
+  |---|---|---|
+  | `a**b` | power | `a^b` |
+  | `a~=b` | not equal | `a!=b` |
+  | `!a`, `~a` | 1 where `a` is 0, and 0 elsewhere | `if(a,0,1)` |
+  | `-2^k` | how BNG2 2.9.3 writes `(-2)^k` | `(-2)^k` |
+
+  As in BNG2, `!a**2` is `(!a)**2`, `-a**2` is `(-a)**2`, and
+  `a**b**c` is `(a**b)**c`. BNG2 writes those parentheses itself.
+
+- **An override that reaches a parameter with no value is refused.** If an
+  override changes a parameter that `expr` reads, and `expr` cannot be
+  evaluated, the call throws and leaves the overrides as they were. The
+  message names the parameter, its expression and the reason:
+
+  ```
+  parameter 'kt' (k*foo) depends on an overridden parameter and cannot be evaluated: …
+  ```
+
+  That covers a text ExprTk does not compile, a number with an exponent
+  marker other than `e` or `E` (BNG2 takes `1D3`), and an `mratio` call at
+  arguments it cannot work out. It holds for `set_param`, `set_params`,
+  `parameter_scan` and `bifurcate`. A model with such a parameter still
+  loads, on its `value`, and takes overrides that do not reach it. To move
+  what the parameter depends on, override the parameter as well, first or in
+  the same `set_params` call. Before, it kept its loaded value without a
+  word.
+- **Only `expr` is respelled.** In a function, an energy pattern or a
+  `value` attribute, `**`, `!` and `~=` are refused with ExprTk's message.
+  BNG2.pl's own ODE solver and NFsim refuse them in a function too. Write
+  `^`, `if(x,0,1)` and `!=` there.
+
 - **A `value` that cannot be resolved is refused at load**: an undefined
   symbol, a `distrib_*` random draw or a syntax error (`parameter 'kt'
   (1e-6*foo) cannot be evaluated: … Undefined symbol: 'foo'`), and a

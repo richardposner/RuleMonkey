@@ -98,6 +98,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`set_param` now reaches a derived parameter written with `**`, `!`, `~`
+  or `~=`.** BNG2.pl accepts those operators and writes them unchanged into
+  the XML, and RuleMonkey's evaluator refuses or misreads them. The failure
+  was dropped, so the parameter kept the value it was loaded with, and so did
+  every rate and seed amount that depends on it, with no error or warning.
+  With `sq = k**2` and `chain = 10*sq`, `set_param("k", 3)` left `chain` at
+  10 for BNG2's 90. The same went for `set_params`, `parameter_scan` and
+  `bifurcate`. The operators are now read with BNG2's meaning and precedence,
+  and 3,200 comparisons on random expressions agree with BNG2.pl 2.9.6. A
+  negative number raised to a power in XML from BNG2 2.9.3, which writes
+  `(-2)^k` as `-2^k`, was read as `-(2^k)` after an override and is now right
+  too.
+
+- **An override that reaches a parameter RuleMonkey cannot evaluate is now
+  refused.** This is what is left once those operators are read: an
+  expression that does not compile, a number written `1D3`, or an `mratio`
+  call at arguments it cannot work out. These also kept the loaded value
+  without a word. The error names the parameter and its expression, and the
+  overrides stay as they were. A model that is never overridden loads and
+  runs as before.
+
 - **A local-rate rule no longer stalls once a much faster molecule has fired
   (issue #226).** RuleMonkey keeps such a rule's propensity as a running sum
   with one term per molecule. A term some 1e16 times larger than the others
