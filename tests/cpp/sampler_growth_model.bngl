@@ -1,0 +1,27 @@
+# Fixture for sampler_growth_test (issue #244).  Each event of the first rule
+# deletes a molecule and adds two, so that the tree a rule draws from grows
+# in an event that also takes a molecule out of it.  The second rule keeps
+# the three-reactant trees.
+begin model
+begin parameters
+  k1 0.5
+  k3 1e-6
+end parameters
+begin molecule types
+  A(t~0~1)
+end molecule types
+begin seed species
+  A(t~0) 400
+end seed species
+begin observables
+  Molecules A0 A(t~0)
+  Molecules A1 A(t~1)
+end observables
+begin reaction rules
+  A(t~0)%1 -> A(t~0)%2 + A(t~0)%3                      k1 DeleteMolecules
+  A(t~0) + A(t~0) + A(t~0) -> A(t~1) + A(t~0) + A(t~0) k3
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

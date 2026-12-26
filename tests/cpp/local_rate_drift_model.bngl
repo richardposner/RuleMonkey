@@ -1,0 +1,64 @@
+# Fixture for local_rate_drift_test (issue #226).  Each pool has a rule whose
+# local rate is kbig+ks at a few molecules and ks at the rest.  The large
+# terms go early, and the rest must keep firing at ks each.
+#
+#   A   the rule's own first event takes the large term away
+#   B   large terms come and go through the run
+#   C   the terms are the second reactant's, of a rate law fD(x)*fC(y)
+#   E   the terms are priced per complex: E is context the rule leaves alone
+begin model
+begin parameters
+  kbig  1e9
+  ks    1e-8
+  kout  1e14
+end parameters
+begin molecule types
+  A(s~u~p,t~0~1)
+  B(s~u~p,t~0~1)
+  C(s~u~p,t~0~1)
+  D(d)
+  E(s~u~p)
+  F(t~0~1)
+end molecule types
+begin seed species
+  A(s~p,t~0)  1
+  A(s~u,t~0)  100
+  B(s~u,t~0)  100
+  C(s~p,t~0)  1
+  C(s~u,t~0)  100
+  D(d)        1
+  E(s~p)      1
+  E(s~u)      1
+  F(t~0)      100
+end seed species
+begin observables
+  Molecules Ap A(s~p)
+  Molecules Bp B(s~p)
+  Molecules Cp C(s~p)
+  Molecules Dd D(d)
+  Molecules Ep E(s~p)
+  Molecules A1 A(t~1)
+  Molecules B1 B(t~1)
+  Molecules C1 C(t~1)
+  Molecules F1 F(t~1)
+end observables
+begin functions
+  fA(x) = kbig*Ap(x) + ks
+  fB(x) = 10*kbig*Bp(x) + ks
+  fC(x) = kbig*Cp(x) + ks
+  fD(x) = Dd(x)
+  fE(x) = kbig*Ep(x) + ks
+end functions
+begin reaction rules
+  %x::A(t~0) -> A(t~1)                      fA(x)
+  %x::B(t~0) -> B(t~1)                      fB(x)
+  B(s~u,t~0) -> B(s~p,t~0)                  ks
+  %x::D(d) + %y::C(t~0) -> D(d) + C(t~1)    fD(x)*fC(y)
+  C(s~p) -> C(s~u)                          kout
+  %x::E() + F(t~0) -> E() + F(t~1)          fE(x)
+  E(s~p) -> E(s~u)                          kout
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

@@ -196,7 +196,10 @@ Public entry: `Engine::run` (lines 7099–7103) → `Impl::run_ssa`
    (issue #150). That bound is epsilon × (writes that changed a
    propensity since the last flush) × (largest total held since then).
    It matters when the total falls far below its high water, as when a
-   fast channel empties beside a slow one.
+   fast channel empties beside a slow one. A local-rate rule's own sums
+   over its molecules or complexes go by the same bound, each on its own
+   (`settle_local_sum`, issue #226), since the flush adds up the
+   propensities those sums give.
 2. Sample a Δt via exponential draw on `total_propensity` (line 6605).
    When a rate law reads `time` (`clock_rules` is non-empty, issue #86),
    the same Exp(1) draw is spent against the hazard integrated over time
