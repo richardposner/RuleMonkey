@@ -604,10 +604,18 @@ The runtime severity model is two-level:
   happens not to show there is not found: `if(x && z, c, 7)` with `x 0.0` and
   `z 0` is 7 for both, and after `set_param("z", 1)` it is `c` for BNG2 2.9.6
   and 7 here.
-- **Only `expr` is respelled.** In a function, an energy pattern or a
-  `value` attribute, `**`, `!`, `~` and `~=` are refused with an error.
-  BNG2.pl's own ODE solver and NFsim refuse them in a function too. Write
-  `^`, `if(x,0,1)` and `!=` there.
+- **The operators are respelled in `expr` only.** In a function, an energy
+  pattern or a `value` attribute, `**`, `!`, `~` and `~=` are refused with
+  an error. BNG2.pl's own ODE solver and NFsim refuse them in a function
+  too. Write `^`, `if(x,0,1)` and `!=` there.
+- **`-2^k` is `(-2)^k` in a function and an energy pattern too** (issue
+  #261). BNG2 2.9.3 leaves out those brackets everywhere, and writes a
+  negated power as `-(2^k)`, so the text has one meaning. Up to 3.15.0
+  RuleMonkey read it as `-(2^k)`, and `10+(-2)^k` in a function was 6 at
+  `k` = 2, for 14. BNG2 2.9.3's own ODE solver and SSA read the same text
+  from the `.net` file and still give the 6: compare with 2.9.5 or later,
+  which keep the brackets. A `value` that holds an expression, which BNG2
+  does not write, is read as ExprTk reads it, `-2^k` as `-(2^k)`.
 
 - **A `value` that cannot be resolved is refused at load**: an undefined
   symbol, a `distrib_*` random draw or a syntax error (`parameter 'kt'

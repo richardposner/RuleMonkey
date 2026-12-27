@@ -422,6 +422,24 @@ std::runtime_error clock_read_error(const std::string& subject, const std::strin
   return std::runtime_error(msg);
 }
 
+// `text`, which the XML gives `subject`, with a negative number that it raises
+// to a power in parentheses.  BNG2 2.9.3 writes (-2)^k as `-2^k`, which the
+// evaluator reads as -(2^k) (issue #261).  Only a function's body and an energy
+// pattern's energy reach RuleMonkey as such a text: BNG2 makes parameters of
+// rate constants and seed amounts, whose `value` is a number.
+std::string with_negative_bases(const std::string& subject, const std::string& text) {
+  try {
+    return expr::respell_negative_bases(text);
+  } catch (const std::runtime_error& e) {
+    std::string msg = subject;
+    msg += " (";
+    msg += text;
+    msg += ") cannot be evaluated: ";
+    msg += e.what();
+    throw std::runtime_error(msg);
+  }
+}
+
 // Whether a parameter resolution pass left a value where it was.  NaN never
 // equals itself, so with `!=` a parameter that resolves to NaN (`sqrt(k)` at
 // k < 0) counted as moved on every pass: the fixed-point loops ran to their
@@ -3082,6 +3100,7 @@ Model load_model(const std::string& xml_path,
         if (expr_node && !expr_node->text.empty())
           gf.expression_text = trim(expr_node->text);
       }
+      gf.expression_text = with_negative_bases("function '" + gf.name + "'", gf.expression_text);
 
       // `reactant_N()` placeholder (see GlobalFunction::reactant_count_index).
       // Recognized by shape alone, since that is all BNG2 emits: the name
@@ -3135,10 +3154,11 @@ Model load_model(const std::string& xml_path,
         continue;
       auto ep_id = opt_attr(epn, "id");
       auto ep_expr = opt_attr(epn, "expression");
+      std::string const ep_energy =
+          "XML: " + xml_owner("energy pattern", ep_id, opt_attr(epn, "pattern")) + ": energy";
       if (reads_load_clock(ep_expr, model))
-        throw clock_read_error(
-            "XML: " + xml_owner("energy pattern", ep_id, opt_attr(epn, "pattern")) + ": energy",
-            ep_expr);
+        throw clock_read_error(ep_energy, ep_expr);
+      ep_expr = with_negative_bases(ep_energy, ep_expr);
       double const energy = resolve_cached(ep_expr, load_eval, load_eval_ids);
       // The graph lives under a <Pattern> child (BNG 2.9.3 and 2.9.5) or, in
       // older emit conventions, directly as <ListOfMolecules>/<ListOfBonds>.

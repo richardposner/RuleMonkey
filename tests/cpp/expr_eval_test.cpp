@@ -487,6 +487,54 @@ void test_respell_bng2_operators() {
   }
 }
 
+// respell_negative_bases: the brackets that BNG2 2.9.3 leaves out of a
+// function or an energy (issue #261), and no other change.
+void test_respell_negative_bases() {
+  using rulemonkey::expr::respell_negative_bases;
+  struct Case {
+    const char* text;
+    const char* want;
+  };
+  for (const Case& c : std::vector<Case>{
+           {"-2^k", "(-2)^k"},
+           {"10+(-2^k)", "10+((-2)^k)"},
+           {"-.5 ^ k", "(-.5)^k"},
+           {"-1e-1^k", "(-1e-1)^k"},
+           {"-(-2^k)", "-((-2)^k)"},
+           {"2^(-2^k)", "2^((-2)^k)"},
+           {"if((A>0),(-2.5e0^k),f(x))*A(x)", "if((A>0),((-2.5e0)^k),f(x))*A(x)"},
+           {"(a>1) and (-2^k>1)", "(a>1) and ((-2)^k>1)"},
+           // A negated power, a difference and a negative exponent.
+           {"-(2^k)", "-(2^k)"},
+           {"a-2^k", "a-2^k"},
+           {"f(x)-2^k", "f(x)-2^k"},
+           {"(a) -2^k", "(a) -2^k"},
+           {"1e-2^k", "1e-2^k"},
+           {"k^-2", "k^-2"},
+           {"-2*k^2", "-2*k^2"},
+           {"-a^2", "-a^2"},
+           // Left for ExprTk to refuse, or to take, as before.
+           {"-2**k", "-2**k"},
+           {"!(-2^k)", "!(-2^k)"},
+           {"-2^k+(A~=1)", "-2^k+(A~=1)"},
+           {"1D3", "1D3"},
+           {"-2^k%3", "-2^k%3"},
+           {"-", "-"},
+           {"", ""},
+       })
+    check(respell_negative_bases(c.text) == c.want,
+          std::string("respell_negative_bases(\"") + c.text + "\") is \"" +
+              respell_negative_bases(c.text) + "\", want \"" + c.want + "\"");
+
+  bool refused = false;
+  try {
+    respell_negative_bases("1D3*(-2^k)");
+  } catch (const std::runtime_error&) {
+    refused = true;
+  }
+  check(refused, "respell_negative_bases refuses \"1D3*(-2^k)\"");
+}
+
 } // namespace
 
 int main() {
@@ -500,6 +548,7 @@ int main() {
     test_exprtk_statements_refused();
     test_rate_law_scanners();
     test_respell_bng2_operators();
+    test_respell_negative_bases();
   } catch (const std::exception& e) {
     std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
     return 2;

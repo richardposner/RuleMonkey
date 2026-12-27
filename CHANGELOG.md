@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A negative number raised to a power is now read correctly in the
+  functions and energy patterns of XML from BNG2 2.9.3 (issue #261).** BNG2
+  2.9.3 leaves out the brackets and writes `(-2)^k` as `-2^k`, which
+  RuleMonkey's evaluator reads as `-(2^k)`. A function `10+(-2)^k` was 6 at
+  `k` = 2, for 14, and so was any rate that used it, with no error or
+  warning. An energy of `4+(-1.5)^k` was 1.75 for 6.25, which put 927 of
+  1000 molecules in a complex for 494. Both are now read as BNG2 means them,
+  as `set_param` has read the expression of a derived parameter since 3.15.0.
+  Rate constants and seed amounts were right, because BNG2 writes their
+  numbers. XML from BNG2 2.9.5 and later keeps the brackets and is not
+  affected. BNG2 2.9.3's own simulators make the same mistake, so a
+  comparison with them did not show it.
+
 - **`set_param` now refuses an override that reaches a parameter BNG2.pl and
   RuleMonkey read differently (issue #258).** Such a parameter kept its
   loaded value, with no error or warning. BNG2 2.9.6 counts a zero written
