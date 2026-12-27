@@ -209,6 +209,13 @@ public:
 
   // Adds `count` default, unbound molecules of the named imported
   // `MoleculeType` to the active session.
+  //
+  // A rate that the added molecules make negative, NaN or infinite throws
+  // std::runtime_error and ends the session, as in step_to(): the molecules
+  // are in, and not every rule's rate allows for them (issue #256).  To make
+  // two changes of which one alone gives such a rate, make the other first.
+  // add_species, remove_species and set_species_count do the same.  A call
+  // refused for its arguments changes nothing, and the session goes on.
   void add_molecules(const std::string& molecule_type_name, int count);
 
   // Enumerates the live species in the active session: every complex in
@@ -271,7 +278,8 @@ public:
   //
   // All four throw std::runtime_error if no session is active.  They
   // are paused-session calls — none advances logical time or touches
-  // the SSA event loop.
+  // the SSA event loop.  The three that change the pool end the session if
+  // a rate is refused after the change, as add_molecules does.
 
   // Returns the number of live complexes that are the species denoted
   // by `pattern`.

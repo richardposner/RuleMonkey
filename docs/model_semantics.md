@@ -635,7 +635,9 @@ The runtime severity model is two-level:
   components that share a name hold the seed's states in any order, so
   `C(s~1,s~0)` counts toward `$C(s~0,s~1)` (issue #191).
 - `add_molecules(type_name, count)` for live perturbation between
-  segments of a stateful session.
+  segments of a stateful session. If the change makes a rate negative, NaN
+  or infinite, the call throws and the session ends, as for the
+  pattern-keyed calls that change the pool (issue #256).
 
 ### Functional surface
 
@@ -870,9 +872,9 @@ What the load decided can change only through a species the run adds, so
 `add_species`, `set_species_count` and `load_state` refuse one whose bonds
 would let a complex hold two placements of a MatchOnce reactant RM ran. They
 count every kind of bond the session can already make: the model's own,
-and every kind a species added before, or the loaded state, brought in. A
-refused `add_species` or `set_species_count` changes nothing; a refused
-`load_state` leaves no session, as any `load_state` that fails does.
+and every kind a species added before, or the loaded state, brought in. An
+`add_species` or `set_species_count` refused for its bonds changes nothing; a
+refused `load_state` leaves no session, as any `load_state` that fails does.
 
 `--ignore-unsupported` runs a model refused at load anyway, counting each
 placement, which is the rate BNG2 gives without `{MatchOnce}` for every

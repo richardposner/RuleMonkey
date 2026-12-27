@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A change to a paused session that makes a rate negative now ends the
+  session (issue #256).** `add_molecules`, `add_species`, `remove_species`
+  and `set_species_count` change the molecules and then work out the rates.
+  A rate that came out negative, NaN or infinite was refused, but the
+  molecules stayed changed, some rules kept their old rates, and the session
+  stayed open. A caller who caught the error and made another change that
+  mended the rate ran on with no warning. With 1000 `A(s~0)` added to 1000,
+  `A(s~0)` decaying at 1 was 1362 at t = 1 for 736; with 1000 taken from
+  2000 it was 187 for 368. Repeating the refused call made the change
+  twice. The session now ends at the refusal, as it does in `simulate` and
+  `step_to`: `has_session()` is false, and `initialize()` starts a new one.
+  To make two changes of which one alone gives such a rate, make the other
+  first. A call refused for its arguments still changes nothing.
+  `rm_driver` does not make these calls and was not affected.
+
 ## [3.15.0] — 2026-12-26
 
 ### Added

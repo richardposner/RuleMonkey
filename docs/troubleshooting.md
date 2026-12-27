@@ -405,7 +405,10 @@ refuses the run when it does:
 
 The refusal comes when the negative branch is reached, which may be at
 `t=0` or partway through the trajectory.  `run_network`'s ODE stops on a
-negative function rate too (exit 1).
+negative function rate too (exit 1).  In a paused session it also comes from
+`add_molecules`, `add_species`, `remove_species` or `set_species_count`, if
+the change makes the rate negative.  That ends the session, as a refusal in
+the middle of a run does.
 
 This shows up when a continuous-ODE rate term has been folded into a
 single BNGL rule.  For example:
