@@ -427,6 +427,13 @@ public:
   // `value` is NaN, or if the override makes a parameter evaluate to NaN
   // (issues #146, #147); the overrides are then left as they were.  A seed
   // amount the override makes negative is refused by the next run.
+  //
+  // Throws too, and leaves the overrides as they were, if the override
+  // reaches a derived parameter it cannot work out: one whose `expr=` has no
+  // value, or did not give the parameter's own `value=` at load (issue #258).
+  // BNG2.pl then reads the text differently, or the rounding of `value=`
+  // changes what the text gives.  The message names the parameter.  Override
+  // it as well, first or in the same `set_params`, to say what it is.
   void set_param(const std::string& name, double value);
 
   // Sets several parameter overrides as one change (issue #159).  Each name

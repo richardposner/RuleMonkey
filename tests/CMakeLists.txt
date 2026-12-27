@@ -54,6 +54,20 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/param_operators_scratch.xml
 )
 
+# An override that reaches a parameter whose `expr=` did not give its own
+# `value=` at load is refused (issue #258): BNG2.pl and ExprTk read it
+# differently, or the rounding of what it reads changes it.  It used to keep
+# the loaded value without a word.
+add_executable(param_disagreement_test cpp/param_disagreement_test.cpp)
+target_link_libraries(param_disagreement_test PRIVATE rulemonkey)
+
+add_test(
+    NAME param_disagreement_test
+    COMMAND param_disagreement_test
+        ${_rulemonkey_test_dir}/cpp/param_disagreement_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/param_disagreement_scratch.xml
+)
+
 # Seed-species amount API (issue #23): introspection plus pin/release of
 # the initial population, so a driver can walk a dose-response curve on
 # one loaded model instead of re-baking an XML per point.  Covers the two

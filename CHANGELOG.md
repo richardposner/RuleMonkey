@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`set_param` now refuses an override that reaches a parameter BNG2.pl and
+  RuleMonkey read differently (issue #258).** Such a parameter kept its
+  loaded value, with no error or warning. BNG2 2.9.6 counts a zero written
+  `0.0` as true, so with `x 0.0`, `c 5` and `p if(x,c,7)` it writes `p` as 5,
+  where RuleMonkey's evaluator gives 7. After `set_param("c", 4)` `p` was
+  still 5, for BNG2's 4. BNG2 2.9.5 and earlier do the same with
+  `(a>1)&&c`, which they give the value of `c`. The rounding of the numbers
+  in the XML can do it too: `third*3 == 1` holds for 1/3 and not for
+  0.33333333. `set_param`, `set_params`, `parameter_scan` and `bifurcate` now
+  throw if an override reaches a parameter whose expression did not give its
+  own `value=` at load. The error names the parameter and both numbers, and
+  the overrides stay as they were. Setting that parameter in the same
+  `set_params` call says what it is. No model in the test suite is refused
+  an override it took before, and every override still taken gives the same
+  parameters, bit for bit. A difference that does not show at the loaded
+  values is not found (`docs/model_semantics.md`, "Parameter overrides").
+
 - **A change to a paused session that makes a rate negative now ends the
   session (issue #256).** `add_molecules`, `add_species`, `remove_species`
   and `set_species_count` change the molecules and then work out the rates.

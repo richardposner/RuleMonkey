@@ -320,6 +320,14 @@ refuse most of these inputs, and hang or quietly fire nothing on the rest:
   arguments. `set_param`, `set_params`, `parameter_scan` and `bifurcate`
   refuse the override, naming the parameter, its expression and the reason,
   and leave the overrides as they were.
+- **An override that reaches a derived parameter whose expression did not
+  give its own value at load** (issue #258): with every parameter as loaded,
+  its `<Parameter expr=>` gives RuleMonkey one number and its
+  `<Parameter value=>` is another, beyond the rounding of `value`. The same
+  four calls refuse the override and leave the overrides as they were. The
+  message gives both numbers. Set the parameter in the same `set_params`
+  call to say what it should be. A model that is never overridden, or
+  overridden elsewhere, runs on `value` as before.
 - **A seed amount that is no molecule count**: NaN, negative, or more than
   2,147,483,647 copies. Each run checks its seed amounts before it starts, so
   an override that makes one negative is refused by the next run. A `Fixed`
