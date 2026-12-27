@@ -23,6 +23,13 @@
 // A single model whose `value=` and `expr=` disagree beyond the gate's
 // reach would fail here rather than silently shifting a trajectory.
 //
+// Then it overrides each parameter of the model in turn, by a tenth.  The
+// cascade refuses an override that reaches a parameter whose `expr=` does not
+// give its own `value=` at load (issue #258), and has to tell that from the
+// digits `value=` leaves out, here and in whatever the parameter reads.  No
+// model in the tree has such a parameter, but for the fixture written to, so
+// no override may be refused.
+//
 // Load-only, so the whole corpus sweeps in about a second.
 
 #include "rulemonkey/simulator.hpp"
@@ -50,6 +57,8 @@ int main(int argc, char* argv[]) {
   // design.  The test that uses each one checks the refusal.
   const std::set<std::string> refused_at_load = {
       "malformed_operations_label_model.xml", "multi_bond_model.xml", "unresolved_param_model.xml"};
+  // Its parameters are the ones an override is refused for.
+  const std::string disagrees = "param_disagreement_model.xml";
 
   // Deterministic order: directory iteration order is unspecified.
   std::vector<std::string> xmls;
@@ -73,6 +82,7 @@ int main(int argc, char* argv[]) {
   }
 
   int swept = 0;
+  int overrides = 0;
   for (const auto& xml : xmls) {
     try {
       const rulemonkey::RuleMonkeySimulator base(xml);
@@ -95,6 +105,21 @@ int main(int argc, char* argv[]) {
           ++g_failures;
         }
       }
+
+      if (std::filesystem::path(xml).filename() == disagrees)
+        continue;
+      for (const auto& name : names) {
+        const double loaded = base.get_parameter(name);
+        over.clear_param_overrides();
+        ++overrides;
+        try {
+          over.set_param(name, loaded == 0 ? 1 : 1.1 * loaded);
+        } catch (const std::exception& e) {
+          std::fprintf(stderr, "FAIL: %s: an ordinary override of '%s' is refused: %s\n",
+                       xml.c_str(), name.c_str(), e.what());
+          ++g_failures;
+        }
+      }
     } catch (const std::exception& e) {
       std::fprintf(stderr, "FAIL: %s: %s\n", xml.c_str(), e.what());
       ++g_failures;
@@ -107,7 +132,7 @@ int main(int argc, char* argv[]) {
   }
   std::fprintf(stderr,
                "OK: %d models swept, no parameter drifts when the set_param cascade "
-               "switches to the expr= source\n",
-               swept);
+               "switches to the expr= source, and none of %d ordinary overrides is refused\n",
+               swept, overrides);
   return 0;
 }

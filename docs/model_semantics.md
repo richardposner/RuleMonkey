@@ -576,6 +576,34 @@ The runtime severity model is two-level:
   what the parameter depends on, override the parameter as well, first or in
   the same `set_params` call. Before, it kept its loaded value without a
   word.
+
+- **So is one that reaches a parameter whose `expr` did not give its
+  `value`** (issue #258). BNG2.pl and ExprTk can read one text differently.
+  In BNG2 2.9.6 a zero written `0.0` counts as true, so with `x 0.0` and
+  `c 5` it writes `value="5" expr="if(x,c,7)"`, and ExprTk's value of the
+  text is 7. In 2.9.5 and earlier `x && y` is the value of `y`, and in 2.9.6
+  and ExprTk it is 1. RuleMonkey cannot tell what an override of `c` makes of
+  such a parameter, so it refuses one:
+
+  ```
+  parameter 'p' (if(x,c,7)) depends on an overridden parameter and cannot be worked out: at the loaded parameters its expression gives 7 in RuleMonkey, and the XML has value="5" (override it as well to say what it is)
+  ```
+
+  Before, `p` stayed at 5. Writing the zero as `0`, or the second case as
+  `if(a>1,c,0)`, avoids the refusal. Two comparisons decide:
+
+  - Worked out as BNG2 does it, from the full values of the parameters it
+    reads, the expression has to give the eight digits of `value`.
+  - Worked out from the loaded, rounded values, which is what the cascade
+    has, it has to give `value` to 1 part in 10,000. A condition such as
+    `third*3 == 1` is true of 1/3 and false of the 0.33333333 in the XML.
+
+  In 39,580 parameters from 1,589 models the first comparison is never off by
+  more than the rounding of the eighth digit, and the second by at most 2
+  parts in 100,000. Both are made at the loaded values, so a difference that
+  happens not to show there is not found: `if(x && z, c, 7)` with `x 0.0` and
+  `z 0` is 7 for both, and after `set_param("z", 1)` it is `c` for BNG2 2.9.6
+  and 7 here.
 - **Only `expr` is respelled.** In a function, an energy pattern or a
   `value` attribute, `**`, `!`, `~` and `~=` are refused with an error.
   BNG2.pl's own ODE solver and NFsim refuse them in a function too. Write

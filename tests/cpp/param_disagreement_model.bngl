@@ -1,0 +1,62 @@
+# Fixture for param_disagreement_test.  Parameters whose expression does not
+# give RuleMonkey the number BNG2.pl writes beside it:
+#
+#   p, t   BNG2 counts a zero written `0.0` as true, and ExprTk does not.
+#   r      BNG2 2.9.5 and earlier give `x && y` the value of y.  2.9.6, which
+#          wrote the XML, gives 1, as ExprTk does: the test puts in the 5 that
+#          2.9.5 writes.
+#   edge   third*3 is 1 in BNG2, and 0.99999999 from the eight digits of
+#          `third` that BNG2 writes.
+#   small  near is 1.00000001234 in BNG2, and 1 in the XML.
+#
+# The rest agree.  `gap` does so to four digits only, because the rounding of
+# `lo` is large beside it.
+#
+# Regenerate: BNG2.pl param_disagreement_model.bngl (BioNetGen 2.9.6)
+begin model
+begin parameters
+  x     0.0
+  y     0
+  a     2
+  b     2
+  c     5
+  d     5
+  e     5
+  g     5
+  h     5
+  u     3
+  p     if(x, c, 7)
+  chain 2*p
+  s     3*b
+  t     if(x, s, 7)
+  r     (a > 1) && d
+  third 1/3
+  edge  if(third*3 == 1, e, 7)
+  near  1.00000001234
+  small (near - 1)*h
+  q     if(y, g, 7)
+  w     2*u
+  n     100
+  lo    n/3
+  gap   33.34 - lo
+end parameters
+begin molecule types
+  A()
+  B()
+end molecule types
+begin seed species
+  A() 10
+  B() 5*w
+end seed species
+begin observables
+  Molecules Atot A()
+  Molecules Btot B()
+end observables
+begin reaction rules
+  0 -> A() chain
+  B() -> 0 0.1*w
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

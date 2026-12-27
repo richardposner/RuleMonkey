@@ -428,6 +428,12 @@ std::runtime_error clock_read_error(const std::string& subject, const std::strin
 // cap and reported a dependency cycle that wasn't there (issue #146).
 bool same_parameter_value(double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); }
 
+// Whether `a` is within `tolerance` of `b`, relative to `b`.  Nothing is near
+// an infinity but itself, and nothing is near NaN.
+bool near_parameter_value(double a, double b, double tolerance) {
+  return a == b || (std::isfinite(b) && std::abs(a - b) <= tolerance * std::abs(b));
+}
+
 // The value of a `<Parameter value=>` that spells NaN or an infinity, or
 // nullopt.  BNG2.pl writes a parameter that evaluates to one as Perl prints
 // it: `k^0.5` at k = -1 as value="NaN", `10^400` as value="Inf".  ExprTk
@@ -5308,9 +5314,30 @@ struct RuleMonkeySimulator::Impl {
   std::unordered_map<std::string, double> symbolic_base_;
   bool symbolic_base_ready_ = false;
 
-  // Populate `symbolic_base_`.  MUST be called with model.parameters
-  // holding the un-overridden base values, which is exactly the state
-  // sync_parameters is in right after its reset-to-base loop.
+  // The parameters whose `<Parameter expr=>` does not give their own
+  // `value=` with no overrides in force, and what it gives instead.  The
+  // cascade cannot tell what an override makes of one, so it refuses an
+  // override that reaches one (issue #258).  Filled with `symbolic_base_`,
+  // by find_disagreements.
+  std::unordered_map<std::string, double> disagreements_;
+
+  // Set every parameter to its loaded value.  IN PLACE: `param_eval_` binds
+  // its variables by address into `model.parameters`, so the map's nodes must
+  // not be relocated, and a whole-map `model.parameters = base_parameters`
+  // could do exactly that.  The two maps carry the identical key set
+  // (parameters are never added or removed after load).
+  void reset_to_loaded_values() {
+    for (auto& [name, val] : model.parameters) {
+      auto bit = base_parameters.find(name);
+      if (bit != base_parameters.end())
+        val = bit->second;
+    }
+  }
+
+  // Populate `symbolic_base_` and `disagreements_`.  MUST be called with
+  // model.parameters holding the un-overridden base values, which is exactly
+  // the state sync_parameters is in right after it resets them, and leaves
+  // them so.
   void build_symbolic_baseline() {
     if (symbolic_base_ready_)
       return;
@@ -5324,6 +5351,60 @@ struct RuleMonkeySimulator::Impl {
         // then and refuses the override if it still has no value.
       }
     }
+    find_disagreements();
+  }
+
+  // Fill `disagreements_`.  An expression can miss its `value=` in two ways.
+  //
+  // BNG2.pl read it differently: 2.9.6 counts a zero written `0.0` as true,
+  // and 2.9.5 gives `x && y` the value of y.  BNG2 worked each value out from
+  // the full values of the others and wrote eight digits of it (%.8g).  Done
+  // the same way here, an expression read alike gives those eight digits: all
+  // 39,580 parameters in the 1,589 BNG2 models this was measured on do, to the
+  // 5e-8 that %.8g rounds by.  A parameter that does not counts as its loaded
+  // value for those that read it, so that they are not blamed too.
+  //
+  // Or it is read alike, and what the rounding did to the values it reads
+  // changes it: `third*3 == 1` is true of 1/3 and false of the 0.33333333 in
+  // the XML, which is what the cascade works from.  A difference between near
+  // numbers magnifies the rounding in the same way and is no fault: the most
+  // in those models is 2e-5.
+  //
+  // Both are judged at the loaded values.  A text the two read differently
+  // that agrees there by chance is not found.
+  void find_disagreements() {
+    constexpr double kWrittenDigits = 1e-7;
+    constexpr double kRoundedInputs = 1e-4;
+    // Each pass settles the parameters whose inputs the last one settled.
+    std::size_t const max_passes = model.parameter_names_ordered.size() + 1;
+    bool changed = true;
+    for (std::size_t pass = 0; changed && pass < max_passes; ++pass) {
+      changed = false;
+      for (const auto& name : model.parameter_names_ordered) {
+        if (symbolic_base_.count(name) == 0)
+          continue;
+        double const loaded = base_parameters.at(name);
+        double value = std::numeric_limits<double>::quiet_NaN();
+        try {
+          value = resolve_param_expr(model.parameter_expr_attrs.at(name));
+        } catch (const std::exception&) { // NOLINT(bugprone-empty-catch)
+          // No value, which is not the loaded one.
+        }
+        if (near_parameter_value(value, loaded, kWrittenDigits)) {
+          disagreements_.erase(name);
+        } else {
+          disagreements_[name] = value;
+          value = loaded;
+        }
+        double& current = model.parameters.at(name);
+        changed = changed || value != current;
+        current = value;
+      }
+    }
+    reset_to_loaded_values();
+    for (const auto& [name, value] : symbolic_base_)
+      if (!near_parameter_value(value, base_parameters.at(name), kRoundedInputs))
+        disagreements_.emplace(name, value);
   }
 
   // Rebuild model.parameters from base_parameters + param_overrides,
@@ -5335,17 +5416,7 @@ struct RuleMonkeySimulator::Impl {
   // get_parameter() returns a coherent view between runs without
   // requiring a full apply_overrides() rate-law / species walk.
   void sync_parameters() {
-    // Reset to base values IN PLACE.  `param_eval_` binds its variables
-    // by address into `model.parameters`, so the map's nodes must not be
-    // relocated — a whole-map `model.parameters = base_parameters` could
-    // do exactly that.  model.parameters and base_parameters carry the
-    // identical key set (parameters are never added/removed after load),
-    // so an in-place value overwrite is sufficient.
-    for (auto& [name, val] : model.parameters) {
-      auto bit = base_parameters.find(name);
-      if (bit != base_parameters.end())
-        val = bit->second;
-    }
+    reset_to_loaded_values();
     if (!param_overrides.empty()) {
       // Snapshot the expr-resolved baseline while the map still holds base
       // values (see build_symbolic_baseline).
@@ -5382,7 +5453,8 @@ struct RuleMonkeySimulator::Impl {
   // Throws where an override reaches a parameter whose expression has no
   // value: it does not compile, or a function it calls refuses its
   // arguments (mratio).  Such a parameter used to keep the value it was
-  // loaded with, without a word.
+  // loaded with, without a word.  So did one whose expression did not give
+  // its own `value` at load (`disagreements_`), and that is refused too.
   //
   // Iterate to fixed point so a chain `C = 2*B; B = 2*A; A = ...`
   // declared in NON-dependency order still settles after a
@@ -5401,7 +5473,7 @@ struct RuleMonkeySimulator::Impl {
     for (int pass = 0; pass < max_passes; ++pass) {
       bool changed = false;
       for (auto& name : model.parameter_names_ordered) {
-        if (param_overrides.count(name))
+        if (param_overrides.count(name) != 0 || disagreements_.count(name) != 0)
           continue;
         try {
           double resolved = 0.0;
@@ -5443,18 +5515,21 @@ struct RuleMonkeySimulator::Impl {
                    "Stale parameter values may be used.\n",
                    max_passes, model.parameter_names_ordered.size());
     }
-    refuse_unresolved_parameter(failures);
+    refuse_underivable_parameter(failures);
   }
 
-  // Refuse the overrides if one of them reaches a parameter in `failures`,
-  // naming the first in declaration order.  One that reads nothing that has
-  // moved keeps its loaded value, which is right: BNG2's `value="Inf"`,
-  // which ExprTk does not read, is one.
+  // Refuse the overrides if one of them reaches a parameter in `failures` or
+  // `disagreements_`, naming the first in declaration order.  One that reads
+  // nothing that has moved keeps its loaded value, which is right: BNG2's
+  // `value="Inf"`, which ExprTk does not read, is one.
   void
-  refuse_unresolved_parameter(const std::unordered_map<std::string, std::string>& failures) const {
+  refuse_underivable_parameter(const std::unordered_map<std::string, std::string>& failures) const {
     for (const auto& name : model.parameter_names_ordered) {
+      if (param_overrides.count(name) != 0)
+        continue;
       auto const fit = failures.find(name);
-      if (fit == failures.end())
+      auto const dit = disagreements_.find(name);
+      if (fit == failures.end() && dit == disagreements_.end())
         continue;
       auto const eit = model.parameter_expr_attrs.find(name);
       const std::string& source = eit != model.parameter_expr_attrs.end()
@@ -5466,8 +5541,19 @@ struct RuleMonkeySimulator::Impl {
       msg += name;
       msg += "' (";
       msg += source;
-      msg += ") depends on an overridden parameter and cannot be evaluated: ";
-      msg += fit->second;
+      msg += ") depends on an overridden parameter and cannot be ";
+      if (dit != disagreements_.end()) {
+        std::array<char, 32> given{};
+        std::snprintf(given.data(), given.size(), "%.8g", dit->second);
+        msg += "worked out: at the loaded parameters its expression gives ";
+        msg += given.data();
+        msg += " in RuleMonkey, and the XML has value=\"";
+        msg += model.parameter_value_attrs.at(name);
+        msg += "\" (override it as well to say what it is)";
+      } else {
+        msg += "evaluated: ";
+        msg += fit->second;
+      }
       throw std::runtime_error(msg);
     }
   }
