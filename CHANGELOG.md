@@ -54,6 +54,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first. A call refused for its arguments still changes nothing.
   `rm_driver` does not make these calls and was not affected.
 
+- **A table function whose expression cannot be read is now refused (issue
+  #263).** RuleMonkey dropped the whole expression and used the bare table
+  value, with no error or warning. Two `tfun()` calls in one function did
+  this, and so did an operator that only BNG2 has (`**`, `!`, `~`, `~=`)
+  beside a `tfun()`: with a table value of 0.1, `100*(tfun(…)+tfun(…))` was
+  0.1, for 20. Such an expression now stops the run with the error it gives
+  in any other function. A function with two `tfun()` calls is refused at
+  load, by name, because BNG2 writes only the first one's table into the XML.
+  Give each `tfun()` a function of its own and combine those. A function
+  with one `tfun()` call and an expression that RuleMonkey can read gives the
+  same results as before.
+
 ## [3.15.0] — 2026-12-26
 
 ### Added
