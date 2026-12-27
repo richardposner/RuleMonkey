@@ -1,0 +1,41 @@
+# Edits of a paused session that make a rate negative (issue #256).
+#
+# f() is refused below 0.  As written it is kx*(Vtot - Atot): 5 at the seed,
+# -5 once 1000 A are added, 15 once 2000 V follow.  refused_edit_test sets
+# NA=2000, c=1, d=3000 for the removals: f() is 5 at the seed, -5 once 1000 A
+# are taken, 15 once 2000 V follow.
+#
+# R2 comes after R1, so a call that stopped at R1's rate left R2 at the rate
+# it had before the call.  A(s~0) decays at k2 whatever R1 does.
+begin model
+begin parameters
+  NA 1000
+  NV 1500
+  kx 0.01
+  c  -1
+  d  0
+  k2 1
+end parameters
+begin molecule types
+  A(s~0~1)
+  V()
+  X()
+end molecule types
+begin seed species
+  A(s~0) NA
+  V()    NV
+end seed species
+begin observables
+  Molecules Atot A()
+  Molecules Vtot V()
+  Molecules A0   A(s~0)
+end observables
+begin functions
+  f() = kx*(Vtot + c*Atot - d)
+end functions
+begin reaction rules
+  R1: 0 -> X()          f()
+  R2: A(s~0) -> A(s~1)  k2
+end reaction rules
+end model
+writeXML()

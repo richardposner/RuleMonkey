@@ -1010,6 +1010,21 @@ add_test(
         ${_rulemonkey_test_dir}/cpp/session_global_rate_model.xml
 )
 
+# An edit of a paused session that makes a rate negative left the molecules
+# changed, some rules at their old rates and the session open (issue #256):
+# a caller who caught the error and mended the rate ran on at the wrong
+# rates.  Each of the four edit calls now ends the session there, as a run
+# does, and one refused for its arguments still changes nothing.
+add_executable(refused_edit_test cpp/refused_edit_test.cpp)
+target_link_libraries(refused_edit_test PRIVATE rulemonkey)
+
+add_test(
+    NAME refused_edit_test
+    COMMAND refused_edit_test
+        ${_rulemonkey_test_dir}/cpp/refused_edit_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/refused_edit_scratch.state
+)
+
 # A Fixed-species clamp that deletes its surplus erased the deleted molecules
 # from the event's set of touched molecules, so their observable
 # contributions and rule counts were never taken out: A(s~0), held at 100,

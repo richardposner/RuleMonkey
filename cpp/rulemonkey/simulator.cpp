@@ -5516,18 +5516,26 @@ struct RuleMonkeySimulator::Impl {
                              "name=> BNGL pattern or a <Species id=>)");
   }
 
-  // One segment of the session.  A run refused mid-event (a rate that
-  // evaluates negative or NaN, issue #147) leaves the engine's state half
-  // updated, so the session ends with it: the caller must initialize again.
-  // Any other exception (a cancellation, a refused TimeSpec) leaves it live.
-  Result run_session(const TimeSpec& ts, const CancelCallback& should_continue) {
+  // `call` on the active session, which ends if the engine stopped part-way
+  // through an event or an edit of the molecules (issues #147, #256): what is
+  // left is half applied.  Every call that changes the session comes through
+  // here.
+  template <typename F> auto on_session(F call) {
     try {
-      return session->run(ts, should_continue);
+      return call(*session);
     } catch (...) {
       if (session->refused())
         session.reset();
       throw;
     }
+  }
+
+  // One segment of the session.  A run refused mid-event (a rate that
+  // evaluates negative or NaN, issue #147) leaves the engine's state half
+  // updated, so the session ends with it: the caller must initialize again.
+  // Any other exception (a cancellation, a refused TimeSpec) leaves it live.
+  Result run_session(const TimeSpec& ts, const CancelCallback& should_continue) {
+    return on_session([&](Engine& engine) { return engine.run(ts, should_continue); });
   }
 
   // Full override application: parameter cascade + re-resolve every
@@ -6239,7 +6247,7 @@ int RuleMonkeySimulator::get_molecule_count(const std::string& type_name) const 
 void RuleMonkeySimulator::add_molecules(const std::string& type_name, int count) {
   if (!impl_->session)
     throw std::runtime_error("No active session");
-  impl_->session->add_molecules(type_name, count);
+  impl_->on_session([&](Engine& engine) { engine.add_molecules(type_name, count); });
 }
 
 std::vector<SpeciesRow> RuleMonkeySimulator::enumerate_species() const {
@@ -6292,7 +6300,7 @@ void RuleMonkeySimulator::add_species(const std::string& pattern, int count) {
     grown = admit_match_once_bonds(impl_->model, impl_->match_once_bonds,
                                    pattern_bond_edges(impl_->model, pat),
                                    "add_species('" + pattern + "')");
-  impl_->session->add_species(pat, count);
+  impl_->on_session([&](Engine& engine) { engine.add_species(pat, count); });
   if (grown)
     impl_->match_once_bonds = std::move(*grown);
 }
@@ -6301,7 +6309,7 @@ void RuleMonkeySimulator::remove_species(const std::string& pattern, int count) 
   if (!impl_->session)
     throw std::runtime_error("No active session");
   const Pattern pat = parse_species_pattern(pattern, impl_->model);
-  impl_->session->remove_species(pat, count);
+  impl_->on_session([&](Engine& engine) { engine.remove_species(pat, count); });
 }
 
 void RuleMonkeySimulator::set_species_count(const std::string& pattern, int count) {
@@ -6313,7 +6321,7 @@ void RuleMonkeySimulator::set_species_count(const std::string& pattern, int coun
     grown = admit_match_once_bonds(impl_->model, impl_->match_once_bonds,
                                    pattern_bond_edges(impl_->model, pat),
                                    "set_species_count('" + pattern + "')");
-  impl_->session->set_species_count(pat, count);
+  impl_->on_session([&](Engine& engine) { engine.set_species_count(pat, count); });
   if (grown)
     impl_->match_once_bonds = std::move(*grown);
 }
