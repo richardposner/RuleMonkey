@@ -1,0 +1,50 @@
+# Fixture for negative_base_test.  A negative number raised to a power, in
+# the two places where RuleMonkey reads the text and not BNG2.pl's number for
+# it: a function's body, global and local, and an energy pattern's energy.
+#
+# The XML must come from BNG2.pl 2.9.3, which leaves out the brackets: it
+# writes (-2)^k as `-2^k`.  2.9.5 and later keep them.
+#
+# Every rate is positive whichever way the text is read, so nothing else
+# refuses the wrong reading.
+#
+# Regenerate: BNG2.pl negative_base_model.bngl (BioNetGen 2.9.3)
+begin model
+begin parameters
+  k   2
+end parameters
+begin molecule types
+  A(b)
+  B(a)
+  C(s~0~1)
+  D()
+end molecule types
+begin seed species
+  A(b) 300
+  B(a) 300
+  C(s~0) 300
+  C(s~1) 300
+end seed species
+begin observables
+  Molecules AB   A(b!1).B(a!1)
+  Molecules Ctot C()
+  Molecules C1   C(s~1)
+  Molecules Dtot D()
+end observables
+begin functions
+  f()  20 + (-2)^k
+  g()  if(Ctot > 0, 3*(-0.5)^k, 0) - (-2)^k
+  h(x) (17 + (-2)^k*C1(x))/50
+end functions
+begin energy patterns
+  A(b!1).B(a!1) 4 + (-1.5)^k
+end energy patterns
+begin reaction rules
+  A(b) + B(a) <-> A(b!1).B(a!1) Arrhenius(0.5, 0)
+  0 -> D() f()
+  %x:C() -> 0 h(x) DeleteMolecules
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

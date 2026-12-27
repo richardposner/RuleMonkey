@@ -68,6 +68,19 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/param_disagreement_scratch.xml
 )
 
+# A negative number raised to a power in a function or an energy, in XML from
+# BNG2.pl 2.9.3, which writes (-2)^k as `-2^k` (issue #261).  It used to be
+# read as -(2^k).
+add_executable(negative_base_test cpp/negative_base_test.cpp)
+target_link_libraries(negative_base_test PRIVATE rulemonkey)
+
+add_test(
+    NAME negative_base_test
+    COMMAND negative_base_test
+        ${_rulemonkey_test_dir}/cpp/negative_base_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/negative_base_scratch.xml
+)
+
 # Seed-species amount API (issue #23): introspection plus pin/release of
 # the initial population, so a driver can walk a dose-response curve on
 # one loaded model instead of re-baking an XML per point.  Covers the two
