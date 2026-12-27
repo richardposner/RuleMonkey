@@ -4302,23 +4302,17 @@ struct Engine::Impl {
     for (auto& [name, slot] : eval_layout_index)
       expr_eval_.define_variable(name, &eval_vars_flat[slot]);
 
-    // Compile every global-function / rate-law expression.  A pure-TFUN
-    // function carries no wrapper expression → id -1, evaluated straight
-    // off the table.  A non-TFUN function whose expression fails to
-    // compile is a hard model error and propagates out of construction.
+    // Compile every global-function / rate-law expression.  A TFUN function
+    // with no expression has id -1 and is evaluated straight off the table.
+    // An expression that fails to compile is a hard model error and
+    // propagates out of construction, a TFUN function's included: up to
+    // 3.15.0 that one ran as the bare table value, without the rest of its
+    // expression and without an error (issue #263).
     gf_expr_id_.assign(model.functions.size(), -1);
     for (int i = 0; i < static_cast<int>(model.functions.size()); ++i) {
       auto& gf = model.functions[i];
-      if (gf.expression_text.empty())
-        continue;
-      std::string const src = strip_layout_call_args(gf.expression_text);
-      try {
-        gf_expr_id_[i] = expr_eval_.compile(src);
-      } catch (const std::exception&) {
-        if (!gf.is_tfun)
-          throw;
-        gf_expr_id_[i] = -1; // pure-TFUN: fall back to the raw table value
-      }
+      if (!gf.expression_text.empty())
+        gf_expr_id_[i] = expr_eval_.compile(strip_layout_call_args(gf.expression_text));
     }
 
     // Settle order (eval_settle_order_): a depth-first walk in declaration

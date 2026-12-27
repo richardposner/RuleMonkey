@@ -388,7 +388,12 @@ The runtime severity model is two-level:
 - **`TFUN`** — table-function rate laws backed by external `.tfun`
   files. RM searches both the XML directory and one level up to handle
   both author-side and harness-side layouts. Counter sources may be
-  `time`, a parameter, an observable, or another function.
+  `time`, a parameter, an observable, or another function. A function has
+  room for one `tfun()` call: BNG2 writes only the first one's table into
+  the XML (2.9.6 and 2.9.7), and two calls of the same table look the same
+  there as two tables, so RM refuses the model (issue #263). Give each
+  `tfun()` a function of its own and combine those:
+  `g() = tfun(…)`, `h() = tfun(…)`, `f() = g() + h()`.
 - **`TotalRate`** — a rate-law *modifier* rather than a type: it says the
   rate law gives the whole propensity rather than a rate per set of
   reactants, so RM does not multiply by the reactant match counts. That is

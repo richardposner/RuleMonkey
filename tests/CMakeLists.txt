@@ -559,6 +559,19 @@ target_include_directories(expr_eval_test PRIVATE
 
 add_test(NAME expr_eval_test COMMAND expr_eval_test)
 
+# A table function whose expression does not compile, two tfun() calls in one
+# expression included, is refused (issue #263).  It used to run as the bare
+# table value, without the rest of the expression.
+add_executable(tfun_expression_test cpp/tfun_expression_test.cpp)
+target_link_libraries(tfun_expression_test PRIVATE rulemonkey)
+
+add_test(
+    NAME tfun_expression_test
+    COMMAND tfun_expression_test
+        ${_rulemonkey_test_dir}/cpp/tfun_expression_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/tfun_expression_scratch.xml
+)
+
 # Direct unit tests for TableFunction (TFUN) interpolation.  Pin down
 # review #7 (step is right-continuous, matches BNG Network3) along with
 # linear interp + boundary clamp + ctor validation.  Same private-header

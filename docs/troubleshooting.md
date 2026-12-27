@@ -353,6 +353,17 @@ refuse the model, and so does RuleMonkey.  Write `if(x, 0, 1)` there.  In a
 derived parameter `~(x)` works (see `model_semantics.md` § "Parameter
 overrides").
 
+### "… has 2 tfun() calls in one expression"
+
+BNG2.pl accepts a function such as `f() = tfun('a.tfun', A) + tfun('b.tfun', B)`
+and its own simulators run it, but it writes only the first table into the
+XML.  Give each `tfun()` a function of its own, `g() = tfun('a.tfun', A)` and
+`h() = tfun('b.tfun', B)`, and write `f() = g() + h()`.
+
+RuleMonkey 3.15.0 and earlier ran such a function as the first table's value
+alone, without the rest of the expression and without an error (issue #263).
+NFsim puts the first table's value in place of both.
+
 ### Differs from NFsim by a small but reproducible amount
 
 RuleMonkey applies **strict BNGL semantics**: the `+` holds on both sides

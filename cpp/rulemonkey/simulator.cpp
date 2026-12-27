@@ -3050,9 +3050,8 @@ Model load_model(const std::string& xml_path,
         }
 
         // Capture the wrapper expression (may contain __TFUN__VAL__).
-        // Actual compilation happens at engine init (ExprTk); a pure-TFUN
-        // function whose expression won't compile falls back to the raw
-        // table value there.
+        // Actual compilation happens at engine init (ExprTk), which refuses
+        // an expression that won't compile, as for any function.
         auto* expr_node = find_child(fn, "Expression");
         if (expr_node && !expr_node->text.empty()) {
           gf.expression_text = trim(expr_node->text);
@@ -3062,18 +3061,29 @@ Model load_model(const std::string& xml_path,
           //   - BNG2 2.9.3 (uppercase TFUN()):   "__TFUN__VAL__" (13 chars)
           //   - BNG2 2.9.5, and the dev branch fix-tfun-has-tfuns-reset it
           //     came from (lowercase tfun()):    "__TFUN_VAL__"  (12 chars)
-          // Try the longer form first so we don't half-substitute it.
+          // Neither form contains the other.
+          std::string const slot = "__tfun_" + gf.name + "__";
+          int n_lookups = 0;
           for (const auto& [sentinel, slen] :
                std::initializer_list<std::pair<const char*, std::size_t>>{
                    {"__TFUN__VAL__", 13},
                    {"__TFUN_VAL__", 12},
                }) {
-            auto pos = et.find(sentinel);
-            if (pos != std::string::npos) {
-              et.replace(pos, slen, "__tfun_" + gf.name + "__");
-              break;
+            for (auto pos = et.find(sentinel); pos != std::string::npos;
+                 pos = et.find(sentinel, pos + slot.size())) {
+              et.replace(pos, slen, slot);
+              ++n_lookups;
             }
           }
+          // BNG2 writes the first table alone into the XML of a function
+          // that reads several, so two lookups may be of one table or of
+          // two, and the text is the same (issue #263).
+          if (n_lookups > 1)
+            throw std::runtime_error(
+                "function '" + gf.name + "' has " + std::to_string(n_lookups) +
+                " tfun() calls in one expression.  BNG2 writes only the first one's table into the "
+                "XML, so what the others read is not known.  Give each tfun() a function of its "
+                "own, and use those functions here");
         }
       } else {
         // Regular function — capture the expression source; the engine
