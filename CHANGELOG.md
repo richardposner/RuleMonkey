@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.15.1] — 2026-12-27
+
 ### Fixed
 
 - **A negative number raised to a power is now read correctly in the
@@ -5165,7 +5167,8 @@ The legacy implementation, RuleMonkey 2.0.25, was introduced in:
 > RG. *RuleMonkey: software for stochastic simulation of rule-based
 > models.* BMC Bioinformatics 11:404 (2010). PMID: 20673321.
 
-[Unreleased]: https://github.com/richardposner/RuleMonkey/compare/v3.15.0...HEAD
+[Unreleased]: https://github.com/richardposner/RuleMonkey/compare/v3.15.1...HEAD
+[3.15.1]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.15.1
 [3.15.0]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.15.0
 [3.14.3]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.14.3
 [3.14.2]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.14.2
