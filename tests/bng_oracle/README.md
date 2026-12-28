@@ -110,10 +110,10 @@ trajectories differ.
 Needs BioNetGen installs (not vendored). The committed XML and `ode`
 references are 2.9.5's, except `local_two_tags`, which is 2.9.6's, and the
 `ssa` ensembles are 2.9.3's. The command below regenerates the XML and
-`ode` references with 2.9.6 and the `ssa` ensembles with 2.9.3:
+`ode` references with 2.9.7 and the `ssa` ensembles with 2.9.3:
 
 ```bash
-BNG2=~/Simulations/BioNetGen-2.9.6/BNG2.pl \
+BNG2=~/Simulations/BioNetGen-2.9.7/BNG2.pl \
 BNG2_SSA=~/Simulations/BioNetGen-2.9.3/BNG2.pl \
     python3 tests/bng_oracle/generate_references.py
 ```
@@ -126,7 +126,7 @@ The SSA references are 2.9.3's because the mean of a 2.9.4 or 2.9.5 SSA
 ensemble over seeds is wrong (see "Which BioNetGen" in `docs/test_corpora.md`,
 and [RuleWorld/bionetgen#367](https://github.com/RuleWorld/bionetgen/issues/367)),
 so the script refuses to run an `ssa` model with either. 2.9.6 fixes that
-defect, and the script accepts it. It runs each
+defect, and the script accepts it and later releases. It runs each
 BNG2.pl with `BNGPATH` set to that BNG2.pl's own directory: BNG2.pl loads its
 Perl modules and `run_network` from `$BNGPATH` when that is set, so a
 `BNGPATH` pointing at the other install would run the other version.
