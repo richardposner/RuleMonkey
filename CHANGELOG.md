@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`set_param` now works derived parameters out from full values, as BNG2.pl
+  does (issue #267).** BNG2 writes `third 1/3` into the XML as 0.33333333, and
+  RuleMonkey worked what derives from it out from those eight digits. Where an
+  override magnified the rounding, the result was wrong, with no error or
+  warning: `1+(third-2*sixth)*big` became -9 at `big` = 1e9, for 1. And 3.15.1
+  refused valid overrides that reach a parameter the rounding had changed at
+  load, such as the remaining fraction `1-3*third`, which is 0 in BNG2 and
+  1e-08 from the eight digits. Both now give BNG2's values. In 780 random
+  overrides of ordinary expressions checked against BNG2.pl 2.9.7, none is
+  refused and none is wrong; 3.15.1 refused 195 and got 6 wrong. After an
+  override, a derived parameter can differ from 3.15.1's in the eighth digit
+  or beyond. With no override, nothing changes. An override is still refused
+  where BNG2 and RuleMonkey read the expression differently (issue #258).
+
+- **A number written `1D3` in a function or an energy pattern is now
+  refused.** BNG2.pl takes D, F and G for exponent markers and copies such a
+  number into the XML. RuleMonkey's evaluator read `1D3` as 1 times `D3`, so
+  in a model with a parameter of that name the function ran at a wrong value,
+  with no error or warning. Without one, it did not compile. The error names
+  the number and the function. The same goes for a parameter's `value=` and
+  for `evaluate_expression`. Write `1E3`. No model in the repository uses such
+  a number.
+
 ### Changed
 
 - **CI and the harness scripts run BioNetGen 2.9.7.** The

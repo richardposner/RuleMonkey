@@ -1,18 +1,26 @@
 # Fixture for param_disagreement_test.  Parameters whose expression does not
 # give RuleMonkey the number BNG2.pl writes beside it:
 #
-#   p, t   BNG2 counts a zero written `0.0` as true, and ExprTk does not.
+#   p, t, guard
+#          BNG2 counts a zero written `0.0` as true, and ExprTk does not.
 #   r      BNG2 2.9.5 and earlier give `x && y` the value of y.  2.9.6, which
 #          wrote the XML, gives 1, as ExprTk does: the test puts in the 5 that
 #          2.9.5 writes.
-#   edge   third*3 is 1 in BNG2, and 0.99999999 from the eight digits of
-#          `third` that BNG2 writes.
-#   small  near is 1.00000001234 in BNG2, and 1 in the XML.
+#   v      As p and t, but with more than the eight digits BNG2 writes.
 #
-# The rest agree.  `gap` does so to four digits only, because the rounding of
-# `lo` is large beside it.
+# BNG2 works the rest out from the full values of the others, and writes eight
+# digits of each.  From those eight digits:
 #
-# Regenerate: BNG2.pl param_disagreement_model.bngl (BioNetGen 2.9.6)
+#   edge   third*3 is 0.99999999, for 1.
+#   small  near is 1, for 1.00000001234.
+#   rest   is 1e-08, for 0, and so is `amp` - 1, which `big` magnifies.
+#   off    is 3.33e-06, for 3.3333333e-06.
+#   gap    agrees to four digits only.
+#
+# `cube` is 0 but for the last digit of a double, which BNG2 and ExprTk do not
+# get alike.
+#
+# Regenerate: BNG2.pl param_disagreement_model.bngl (BioNetGen 2.9.7)
 begin model
 begin parameters
   x     0.0
@@ -39,6 +47,22 @@ begin parameters
   n     100
   lo    n/3
   gap   33.34 - lo
+  sixth 1/6
+  big   1
+  amp   1 + (third - 2*sixth)*big
+  rest  1 - 3*third
+  tenth 10*rest + 1
+  off   third - 0.33333
+  j     5
+  v     if(x, j/3, 7)
+  ninth v^9
+  vu    v*u
+  f     0.06
+  f2    0.06
+  cube  f^3 - f*f*f2
+  three 3*cube
+  g2    5
+  guard if(b == 2, if(x, g2, 7), 1e30)
 end parameters
 begin molecule types
   A()

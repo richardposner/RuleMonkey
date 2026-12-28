@@ -441,9 +441,10 @@ void test_bng2_expr_derived_seed(const std::string& xml) {
   rulemonkey::RuleMonkeySimulator sim(xml);
   sim.set_param("AT_nM", 68.0);
 
-  // The derivation re-runs against the model's own (loaded) inputs.
-  const double expected_lt =
-      ((68.0 * 1e-9) * probe.get_parameter("NA")) * probe.get_parameter("V_sim");
+  // The derivation re-runs against the full value of NA, 6.02214076e23, as
+  // BNG2.pl's setParameter does, and not the 6.0221408e+23 in `value=`
+  // (issue #267): BNG2 2.9.7 gives 122851.671504 as well.
+  const double expected_lt = ((68.0 * 1e-9) * 6.02214076e23) * probe.get_parameter("V_sim");
   check(sim.get_parameter("LT") == expected_lt,
         "BNG2 expr cascade: set_param(AT_nM, 68) should re-derive LT to " +
             std::to_string(expected_lt) + " (got " + std::to_string(sim.get_parameter("LT")) + ")");

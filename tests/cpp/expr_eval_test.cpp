@@ -535,6 +535,57 @@ void test_respell_negative_bases() {
   check(refused, "respell_negative_bases refuses \"1D3*(-2^k)\"");
 }
 
+// refuse_bng2_numbers: a number whose exponent only BNG2 reads, and nothing
+// that merely looks like one.
+void test_refuse_bng2_numbers() {
+  using rulemonkey::expr::refuse_bng2_numbers;
+  struct Case {
+    const char* text;
+    const char* number; // named in the refusal, or "" if the text is taken
+  };
+  for (const Case& c : std::vector<Case>{
+           {"1D3", "1D3"},
+           {"a+1.5d-3*b", "1.5d-3"},
+           {"2F+5", "2F+5"},
+           {".5g2", ".5g2"},
+           {"if((a>1),2.f1,0)", "2.f1"},
+           {"1e3+1G2", "1G2"},
+           // A name, an exponent of ExprTk's, a product and a name's end.
+           {"a1D3+x_2F5", ""},
+           {"1e3+2.5E-3*a", ""},
+           {"2a+3*D3", ""},
+           {"1D", ""},
+           {"2F-a", ""},
+           {"D3-1", ""},
+           {"", ""},
+       }) {
+    std::string what;
+    try {
+      refuse_bng2_numbers(c.text);
+    } catch (const std::runtime_error& e) {
+      what = e.what();
+    }
+    std::string const want =
+        *c.number == '\0' ? "" : "the exponent of the number '" + std::string(c.number) + "' ";
+    check(want.empty() ? what.empty() : what.compare(0, want.size(), want) == 0,
+          std::string("refuse_bng2_numbers(\"") + c.text + "\") says \"" + what + "\"");
+  }
+}
+
+void test_scale_each_operand() {
+  using rulemonkey::expr::scale_each_operand;
+  using Texts = std::vector<std::string>;
+  check(scale_each_operand("a-2*a", "9") == Texts{"(a*9)-2*a", "a-(2*9)*a", "a-2*(a*9)"},
+        "scale_each_operand takes each number and name by itself");
+  check(scale_each_operand("exp (b)", "9") == Texts{"exp ((b*9))"},
+        "scale_each_operand leaves the name of a call");
+  check(scale_each_operand("(a>0) and (1e-3>b)", "9") ==
+            Texts{"((a*9)>0) and (1e-3>b)", "(a>(0*9)) and (1e-3>b)", "(a>0) and ((1e-3*9)>b)",
+                  "(a>0) and (1e-3>(b*9))"},
+        "scale_each_operand leaves `and`");
+  check(scale_each_operand("", "9").empty(), "scale_each_operand of nothing is nothing");
+}
+
 } // namespace
 
 int main() {
@@ -549,6 +600,8 @@ int main() {
     test_rate_law_scanners();
     test_respell_bng2_operators();
     test_respell_negative_bases();
+    test_refuse_bng2_numbers();
+    test_scale_each_operand();
   } catch (const std::exception& e) {
     std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
     return 2;

@@ -315,6 +315,11 @@ refuse most of these inputs, and hang or quietly fire nothing on the rest:
   `distrib_*` random draw or a syntax error in a `<Parameter value=>`, or a
   dependency cycle among the values. The constructor refuses one, naming
   the parameter, its value and the reason.
+- **A number that only BNG2 reads**, such as `1D3`, in a function, an energy
+  pattern or a `<Parameter value=>`. The constructor refuses it, naming the
+  number and where it stands, and `evaluate_expression` refuses one in its
+  text. In a `<Parameter expr=>` it leaves the parameter with no value for an
+  override, as in the next entry.
 - **An override that reaches a derived parameter with no value**: its
   `<Parameter expr=>` does not compile, or calls a function that refuses its
   arguments. `set_param`, `set_params`, `parameter_scan` and `bifurcate`

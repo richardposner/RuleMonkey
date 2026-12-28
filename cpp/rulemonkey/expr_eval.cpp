@@ -274,6 +274,22 @@ size_t skip_name(const std::string& s, size_t i) {
   return i;
 }
 
+// BNG2 takes D, F and G for the exponent marker of a number too, and ExprTk
+// does not.  Past the exponent so marked at `i`, where skip_number stopped, or
+// npos when there is none.
+size_t skip_bng2_exponent(const std::string& s, size_t i) {
+  if (i >= s.size() || std::string_view("dDfFgG").find(s[i]) == std::string_view::npos)
+    return std::string::npos;
+  size_t const digits = i + 1 < s.size() && (s[i + 1] == '+' || s[i + 1] == '-') ? i + 2 : i + 1;
+  if (digits >= s.size() || !is_digit(s[digits]))
+    return std::string::npos;
+  return skip_name(s, digits);
+}
+
+[[noreturn]] void refuse_number(const std::string& number) {
+  throw std::runtime_error("the exponent of the number '" + number + "' is not marked by e or E");
+}
+
 // The `(` at or after `i` past white space, or npos when something else comes first.
 size_t open_paren_at(const std::string& s, size_t i) {
   while (i < s.size() && is_space(s[i]))
@@ -625,17 +641,13 @@ private:
     fail();
   }
 
-  // BNG2 takes D, F and G for the exponent marker too, and ExprTk does not.
+  // The number from `start` to the cursor, if it goes on as BNG2's `1D3` does.
   void refuse_exponent_marker(size_t start) {
-    if (i_ >= s_.size() || std::string_view("dDfFgG").find(s_[i_]) == std::string_view::npos)
-      return;
-    size_t const digits = i_ + 1 < s_.size() && (s_[i_ + 1] == '+' || s_[i_ + 1] == '-') ? 2 : 1;
-    if (i_ + digits >= s_.size() || !is_digit(s_[i_ + digits]))
+    size_t const end = skip_bng2_exponent(s_, i_);
+    if (end == std::string::npos)
       return;
     stopped_at_number_ = true;
-    throw std::runtime_error("the exponent of the number '" +
-                             s_.substr(start, skip_name(s_, i_ + digits) - start) +
-                             "' is not marked by e or E");
+    refuse_number(s_.substr(start, end - start));
   }
 
   // `(` to the `)` that closes it: one sequence, or a call's, any number.
@@ -705,6 +717,47 @@ std::string respell_bng2_operators(const std::string& expr) {
     if (respeller.stopped_at_number() || has_bng2_operator(expr))
       throw;
     return expr;
+  }
+}
+
+std::vector<std::string> scale_each_operand(const std::string& expr, const std::string& factor) {
+  std::vector<std::string> out;
+  size_t i = 0;
+  while (i < expr.size()) {
+    bool const number = starts_number(expr, i);
+    if (!number && !is_name_start(expr[i])) {
+      ++i;
+      continue;
+    }
+    size_t const start = i;
+    i = number ? skip_number(expr, i) : skip_name(expr, i);
+    std::string const operand = expr.substr(start, i - start);
+    if (operand == "and" || operand == "or" ||
+        (!number && open_paren_at(expr, i) != std::string::npos))
+      continue;
+    std::string scaled = expr.substr(0, start);
+    scaled += '(';
+    scaled += operand;
+    scaled += '*';
+    scaled += factor;
+    scaled += ')';
+    scaled.append(expr, i, std::string::npos);
+    out.push_back(std::move(scaled));
+  }
+  return out;
+}
+
+void refuse_bng2_numbers(const std::string& expr) {
+  size_t i = 0;
+  while (i < expr.size()) {
+    if (starts_number(expr, i)) {
+      size_t const start = i;
+      i = skip_number(expr, i);
+      if (size_t const end = skip_bng2_exponent(expr, i); end != std::string::npos)
+        refuse_number(expr.substr(start, end - start));
+    } else {
+      i = is_name_start(expr[i]) ? skip_name(expr, i) : i + 1;
+    }
   }
 }
 

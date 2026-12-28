@@ -419,7 +419,10 @@ public:
   // instead of re-emitting XML (issue #23).  Propagation follows the
   // `<Parameter expr=>` derivations BNG2 emits; a parameter the override
   // does not reach keeps its loaded `value` exactly, so runs stay
-  // numerically identical outside the override's dependency cone.
+  // numerically identical outside the override's dependency cone.  What it
+  // does reach is worked out as BNG2.pl does it, from the full values of the
+  // other parameters and not from the eight digits of `value` (issue #267).
+  // Setting a parameter to its loaded value moves nothing.
   //
   // Throws std::runtime_error if `name` is not a parameter declared in the
   // loaded XML, or if a session is currently active; call `destroy_session()`
@@ -431,9 +434,8 @@ public:
   // Throws too, and leaves the overrides as they were, if the override
   // reaches a derived parameter it cannot work out: one whose `expr=` has no
   // value, or did not give the parameter's own `value=` at load (issue #258).
-  // BNG2.pl then reads the text differently, or the rounding of `value=`
-  // changes what the text gives.  The message names the parameter.  Override
-  // it as well, first or in the same `set_params`, to say what it is.
+  // BNG2.pl then reads the text differently.  The message names the parameter.
+  // Override it as well, first or in the same `set_params`, to say what it is.
   void set_param(const std::string& name, double value);
 
   // Sets several parameter overrides as one change (issue #159).  Each name
