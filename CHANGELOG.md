@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Functions and energy patterns now read the full values of the parameters,
+  as BNG2.pl's simulators do (issue #269).** BNG2 writes `third 1/3` into the
+  XML as 0.33333333, and functions were evaluated from those eight digits. No
+  override was needed, and there was no error or warning: with `big` at 1e9,
+  `100+(third-2*sixth)*big` ran at 90 and `if(third*3==1,100,10)` at 10, for
+  100 and 100. An energy pattern with such a term gave about 253 bound pairs
+  for BNG2's 150.5. `evaluate_expression`, Arrhenius rates and a table read at
+  a parameter are fixed too. `get_parameter` still gives the number in the
+  XML. NFsim reads the eight digits, so the two now differ where the rounding
+  matters. Of the 331 test models, three change (`example2_fit`,
+  `example3_fit` and `egfr_nf_iter5p12h10`), each by less than 1 part in 10
+  million and in function values only.
+
 - **`set_param` now works derived parameters out from full values, as BNG2.pl
   does (issue #267).** BNG2 writes `third 1/3` into the XML as 0.33333333, and
   RuleMonkey worked what derives from it out from those eight digits. Where an

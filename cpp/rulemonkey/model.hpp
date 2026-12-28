@@ -297,6 +297,9 @@ struct RateLaw {
   RateLawType type = RateLawType::Ele;
   double rate_value = 0.0;
   std::string rate_expr; // symbolic source — re-resolved in apply_overrides
+  // An Arrhenius rule the load-time expansion wrote: rate_expr is worked out
+  // from Model::function_parameters.
+  bool from_energies = false;
   bool is_total_rate = false;
 
   // For Function rate law
@@ -1000,8 +1003,15 @@ struct Model {
   std::unordered_map<std::string, double> parameters;
   std::vector<std::string> parameter_names_ordered;
 
+  // The same parameters as functions, energy patterns and Arrhenius rates read
+  // them: in full, as BNG2.pl's simulators do.  `parameters` has the eight
+  // digits of `<Parameter value=>`, from which `100+(third-2*sixth)*big` is 90
+  // at big = 1e9, for 100 (issue #269).  Set by the simulator, with the
+  // overrides in force; has every name in `parameters`.
+  std::unordered_map<std::string, double> function_parameters;
+
   // The `<Parameter value=>` attribute verbatim, keyed by parameter id.
-  // This is the LOAD-TIME source of truth: it is what NFsim reads, so
+  // This is what `parameters` holds after load: it is what NFsim reads, so
   // resolving it (rather than `expr=`) keeps RM's cold-start numbers in
   // NFsim parity even where BNG2's writer rounds `value` to fewer digits
   // than `expr` carries (e.g. `value="6.0221408e+23" expr="6.02214076e23"`).
@@ -1018,10 +1028,11 @@ struct Model {
   // a number, so re-resolving it can never propagate an override, while
   // re-resolving `expr` can (issue #23).
   //
-  // Used only by RuleMonkeySimulator::Impl::sync_parameters, and only for
-  // parameters whose expr-resolved value actually moves under the active
-  // overrides — see the symbolic-baseline gate there, which is what keeps
-  // the no-override path bit-identical to `value`.  Entries are absent for
+  // `parameters` takes a value from here only where the active overrides
+  // actually move it — see the symbolic-baseline gate in
+  // RuleMonkeySimulator::Impl, which keeps the rest bit-identical to
+  // `value`.  `function_parameters` takes it wherever it agrees with the
+  // eight digits of `value`.  Entries are absent for
   // parameters that declare no `expr` (hand-authored XML), and those keep
   // the `parameter_value_attrs` behaviour.
   std::unordered_map<std::string, std::string> parameter_expr_attrs;

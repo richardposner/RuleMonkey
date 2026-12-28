@@ -69,6 +69,18 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/param_disagreement_scratch.xml
 )
 
+# Functions, energy patterns and Arrhenius rates read the full values of the
+# parameters, and not the eight digits of them in the XML (issue #269).
+add_executable(function_parameters_test cpp/function_parameters_test.cpp)
+target_link_libraries(function_parameters_test PRIVATE rulemonkey)
+
+add_test(
+    NAME function_parameters_test
+    COMMAND function_parameters_test
+        ${_rulemonkey_test_dir}/cpp/function_parameters_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/function_parameters_scratch.xml
+)
+
 # A number such as `1D3`, which BNG2.pl takes and ExprTk reads as 1*D3, is
 # refused by name wherever RuleMonkey reads an expression.
 add_executable(bng2_number_test cpp/bng2_number_test.cpp)

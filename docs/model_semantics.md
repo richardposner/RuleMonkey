@@ -531,7 +531,7 @@ The runtime severity model is two-level:
   <Parameter id="LT" type="Constant" value="1806.6422" expr="((AT_nM*1e-9)*NA)*V_sim"/>
   ```
 
-  Load-time resolution reads `value`, because that is what NFsim reads
+  A loaded parameter is `value`, because that is what NFsim reads
   and BNG2 does not always write the two to the same precision (`NA`
   comes out as `value="6.0221408e+23"` against `expr="6.02214076e23"`).
   The override cascade reads `expr`, because a collapsed number
@@ -556,6 +556,16 @@ The runtime severity model is two-level:
   worked from the eight digits, and gave -9. `get_parameter("third")` is
   still 0.33333333 while no override moves it, and setting it to that number
   moves nothing.
+
+- **Functions, energy patterns and Arrhenius rates read the full values too,
+  with or without an override** (issue #269). With `big` at 1e9, a function
+  `100+(third-2*sixth)*big` is 100 and `if(third*3==1,100,10)` is 100, as in
+  BNG2's own simulators. Up to 3.15.1 they were 90 and 10. NFsim reads the
+  eight digits, so it still gives those, and the two can differ in a model
+  where the rounding matters. So does a table function read at a parameter,
+  and `evaluate_expression`: `third*3 == 1` is 1 there, though
+  `get_parameter("third")` is 0.33333333. Rate constants and seed amounts are
+  the numbers in the XML, which BNG2 has worked out from the full values.
 
 - **The cascade reads `expr` as BNG2 writes it.** BNG2.pl accepts
   operators that ExprTk, which evaluates RuleMonkey's expressions, refuses
@@ -613,7 +623,8 @@ The runtime severity model is two-level:
     reads it, such as `p^9`, has to agree to 1 part in 10,000. An override of
     something else it reads is worked out from those digits, so one that
     magnifies their rounding, as `big` does in `1+(p-c/3)*big`, is off by as
-    much and is not refused. Set `p` as well to avoid it.
+    much and is not refused (issue #270). A function that reads `p` so is off
+    without an override. Set `p` to its full value to avoid both.
 
   In 39,580 parameters from 1,589 models the first comparison is never off by
   more than the rounding of the eighth digit. Both are made at the loaded

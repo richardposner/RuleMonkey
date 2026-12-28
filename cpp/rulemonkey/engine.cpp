@@ -4282,11 +4282,9 @@ struct Engine::Impl {
     // Parameters are constant for the lifetime of the engine
     // (set_param is rejected during an active session and rebuilds the
     // engine on the next run), so write them into eval_vars_flat once
-    // here instead of re-reading model.parameters on every rate eval.
+    // here instead of re-reading the map on every rate eval.
     for (int i = 0; i < static_cast<int>(model.parameter_names_ordered.size()); ++i) {
-      auto& name = model.parameter_names_ordered[i];
-      auto it = model.parameters.find(name);
-      eval_vars_flat[i] = (it != model.parameters.end()) ? it->second : 0.0;
+      eval_vars_flat[i] = model.function_parameters.at(model.parameter_names_ordered[i]);
     }
 
     // Bind every layout slot into the ExprTk evaluator by address.
@@ -7384,8 +7382,8 @@ struct Engine::Impl {
     case TfunCounterSource::Time:
       return current_time;
     case TfunCounterSource::Parameter: {
-      auto it = model.parameters.find(gf.tfun_counter_name);
-      return (it != model.parameters.end()) ? it->second : 0.0;
+      auto it = model.function_parameters.find(gf.tfun_counter_name);
+      return (it != model.function_parameters.end()) ? it->second : 0.0;
     }
     case TfunCounterSource::Observable: {
       for (int i = 0; i < static_cast<int>(model.observables.size()); ++i) {
@@ -7540,10 +7538,8 @@ struct Engine::Impl {
     // Collect every resolvable name, model symbols first, `extra` last
     // (so an explicit override shadows a model symbol on a name clash).
     std::unordered_map<std::string, double> values;
-    for (const auto& name : model.parameter_names_ordered) {
-      auto it = model.parameters.find(name);
-      values[name] = (it != model.parameters.end()) ? it->second : 0.0;
-    }
+    for (const auto& name : model.parameter_names_ordered)
+      values[name] = model.function_parameters.at(name);
     values["t"] = current_time;
     for (int i = 0; i < static_cast<int>(model.observables.size()); ++i)
       values[model.observables[i].name] = eval_vars_flat[eval_obs_slot[i]];

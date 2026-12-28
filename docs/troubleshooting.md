@@ -394,6 +394,11 @@ removed in 4.0 (issue #139).
 See `model_semantics.md` § "Strict BNGL semantics" for the precise
 LHS-`+` and RHS-`+` rules RM enforces.
 
+A function can also differ, where it depends on more than eight digits of a
+parameter.  BNG2 writes `third 1/3` into the XML as 0.33333333.  NFsim takes
+`if(third*3==1,100,10)` for 10, and RuleMonkey takes it for 100, as BNG2's
+own simulators do (issue #269; up to 3.15.1 RuleMonkey gave 10 too).
+
 ### Function rate law goes negative
 
 If a function rate law in your BNGL can evaluate to a negative number
