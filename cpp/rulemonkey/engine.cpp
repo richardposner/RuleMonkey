@@ -7570,6 +7570,7 @@ struct Engine::Impl {
 
     int id = -1;
     try {
+      expr::refuse_bng2_numbers(expr);
       id = ev.compile(expr);
     } catch (const std::exception& e) {
       throw std::runtime_error("evaluate_expression: cannot compile '" + expr + "': " + e.what());

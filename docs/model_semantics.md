@@ -549,6 +549,14 @@ The runtime severity model is two-level:
   overridable even though BNG2 emitted its `value` as a literal. That
   was not true before 3.7.0 — see the issue #23 entry in the changelog.
 
+- **The cascade works from full values, as BNG2 does** (issue #267). BNG2
+  writes `third 1/3` as `value="0.33333333" expr="1/3"`, and works what
+  derives from it out from 1/3. So does the cascade: after
+  `set_param("big", 1e9)`, `1+(third-2*sixth)*big` is 1. Up to 3.15.1 it
+  worked from the eight digits, and gave -9. `get_parameter("third")` is
+  still 0.33333333 while no override moves it, and setting it to that number
+  moves nothing.
+
 - **The cascade reads `expr` as BNG2 writes it.** BNG2.pl accepts
   operators that ExprTk, which evaluates RuleMonkey's expressions, refuses
   or misreads, and copies them into `expr`. The cascade respells them
@@ -595,24 +603,32 @@ The runtime severity model is two-level:
   ```
 
   Before, `p` stayed at 5. Writing the zero as `0`, or the second case as
-  `if(a>1,c,0)`, avoids the refusal. Two comparisons decide:
+  `if(a>1,c,0)`, avoids the refusal. Two rules decide:
 
-  - Worked out as BNG2 does it, from the full values of the parameters it
-    reads, the expression has to give the eight digits of `value`.
-  - Worked out from the loaded, rounded values, which is what the cascade
-    has, it has to give `value` to 1 part in 10,000. A condition such as
-    `third*3 == 1` is true of 1/3 and false of the 0.33333333 in the XML.
+  - Worked out from the full values of the parameters it reads, the
+    expression has to give the eight digits of `value`, or miss them by no
+    more than the last digit of a double does: `1-f^2-2*f*(1-f)-(1-f)^2` can
+    be 0 in one and 1e-16 in the other.
+  - A parameter that is refused is known to its eight digits only. One that
+    reads it, such as `p^9`, has to agree to 1 part in 10,000. An override of
+    something else it reads is worked out from those digits, so one that
+    magnifies their rounding, as `big` does in `1+(p-c/3)*big`, is off by as
+    much and is not refused. Set `p` as well to avoid it.
 
   In 39,580 parameters from 1,589 models the first comparison is never off by
-  more than the rounding of the eighth digit, and the second by at most 2
-  parts in 100,000. Both are made at the loaded values, so a difference that
-  happens not to show there is not found: `if(x && z, c, 7)` with `x 0.0` and
-  `z 0` is 7 for both, and after `set_param("z", 1)` it is `c` for BNG2 2.9.6
-  and 7 here.
+  more than the rounding of the eighth digit. Both are made at the loaded
+  values, so a difference that happens not to show there is not found:
+  `if(x && z, c, 7)` with `x 0.0` and `z 0` is 7 for both, and after
+  `set_param("z", 1)` it is `c` for BNG2 2.9.6 and 7 here.
 - **The operators are respelled in `expr` only.** In a function, an energy
   pattern or a `value` attribute, `**`, `!`, `~` and `~=` are refused with
   an error. BNG2.pl's own ODE solver and NFsim refuse them in a function
   too. Write `^`, `if(x,0,1)` and `!=` there.
+- **A number such as `1D3` is refused everywhere.** BNG2 takes D, F and G
+  for the exponent marker of a number, and copies it into the XML as it is
+  written. ExprTk reads `1D3` as 1 times a parameter `D3`, and `2F-5` as 2
+  times `F`, less 5. Up to 3.15.1 a function ran so where the model has such a
+  parameter. BNG2.pl itself takes `1D3` in a parameter as 1. Write `1E3`.
 - **`-2^k` is `(-2)^k` in a function and an energy pattern too** (issue
   #261). BNG2 2.9.3 leaves out those brackets everywhere, and writes a
   negated power as `-(2^k)`, so the text has one meaning. Up to 3.15.0

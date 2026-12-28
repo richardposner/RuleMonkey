@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Created by BioNetGen 2.9.6  -->
+<!-- Created by BioNetGen 2.9.7  -->
 <sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
   <model id="param_disagreement_model">
     <ListOfParameters>
@@ -27,6 +27,22 @@
       <Parameter id="n" type="Constant" value="100" expr="100"/>
       <Parameter id="lo" type="Constant" value="33.333333" expr="n/3"/>
       <Parameter id="gap" type="Constant" value="0.0066666667" expr="33.34-lo"/>
+      <Parameter id="sixth" type="Constant" value="0.16666667" expr="1/6"/>
+      <Parameter id="big" type="Constant" value="1" expr="1"/>
+      <Parameter id="amp" type="Constant" value="1" expr="1+((third-(2*sixth))*big)"/>
+      <Parameter id="rest" type="Constant" value="0" expr="1-(3*third)"/>
+      <Parameter id="tenth" type="Constant" value="1" expr="(10*rest)+1"/>
+      <Parameter id="off" type="Constant" value="3.3333333e-6" expr="third-0.33333"/>
+      <Parameter id="j" type="Constant" value="5" expr="5"/>
+      <Parameter id="v" type="Constant" value="1.6666667" expr="if(x,(j/3),7)"/>
+      <Parameter id="ninth" type="Constant" value="99.22903" expr="v^9"/>
+      <Parameter id="vu" type="Constant" value="5" expr="v*u"/>
+      <Parameter id="f" type="Constant" value="0.06" expr="0.06"/>
+      <Parameter id="f2" type="Constant" value="0.06" expr="0.06"/>
+      <Parameter id="cube" type="Constant" value="-2.7105054e-20" expr="(f^3)-((f*f)*f2)"/>
+      <Parameter id="three" type="Constant" value="-8.1315163e-20" expr="3*cube"/>
+      <Parameter id="g2" type="Constant" value="5" expr="5"/>
+      <Parameter id="guard" type="Constant" value="5" expr="if((b==2),if(x,g2,7),1e30)"/>
       <Parameter id="_InitialConc1" type="Constant" value="30" expr="5*w"/>
       <Parameter id="_rateLaw1" type="Constant" value="0.6" expr="0.1*w"/>
     </ListOfParameters>

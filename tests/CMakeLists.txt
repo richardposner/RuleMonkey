@@ -56,8 +56,9 @@ add_test(
 
 # An override that reaches a parameter whose `expr=` did not give its own
 # `value=` at load is refused (issue #258): BNG2.pl and ExprTk read it
-# differently, or the rounding of what it reads changes it.  It used to keep
-# the loaded value without a word.
+# differently.  It used to keep the loaded value without a word.  Any other is
+# worked out from the full values of what it reads, as BNG2.pl does, and not
+# from the eight digits of them in the XML (issue #267).
 add_executable(param_disagreement_test cpp/param_disagreement_test.cpp)
 target_link_libraries(param_disagreement_test PRIVATE rulemonkey)
 
@@ -66,6 +67,18 @@ add_test(
     COMMAND param_disagreement_test
         ${_rulemonkey_test_dir}/cpp/param_disagreement_model.xml
         ${CMAKE_CURRENT_BINARY_DIR}/param_disagreement_scratch.xml
+)
+
+# A number such as `1D3`, which BNG2.pl takes and ExprTk reads as 1*D3, is
+# refused by name wherever RuleMonkey reads an expression.
+add_executable(bng2_number_test cpp/bng2_number_test.cpp)
+target_link_libraries(bng2_number_test PRIVATE rulemonkey)
+
+add_test(
+    NAME bng2_number_test
+    COMMAND bng2_number_test
+        ${_rulemonkey_test_dir}/cpp/bng2_number_model.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/bng2_number_scratch.xml
 )
 
 # A negative number raised to a power in a function or an energy, in XML from

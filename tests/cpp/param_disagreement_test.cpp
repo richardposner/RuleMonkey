@@ -1,5 +1,5 @@
-// An override that reaches a parameter whose expression did not give its own
-// value at load is refused (issue #258).
+// What an override makes of a derived parameter is what BNG2.pl makes of it, or
+// the override is refused.
 //
 // BNG2.pl writes a derived parameter twice, as its text (`expr=`) and as the
 // number it worked out (`value=`), and RuleMonkey's evaluator can give the
@@ -7,12 +7,16 @@
 // 2.9.5 gives `(a>1)&&c` the value of c.  The set_param cascade took an
 // expression whose number had not moved as one the override does not reach.
 // For `x 0.0`, `p if(x,c,7)`, that number is 7 whatever c is, so
-// set_param("c", 4) left p at the loaded 5, without a word, for BNG2's 4.
+// set_param("c", 4) left p at the loaded 5, without a word, for BNG2's 4
+// (issue #258).  Such an override is refused.
 //
-// The eight digits BNG2 writes can do the same with no difference in how the
-// text is read: `third*3 == 1` is true of 1/3 and false of 0.33333333.
+// The rounding of the numbers in the XML is no such difference (issue #267).
+// BNG2 works from 1/3 and writes 0.33333333, and the cascade worked from what
+// is written.  `third*3 == 1` and `1-3*third` did not come out as BNG2 has them
+// and were refused, and `1+(third-2*sixth)*big` did at big = 1, and then was -9
+// at 1e9, for 1, without a word.
 //
-// The expected values are BNG2.pl 2.9.6's, from setParameter on the fixture.
+// The expected values are BNG2.pl 2.9.7's, from setParameter on the fixture.
 
 #include "rulemonkey/simulator.hpp"
 
@@ -174,16 +178,35 @@ int main(int argc, char* argv[]) {
     check_refused(xml, "c", 4, "'p' (if(x,c,7))", "7", "5");
     check_refused(xml_2_9_5, "d", 4, "'r' (((a>1)!=0) and (d!=0))", "1", "5");
     check_refused(xml, "b", 1, "'t' (if(x,s,7))", "7", "6");
-    // They read it alike, and the eight digits of what it reads change it.
-    check_refused(xml, "e", 4, "'edge' (if(((third*3)==1),e,7))", "7", "5");
-    check_refused(xml, "h", 4, "'small' ((near-1)*h)", "0", "6.17e-8");
+    check_refused(xml, "j", 4, "'v' (if(x,(j/3),7))", "7", "1.6666667");
 
-    // 2.9.6 writes the 1 that ExprTk gives.
+    // The 1e30 is no reason to put 7 for 5 down to rounding.
+    check_refused(xml, "g2", 4, "'guard' (if((b==2),if(x,g2,7),1e30))", "7", "5");
+
+    // They read it alike, and the eight digits of what it reads would change it
+    // (issue #267): a condition, a difference, one the override magnifies, and
+    // what derives from them.
+    check_taken(xml, "e", 4, {{"edge", 4}});
+    check_taken(xml, "h", 4, {{"small", 4.936e-8}});
+    check_taken(xml, "big", 1e9, {});
+    check_taken(xml, "third", 0.3,
+                {{"edge", 7}, {"amp", 0.96666667}, {"rest", 0.1}, {"tenth", 2}, {"off", -0.03333}});
+    check_taken(xml, "third", 0.5,
+                {{"edge", 7}, {"amp", 1.1666667}, {"rest", -0.5}, {"tenth", -4}, {"off", 0.16667}});
+    // 0.33333333 is how the XML writes 1/3, so setting it moves nothing.
+    check_taken(xml, "third", 0.33333333, {});
+    // The last digit of a double, and what derives from it.
+    check_taken(xml, "f2", 0.01, {{"cube", 0.00018}, {"three", 0.00054}});
+    // `v` is known to eight digits only, whose rounding the ninth power
+    // magnifies.  Once it is set, what derives from it is exact.
+    check_taken(xml, "v", 2, {{"ninth", 512}, {"vu", 6}});
+
+    // 2.9.6 and later write the 1 that ExprTk gives.
     check_taken(xml, "d", 4, {});
     // The control: a zero written `0` is false in both.
     check_taken(xml, "g", 4, {});
-    check_taken(xml, "u", 4, {{"w", 8}, {"_InitialConc1", 40}, {"_rateLaw1", 0.8}});
-    // The digits `gap` loses to rounding are no disagreement.
+    check_taken(xml, "u", 4,
+                {{"w", 8}, {"vu", 6.6666667}, {"_InitialConc1", 40}, {"_rateLaw1", 0.8}});
     check_taken(xml, "n", 90, {{"lo", 30}, {"gap", 3.34}});
     // An override that moves nothing reaches nothing.
     check_taken(xml, "c", 5, {});
@@ -200,7 +223,7 @@ int main(int argc, char* argv[]) {
     std::fprintf(stderr, "\n%d assertion(s) failed\n", g_failures);
     return 1;
   }
-  std::fprintf(stderr, "OK: an override that reaches a parameter whose expression did not give its "
-                       "value at load is refused\n");
+  std::fprintf(stderr, "OK: an override gives the derived parameters BNG2.pl's values, or is "
+                       "refused\n");
   return 0;
 }

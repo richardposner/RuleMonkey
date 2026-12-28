@@ -1,0 +1,39 @@
+# Fixture for bng2_number_test, which writes 1D3 for 1E3 and 2F-1 for 2E-1 into
+# the XML.  BNG2.pl takes D, F and G for the exponent marker of a number too,
+# and copies such a number into a function's body and an energy pattern as it is
+# written.  The model has a parameter for each to be mistaken for: ExprTk reads
+# 1D3 as 1*D3 and 2F-1 as 2*F-1.
+#
+# Regenerate: BNG2.pl bng2_number_model.bngl (BioNetGen 2.9.7)
+begin model
+begin parameters
+  D3    2
+  F     1
+  a1D3  3
+end parameters
+begin molecule types
+  A(b)
+  B(a)
+  D()
+end molecule types
+begin seed species
+  A(b) 100
+  B(a) 100
+end seed species
+begin observables
+  Molecules Dtot D()
+end observables
+begin functions
+  f() 1E3*a1D3
+end functions
+begin energy patterns
+  A(b!1).B(a!1) 2E-1*a1D3
+end energy patterns
+begin reaction rules
+  A(b) + B(a) <-> A(b!1).B(a!1) Arrhenius(0.5, 0)
+  0 -> D() f()
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

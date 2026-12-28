@@ -207,4 +207,17 @@ std::string respell_bng2_operators(const std::string& expr);
 // text that does.
 std::string respell_negative_bases(const std::string& expr);
 
+// `expr` once for each number and each name in it that is not called, with that
+// one multiplied by `factor`: `a-2*a` and "9" give `(a*9)-2*a`, `a-(2*9)*a` and
+// `a-2*(a*9)`.
+std::vector<std::string> scale_each_operand(const std::string& expr, const std::string& factor);
+
+// Throws std::runtime_error, naming the number, if `expr` holds one such as
+// `1D3`, `2F-5` or `1.5g2`.  BNG2 takes D, F and G for exponent markers and
+// copies the number into a function as it is written.  ExprTk multiplies there
+// instead: `1D3` is 1*D3 where the model has a D3, and `2F-5` is 2*F-5 where it
+// has an F.  BNG2.pl itself works out `1D3` as 1.  So the text has no meaning
+// to rely on.
+void refuse_bng2_numbers(const std::string& expr);
+
 } // namespace rulemonkey::expr
