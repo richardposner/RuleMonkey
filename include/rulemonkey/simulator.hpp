@@ -329,7 +329,9 @@ public:
   // see them between events.  The `extra` map supplies additional
   // name=value bindings layered on top; an `extra` name shadows a model
   // symbol on a clash, so callers can probe "what would this expression
-  // be if X were Y" without mutating session state.
+  // be if X were Y" without mutating session state.  A parameter counts with
+  // its full value here, as it does in a function: `third*3 == 1` is true of
+  // `third 1/3`, for which get_parameter() returns the 0.33333333 in the XML.
   //
   // Non-const for the same reason as get_observable_values(): a
   // between-event call recomputes observables (and the functions derived
@@ -343,7 +345,8 @@ public:
   // for the named declared parameter, accounting for any active overrides.
   // Derived parameter expressions (e.g., `B = 2*A` declared in the BNGL)
   // re-resolve when their inputs are overridden, so this reflects the
-  // post-cascade value, not the parsed-at-load-time value.
+  // post-cascade value, not the parsed-at-load-time value.  A parameter that no
+  // override moves is given with the eight digits BNG2 writes of it.
   double get_parameter(const std::string& name) const;
 
   // Saves the active session state to a file. The session must be active.

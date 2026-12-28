@@ -2194,6 +2194,7 @@ try_expand_arrhenius(Rule& base, const XmlNode& rl_node, const EnergyFunction& e
     else
       model.rules.push_back(
           build_energy_unbinding_rule(model, nm + "_rev", t1, s1, t2, s2, variants[i], rate, expr));
+    model.rules.back().rate_law.from_energies = true;
   }
   return ArrheniusPath::Consumed;
 }
@@ -5339,9 +5340,10 @@ struct RuleMonkeySimulator::Impl {
   // parameter out from all of them (`expr="1/3"`).  The cascade does the same:
   // from the eight digits, `1+(third-2*sixth)*big` is -9 at big = 1e9, for 1
   // (issue #267).  A parameter no override reaches still keeps its loaded
-  // `value`; its full value only feeds those that read it.
+  // `value`; its full value only feeds the parameters, functions and energy
+  // patterns that read it.
   //
-  // Worked out from the `<Parameter expr=>` texts, once, on first use: it
+  // Worked out from the `<Parameter expr=>` texts, once, at load: it
   // depends only on the parsed model.  Where RuleMonkey cannot work one out
   // (`disagreements_`, or no value), this is the loaded value.
   std::unordered_map<std::string, double> full_values_;
@@ -5357,7 +5359,6 @@ struct RuleMonkeySimulator::Impl {
   // calling set_param on an unrelated parameter would silently re-round
   // every derived quantity in the model to expr precision (issue #23).
   std::unordered_map<std::string, double> symbolic_base_;
-  bool symbolic_base_ready_ = false;
 
   // The parameters whose `<Parameter expr=>` does not give their own
   // `value=` with no overrides in force, and what it gives instead.  The
@@ -5468,9 +5469,6 @@ struct RuleMonkeySimulator::Impl {
   // All of it is judged at the loaded values.  A text that BNG2.pl reads
   // differently and that agrees there by chance is not found.
   void build_symbolic_baseline() {
-    if (symbolic_base_ready_)
-      return;
-    symbolic_base_ready_ = true;
     std::unordered_set<std::string> rounded;
     // Each pass settles the parameters whose inputs the last one settled.
     std::size_t const max_passes = model.parameter_names_ordered.size() + 1;
@@ -5502,8 +5500,6 @@ struct RuleMonkeySimulator::Impl {
   void sync_parameters() {
     reset_to_loaded_values();
     if (!param_overrides.empty()) {
-      // Needs the loaded values in the map (see build_symbolic_baseline).
-      build_symbolic_baseline();
       // The cascade works from the full values.  An override to the loaded
       // value moves nothing: 0.33333333 is how the XML writes 1/3.
       for (auto& [name, val] : model.parameters) {
@@ -5513,6 +5509,8 @@ struct RuleMonkeySimulator::Impl {
         val = moved ? oit->second : full_values_.at(name);
       }
       cascade_overrides();
+      // Functions and energy patterns read these (issue #269).
+      model.function_parameters = model.parameters;
       // What no override moved has its loaded `value`.
       for (auto& [name, val] : model.parameters)
         if (same_parameter_value(val, full_values_.at(name)))
@@ -5520,6 +5518,8 @@ struct RuleMonkeySimulator::Impl {
       for (const auto& [name, val] : param_overrides)
         if (auto const it = model.parameters.find(name); it != model.parameters.end())
           it->second = val;
+    } else {
+      model.function_parameters = full_values_;
     }
 
     // Throws, leaving the parameters as resolved; set_param and the scan
@@ -5717,6 +5717,43 @@ struct RuleMonkeySimulator::Impl {
     return on_session([&](Engine& engine) { return engine.run(ts, should_continue); });
   }
 
+  // Work the Arrhenius rates, and the energies they are counted from, out from
+  // the full values (issue #269).
+  void resolve_energies() {
+    if (std::none_of(model.rules.begin(), model.rules.end(), [](const Rule& rule) {
+          return rule.rate_law.from_energies || rule.rate_law.arrhenius;
+        }))
+      return;
+    // The evaluator reads `model.parameters` in place, so lend that the full
+    // values.
+    std::unordered_map<std::string, double> const shown = model.parameters;
+    auto const put = [&](const std::unordered_map<std::string, double>& from) {
+      for (auto& [name, val] : model.parameters)
+        val = from.at(name);
+    };
+    put(model.function_parameters);
+    try {
+      for (auto& rule : model.rules) {
+        auto& rl = rule.rate_law;
+        if (rl.from_energies)
+          rl.rate_value = resolve_cached(rl.rate_expr, param_eval_, param_eval_ids_);
+        // An Arrhenius rule on the exact path counts its rate at each firing
+        // from phi, Ea0 and the energy patterns' energies (issue #109).
+        if (rl.arrhenius) {
+          rl.arr_phi = resolve_cached(rl.arr_phi_expr, param_eval_, param_eval_ids_);
+          rl.arr_ea0 = resolve_cached(rl.arr_ea0_expr, param_eval_, param_eval_ids_);
+        }
+      }
+      for (auto& ep : model.arrhenius.patterns)
+        if (!ep.energy_expr.empty())
+          ep.energy = resolve_cached(ep.energy_expr, param_eval_, param_eval_ids_);
+    } catch (...) {
+      put(shown);
+      throw;
+    }
+    put(shown);
+  }
+
   // Full override application: parameter cascade + re-resolve every
   // parsed-at-load-time numeric field that the engine reads directly
   // (Ele rate constants, MM kcat/Km, initial species concentrations,
@@ -5749,10 +5786,10 @@ struct RuleMonkeySimulator::Impl {
     // Re-resolve them here so set_param overrides actually reach Engine
     // (which reads `rate_value` / `mm_kcat` / `mm_Km` directly for the
     // non-dynamic paths). Function rate laws evaluate against eval_vars
-    // built live from `model.parameters`, so they need no fix-up.
+    // built live from `model.function_parameters`, so they need no fix-up.
     for (auto& rule : model.rules) {
       auto& rl = rule.rate_law;
-      if (rl.type == RateLawType::Ele && !rl.rate_expr.empty())
+      if (rl.type == RateLawType::Ele && !rl.rate_expr.empty() && !rl.from_energies)
         rl.rate_value = resolve_cached(rl.rate_expr, param_eval_, param_eval_ids_);
       else if (rl.type == RateLawType::MM) {
         if (!rl.mm_kcat_expr.empty())
@@ -5760,16 +5797,8 @@ struct RuleMonkeySimulator::Impl {
         if (!rl.mm_Km_expr.empty())
           rl.mm_Km = resolve_cached(rl.mm_Km_expr, param_eval_, param_eval_ids_);
       }
-      // An Arrhenius rule on the exact path counts its rate at each firing
-      // from phi, Ea0 and the energy patterns' energies (issue #109).
-      if (rl.arrhenius) {
-        rl.arr_phi = resolve_cached(rl.arr_phi_expr, param_eval_, param_eval_ids_);
-        rl.arr_ea0 = resolve_cached(rl.arr_ea0_expr, param_eval_, param_eval_ids_);
-      }
     }
-    for (auto& ep : model.arrhenius.patterns)
-      if (!ep.energy_expr.empty())
-        ep.energy = resolve_cached(ep.energy_expr, param_eval_, param_eval_ids_);
+    resolve_energies();
 
     // Initial species concentrations are likewise baked at parse time
     // (Engine reads SpeciesInit::concentration during init_species), but
@@ -5910,6 +5939,10 @@ RuleMonkeySimulator::RuleMonkeySimulator(const std::string& xml_path, Method met
   // set_param re-resolution (sync_parameters / apply_overrides).
   impl_->build_param_evaluator();
   impl_->base_parameters = impl_->model.parameters;
+  // load_model worked with the eight digits of each `value`.
+  impl_->build_symbolic_baseline();
+  impl_->model.function_parameters = impl_->full_values_;
+  impl_->resolve_energies();
   impl_->obs_names = impl_->model.observable_names_ordered;
   impl_->param_names = impl_->model.parameter_names_ordered;
   // Global (non-local) functions only, and not the `reactant_N()`
