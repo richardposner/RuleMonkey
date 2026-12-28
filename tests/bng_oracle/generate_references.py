@@ -30,7 +30,7 @@ BIASED_SSA_VERSIONS below), and this script refuses to make one with either.
 2.9.6 draws from a portable generator and is not biased.
 
 Usage:
-    BNG2=~/Simulations/BioNetGen-2.9.6/BNG2.pl \
+    BNG2=~/Simulations/BioNetGen-2.9.7/BNG2.pl \
     BNG2_SSA=~/Simulations/BioNetGen-2.9.3/BNG2.pl \
         python3 tests/bng_oracle/generate_references.py
     ... --model context_sampler      # just one

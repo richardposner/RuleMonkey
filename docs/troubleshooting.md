@@ -498,7 +498,7 @@ cannot tell what `p` becomes.  The usual causes:
 
 - A zero written `0.0` used as a condition.  Write it `0`.
 - `x && y` used as a number, in XML from BNG2 2.9.5 or earlier.  Write
-  `if(x,y,0)` if you mean the value of `y`, or regenerate with 2.9.6.
+  `if(x,y,0)` if you mean the value of `y`, or regenerate with 2.9.6 or later.
 - An `==` between computed values, such as `third*3 == 1`.  Compare against
   a range instead.
 - A `value=` edited by hand, with the `value=` of what derives from it left

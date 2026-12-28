@@ -90,7 +90,7 @@ RM_DRIVER = os.environ.get(
 NFSIM = os.environ.get("NFSIM_BIN", "")
 BNG2 = os.environ.get(
     "BNG2",
-    os.path.expanduser("~/Simulations/BioNetGen-2.9.6/BNG2.pl"),
+    os.path.expanduser("~/Simulations/BioNetGen-2.9.7/BNG2.pl"),
 )
 # The BNG2 that makes the SSA references: 2.9.3, never a release in
 # BIASED_SSA_VERSIONS.

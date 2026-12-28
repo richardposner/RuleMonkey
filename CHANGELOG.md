@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **CI and the harness scripts run BioNetGen 2.9.7.** The
+  `feature_coverage` and `perf_diff` jobs download 2.9.7, and
+  `benchmark_feature_coverage.py`, `benchmark_time_horizon.py` and
+  `generate_basicmodels_refs.py` default to `~/Simulations/BioNetGen-2.9.7`.
+  No committed XML or reference changes. RuleMonkey's trajectories are
+  byte-identical on 2.9.6's and 2.9.7's XML for all 90 `feature_coverage` and
+  all 31 `bng_oracle` models. The job's NFsim, which writes the two
+  `feature_coverage` references that are not committed, moves from 2.0.2 to
+  2.0.3 with the download, and writes the same two on macOS.
+
 ## [3.15.1] — 2026-12-27
 
 ### Fixed

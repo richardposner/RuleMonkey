@@ -174,7 +174,7 @@ The per-model table, with what each column pins, is in the suite's
 ```bash
 ctest --preset release -R bng_oracle                        # as CI runs it
 python3 tests/bng_oracle/check.py --driver build/release/rm_driver
-BNG2=~/Simulations/BioNetGen-2.9.6/BNG2.pl \
+BNG2=~/Simulations/BioNetGen-2.9.7/BNG2.pl \
 BNG2_SSA=~/Simulations/BioNetGen-2.9.3/BNG2.pl \
     python3 tests/bng_oracle/generate_references.py          # regenerate
 ```
@@ -233,7 +233,7 @@ Both presets are wired into CI (`.github/workflows/ci.yml`).
 
 ## Which BioNetGen
 
-CI and the scripts run BioNetGen 2.9.6, the current release. The BNG2
+CI and the scripts run BioNetGen 2.9.7, the current release. The BNG2
 references, and the XML BNG2 writes for `feature_coverage` and `bng_oracle`,
 come from 2.9.5, except `local_two_tags`, which is 2.9.6's (issue #186: 2.9.6
 binds a called local function's arguments by position, where 2.9.5 kept a
@@ -247,8 +247,16 @@ are byte-identical on the two releases' XML for all of them. The rest differ
 only in the version line and in the order of a Function's Arguments, which
 BNG2 writes in Perl's hash order and which changes from one run to the next.
 On `local_two_tags`, 2.9.6's ODE output for the columns the binding does not
-change differs from 2.9.5's by less than 3 parts in a billion. There are three
-further exceptions, two of them for defects in 2.9.5:
+change differs from 2.9.5's by less than 3 parts in a billion.
+
+2.9.7 writes the XML of all 90 `feature_coverage` models and all 31
+`bng_oracle` models as 2.9.6 does, but for that order and for `ft_tfun`, whose
+table function gains a `<Reference>` to the observable that indexes the table.
+RuleMonkey's trajectories are byte-identical on the two releases' XML for all
+121. 2.9.7 also gives the 25 committed `ode` references of `bng_oracle` byte
+for byte.
+
+There are three further exceptions to 2.9.5, two of them for defects in it:
 
 - **No SSA reference comes from 2.9.5.** `bng_oracle`'s `ssa` references, and
   those under `feature_coverage/reference/ssa/`, are BioNetGen 2.9.3's. In
@@ -270,8 +278,10 @@ further exceptions, two of them for defects in 2.9.5:
   separately, as `BNG2_SSA`, and refuse 2.9.4 and 2.9.5 for it. 2.9.6 draws
   from a portable generator (RuleWorld/bionetgen#371): at rate 0.5, seeds
   1-100 give 25 zeros at t = 2.5 and a mean of 1.23, against an exact 28.7%
-  and 1.25, where 2.9.5 gives 100 zeros. The scripts accept it, and the
-  existing SSA references stay 2.9.3's.
+  and 1.25, where 2.9.5 gives 100 zeros. The scripts accept it and 2.9.7,
+  and the existing SSA references stay 2.9.3's. 2.9.7's ensembles for the six
+  `ssa` models of `bng_oracle` agree with them (largest z 2.54 over 106
+  values).
 - **`ft_mm_ratelaw_sym`'s ODE reference is 2.9.3's.** 2.9.5's `run_network`
   refuses a Michaelis-Menten reaction with other than two products ("Incorrect
   number of reactants or products for reaction type"), and this model's has
