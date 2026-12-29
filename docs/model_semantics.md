@@ -222,7 +222,15 @@ The runtime severity model is two-level:
     a thousandth of the run, and the rest is integrated exactly. A pulse
     narrower than about a third of a panel can still fall between two
     nodes and go unseen, so a model built on such pulses wants a run, or
-    a `simulate` segment, short enough that its panels resolve them. Holding
+    a `simulate` segment, short enough that its panels resolve them, or a
+    `set_max_clock_step` that is. That limit makes each `simulate` or
+    `step_to` cost some thousand panels, however short it is;
+    `set_max_clock_step` can lengthen the panels too, for a session cut
+    into many short calls. A model whose clock-driven rates all move along
+    a line between events (`k*time()`, `k*(t0-time())*Obs(x)`) has no
+    limit, since it hides nothing between two nodes (issue #222). A panel
+    that meets a negative rate ahead is shortened, and the run is refused
+    only if the clock gets there with the rate still negative. Holding
     the rate is exact only for a rate that cannot move without an event.
     A rate that is 0 at the start (`k*time()`) was taken as an absorbing
     state and never fired, and one that was merely small when held

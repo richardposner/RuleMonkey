@@ -934,4 +934,134 @@ std::string respell_negative_bases(const std::string& expr) {
   return respell_bng2_operators(expr);
 }
 
+namespace {
+
+// Reads a function's text for clock_shape, by precedence.  What it does not
+// know is Other: `ok_` goes false and the whole text is.
+class ClockShapeReader {
+public:
+  ClockShapeReader(std::string text, std::function<ClockShape(const std::string&)> shape_of)
+      : s_(std::move(text)), shape_of_(std::move(shape_of)) {}
+
+  ClockShape run() {
+    ClockShape const out = expression();
+    return ok_ && i_ == s_.size() ? out : ClockShape::Other;
+  }
+
+private:
+  static ClockShape most(ClockShape a, ClockShape b) { return std::max(a, b); }
+  // What a function of `a` that is not a line is.
+  static ClockShape bent(ClockShape a) {
+    return a == ClockShape::Constant ? ClockShape::Constant : ClockShape::Other;
+  }
+
+  void skip_spaces() {
+    while (i_ < s_.size() && is_space(s_[i_]))
+      ++i_;
+  }
+  // The next character that is not white space, '\0' at the end.
+  char peek() {
+    skip_spaces();
+    return i_ < s_.size() ? s_[i_] : '\0';
+  }
+  bool take(std::string_view op) {
+    skip_spaces();
+    if (s_.compare(i_, op.size(), op) != 0)
+      return false;
+    if (is_name_start(op[0]) && i_ + op.size() < s_.size() && is_name_char(s_[i_ + op.size()]))
+      return false;
+    i_ += op.size();
+    return true;
+  }
+
+  // Comparisons and `and`, `or`, `&&` and `||`: constant if all they read is.
+  ClockShape expression() {
+    ClockShape out = sum();
+    while (ok_) {
+      if (!(take("<=") || take(">=") || take("==") || take("!=") || take("&&") || take("||") ||
+            take("<") || take(">") || take("and") || take("or")))
+        break;
+      out = bent(most(out, sum()));
+    }
+    return out;
+  }
+  ClockShape sum() {
+    ClockShape out = product();
+    while (ok_ && (take("+") || take("-")))
+      out = most(out, product());
+    return out;
+  }
+  ClockShape product() {
+    ClockShape out = power();
+    while (ok_) {
+      if (take("*")) {
+        ClockShape const by = power();
+        out = out != ClockShape::Constant && by != ClockShape::Constant ? ClockShape::Other
+                                                                        : most(out, by);
+      } else if (take("/")) {
+        out = most(out, bent(power()));
+      } else {
+        break;
+      }
+    }
+    return out;
+  }
+  ClockShape power() {
+    ClockShape out = operand();
+    while (ok_ && take("^"))
+      out = bent(most(out, operand()));
+    return out;
+  }
+  ClockShape operand() {
+    if (take("-") || take("+"))
+      return operand();
+    char const c = peek();
+    if (c == '(') {
+      ++i_;
+      ClockShape const out = expression();
+      ok_ = ok_ && take(")");
+      return out;
+    }
+    if (c != '\0' && starts_number(s_, i_)) {
+      i_ = skip_number(s_, i_);
+      // `2time` is ExprTk's product.
+      ok_ = i_ == s_.size() || (!is_name_start(s_[i_]) && s_[i_] != '(');
+      return ClockShape::Constant;
+    }
+    if (is_name_start(c))
+      return named();
+    ok_ = false;
+    return ClockShape::Other;
+  }
+  ClockShape named() {
+    size_t const start = i_;
+    i_ = skip_name(s_, i_);
+    std::string const name = s_.substr(start, i_ - start);
+    if (peek() != '(')
+      return shape_of_(name);
+    ++i_;
+    if (take(")"))
+      return name == "time" ? ClockShape::Affine : shape_of_(name);
+    std::vector<ClockShape> args{expression()};
+    while (ok_ && take(","))
+      args.push_back(expression());
+    ok_ = ok_ && take(")");
+    if (name == "if" && args.size() == 3 && args[0] == ClockShape::Constant)
+      return most(args[1], args[2]);
+    return bent(*std::max_element(args.begin(), args.end()));
+  }
+
+  std::string s_;
+  std::function<ClockShape(const std::string&)> shape_of_;
+  size_t i_ = 0;
+  bool ok_ = true;
+};
+
+} // namespace
+
+ClockShape clock_shape(const std::string& compiled,
+                       const std::function<ClockShape(const std::string&)>& shape_of) {
+  return ClockShapeReader(compiled, shape_of).run();
+}
+
 } // namespace rulemonkey::expr

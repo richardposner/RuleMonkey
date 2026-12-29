@@ -18,8 +18,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   complex, say) it can draw another of the identical copies than before, so a
   seed can give another trajectory of the same process. At one seed, the
   output of all 332 test models is unchanged.
+### Added
+
+- **`set_max_clock_step(dt)`** sets the longest step in which a rate that reads
+  `time()` is integrated between events (issue #222). The default stays a
+  thousandth of each `run`, `simulate` or `step_to` call. A shorter step finds
+  narrower pulses, and a longer one makes many short calls cheaper: 1,000
+  calls of 0.01 with a rate of `0.01*exp(-0.1*time())` take 0.34 s by default
+  and 2.4 ms with a step of 0.01.
+
+### Performance
+
+- **Short calls no longer cost a thousand integration steps where the rates
+  that read `time()` move along a line (issue #222).** `k*time()` and
+  `k*time()*Obs(x)` are such rates. A `simulate` of 0.01 went from 237 to
+  2.4 microseconds for the one, and one of 0.1 from 26 ms to 38 microseconds
+  for the other, at 100 molecules. Other rates keep the limit on the step, for
+  the pulses it finds, unless `set_max_clock_step` sets another.
 
 ### Fixed
+
+- **A jump to a very large rate no longer hangs the run.** With a rate such as
+  `if(time()>5.3, 1e12, 0)`, the step across the jump could not be accepted at
+  about half of all jump times, and was tried again for ever. No wrong result
+  came of it: the run did not return.
+
+- **A falling rate is no longer refused for what it would be after its last
+  reactant is gone.** `k*(t0 - time())*Atot` is negative after `t0` only while
+  there is an A. If the last one went less than a thousandth of the run before
+  `t0`, the run could still be refused, for a time it looked ahead to. A rate
+  that is negative at a time the run reaches is refused as before.
 
 - **Functions and energy patterns now read the full values of the parameters,
   as BNG2.pl's simulators do (issue #269).** BNG2 writes `third 1/3` into the

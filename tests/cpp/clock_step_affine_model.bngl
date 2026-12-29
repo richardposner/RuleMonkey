@@ -1,0 +1,44 @@
+# Fixture for clock_step_test: rates that move with the clock along a line.
+#   ramp     through another function
+#   falling  under a condition the clock does not enter, and negative from t1 on
+#   local    over each A of its own
+#   spent    negative from t1 on, while there is an E
+begin model
+begin parameters
+  a    2
+  b    0
+  t1   5
+  kl   0
+  ke   0
+end parameters
+begin molecule types
+  A(s~u~p)
+  B()
+  D()
+  E()
+end molecule types
+begin seed species
+  A(s~u) 50
+  E() 20
+end seed species
+begin observables
+  Molecules Btot B()
+  Molecules Dtot D()
+  Molecules Ap   A(s~p)
+  Molecules Au   A(s~u)
+  Molecules Etot E()
+end observables
+begin functions
+  now()     = time()
+  ramp()    = a*now()
+  falling() = if(b > 0, b*(t1 - time()), 0)
+  local(x)  = kl*time()*Au(x)/2
+  spent()   = ke*(t1 - time())*Etot
+end functions
+begin reaction rules
+  0 -> B()               ramp()
+  0 -> D()               falling()
+  A(s~u)%x -> A(s~p)%x   local(x)
+  E() -> 0               spent()  DeleteMolecules
+end reaction rules
+end model

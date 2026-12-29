@@ -3678,6 +3678,7 @@ struct Engine::Impl {
   bool arrhenius_bound_warned_ = false;
   RecountAuditCadence<kRecountAudit> recount_audit_cadence_;
   int molecule_limit;
+  double max_clock_step; // 0 for a thousandth of each call
   std::mt19937_64 rng;
   bool initialized = false;
 
@@ -3750,7 +3751,8 @@ struct Engine::Impl {
   // rules' propensity over time (next_clocked_event_time).
   std::vector<int> clock_rules;
   std::vector<char> is_clock_rule;   // [rule] -> 1 if in clock_rules
-  double clock_hmax = 0.0;           // longest panel: a thousandth of the run
+  bool clock_rules_affine = true;    // every one of them moves along a line
+  double clock_hmax = 0.0;           // longest panel (see run_ssa)
   double clock_h = 0.0;              // the step the last accepted panel proposed
   std::vector<char> rule_needed_buf; // pre-allocated, reused each update
   int max_pattern_depth = 0;         // max pattern diameter across all rules
@@ -4272,8 +4274,9 @@ struct Engine::Impl {
   // from `m` — declaration order guarantees `model` is constructed
   // before `pool`, so AgentPool::model_ references the engine's own
   // copy and outlives the input reference.
-  Impl(Model m, uint64_t seed, int mol_limit)
-      : model(std::move(m)), pool(model), molecule_limit(mol_limit), rng(seed) {
+  Impl(Model m, uint64_t seed, int mol_limit, double clock_step)
+      : model(std::move(m)), pool(model), molecule_limit(mol_limit), max_clock_step(clock_step),
+        rng(seed) {
     init_eval_layout();
   }
 
@@ -4776,6 +4779,7 @@ struct Engine::Impl {
     double h = std::min(clock_h, clock_hmax);
     int floor_steps = 0;
     long tiny_panels = 0;
+    std::exception_ptr bad_rate; // the first one met past the clock
     double av[kN];
     double c[kN];
     while (t < t_lim) {
@@ -4784,6 +4788,12 @@ struct Engine::Impl {
       // never moves, and a jump in a rate is crossed by a step this long.
       double const hmin =
           64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::fabs(t));
+      // With no cap the panel could reach far past the event, whose place in
+      // it would then be rounded.  Four times the wait at the present rate is
+      // near enough, and nearly always one panel.
+      double const a_now = a_static + a0;
+      if (clock_rules_affine && a_now > 0)
+        h = std::min(h, 4.0 * (E - hazard) / a_now);
       h = std::max(h, hmin);
       // One error-controlled panel [t, s1], hh = s1 - t long.
       av[0] = a0;
@@ -4794,9 +4804,28 @@ struct Engine::Impl {
         bool const to_stop = h >= t_lim - t;
         s1 = to_stop ? t_lim : t + h;
         hh = s1 - t;
-        for (int q = 1; q < kN - 1; ++q)
-          av[q] = clock_propensity_at(t + (hp.node[q] * hh));
-        av[kN - 1] = clock_propensity_at(s1);
+        // hh is rounded, and can be an ulp over an h that is the shortest.
+        bool const shortest = h <= hmin || hh <= hmin;
+        try {
+          for (int q = 1; q < kN - 1; ++q)
+            av[q] = clock_propensity_at(t + (hp.node[q] * hh));
+          av[kN - 1] = clock_propensity_at(s1);
+        } catch (const std::runtime_error&) {
+          if (!refused)
+            throw;
+          // A rate that is negative or not finite ahead.  An event before it
+          // may put that right, as the last A does for `k*(t0-time())*Atot`,
+          // so come closer, and refuse only what the clock has to cross.  No
+          // event is half applied, and the next node evaluates these rules
+          // afresh.
+          if (!bad_rate)
+            bad_rate = std::current_exception();
+          if (shortest)
+            std::rethrow_exception(bad_rate);
+          refused = false;
+          h = std::max(0.2 * hh, hmin);
+          continue;
+        }
         double const lob = HazardPanel::lobatto(av, hh);
         double err = std::fabs(lob - HazardPanel::simpson(av, hh)) / 16.0 /
                      (kAtol + (kRtol * std::fabs(lob)));
@@ -4804,13 +4833,13 @@ struct Engine::Impl {
         if (!finite)
           err = 1e10; // shrink
         double const fac = err > 0.0 ? std::clamp(0.9 * std::pow(err, -0.2), 0.2, 5.0) : 5.0;
-        bool const at_floor = hh <= hmin && finite;
+        bool const at_floor = shortest && finite;
         if (err <= 1.0 || (at_floor && floor_steps < kMaxFloorSteps)) {
           floor_steps = err <= 1.0 ? 0 : floor_steps + 1;
           h_next = std::min(clock_hmax, to_stop ? std::max(h, hh * fac) : hh * fac);
           break;
         }
-        if (hh <= hmin) {
+        if (shortest) {
           std::ostringstream msg;
           msg << std::setprecision(17)
               << "a rate law that reads time() cannot be integrated past t=" << (clock_origin + t)
@@ -5734,11 +5763,13 @@ struct Engine::Impl {
     dynamic_rate_rules.clear();
     global_dep_local_rules.clear();
     clock_rules.clear();
+    clock_rules_affine = true;
     is_clock_rule.assign(n_rules, 0);
     for (int ri = 0; ri < n_rules; ++ri) {
       auto& rule = model.rules[ri];
       if (rule.rate_law.rate_tracks_time) {
         clock_rules.push_back(ri);
+        clock_rules_affine = clock_rules_affine && rule.rate_law.rate_affine_in_time;
         is_clock_rule[ri] = 1;
       }
       if (rule.molecularity == 0) {
@@ -13825,8 +13856,19 @@ struct Engine::Impl {
     // bounds that rather than removing it: a pulse narrower than the widest
     // node gap, about a third of a panel, can still fall between nodes.
     // bngsim caps its panels the same way.
+    //
+    // It also makes a call cost some thousand panels however short it is, so
+    // a session cut into many calls paid that many times over (issue #222).
+    // Shortening a call is how a caller resolves a narrow pulse, so the cap
+    // stays by default.  It goes where every one of these rates moves along a
+    // line, which has nothing between two nodes: a panel integrates it exactly
+    // at any length, and one that crosses into negative rates ends at one.
+    // And max_clock_step, if set, takes its place.
     if (!clock_rules.empty()) {
-      clock_hmax = t_end_el / 1000.0;
+      if (clock_rules_affine)
+        clock_hmax = t_end_el;
+      else
+        clock_hmax = max_clock_step > 0 ? max_clock_step : t_end_el / 1000.0;
       clock_h = clock_hmax;
     }
 
@@ -14458,8 +14500,8 @@ struct Engine::Impl {
 // Engine public interface
 // ===========================================================================
 
-Engine::Engine(const Model& model, uint64_t seed, int molecule_limit)
-    : impl_(std::make_unique<Impl>(model, seed, molecule_limit)) {}
+Engine::Engine(const Model& model, uint64_t seed, int molecule_limit, double max_clock_step)
+    : impl_(std::make_unique<Impl>(model, seed, molecule_limit, max_clock_step)) {}
 
 Engine::~Engine() = default;
 

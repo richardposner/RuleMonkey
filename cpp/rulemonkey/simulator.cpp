@@ -4209,7 +4209,8 @@ Model load_model(const std::string& xml_path,
   // at the value the last event left.  An unenumerable dependency is
   // counted as reading the clock, as it is counted as moving above: the
   // integration costs time, and leaving out a rate that does move costs
-  // the answer.
+  // the answer.  And how: a rate that moves along a line, as `k*time()` does,
+  // needs none of the short steps that a pulse does (issue #222).
   {
     // What a function's evaluation consults that a reaction event can
     // move.  `obs` are observable slots read at system scope; `time`
@@ -4219,6 +4220,7 @@ Model load_model(const std::string& xml_path,
       std::vector<int> obs;
       bool time = false;
       bool opaque = false;
+      expr::ClockShape shape = expr::ClockShape::Constant; // with the clock alone
       bool any() const { return !obs.empty() || time || opaque; }
       void merge(const GlobalDeps& o) {
         obs.insert(obs.end(), o.obs.begin(), o.obs.end());
@@ -4284,6 +4286,7 @@ Model load_model(const std::string& xml_path,
         switch (gf.tfun_counter_source) {
         case TfunCounterSource::Time:
           deps.time = true;
+          deps.shape = expr::ClockShape::Other;
           break;
         case TfunCounterSource::Observable: {
           auto oi = model.observable_index.find(gf.tfun_counter_name);
@@ -4302,6 +4305,8 @@ Model load_model(const std::string& xml_path,
             deps.opaque = true;
           else
             deps.merge(self(gf.tfun_counter_name, self));
+          if (deps.time)
+            deps.shape = expr::ClockShape::Other;
           break;
         }
         default:
@@ -4317,8 +4322,8 @@ Model load_model(const std::string& xml_path,
       // owns is that symbol.  Matching tokens by name alone took both for
       // the clock, and the rule then paid a full rescan at every event and
       // at every node of the hazard integration that places the next one.
-      if (expr::reads_clock(expr::strip_slot_call_args(gf.expression_text, is_slot),
-                            bare_t_is_clock, bare_time_is_clock))
+      std::string const compiled = expr::strip_slot_call_args(gf.expression_text, is_slot);
+      if (expr::reads_clock(compiled, bare_t_is_clock, bare_time_is_clock))
         deps.time = true;
 
       for (const auto& tok : expr::collect_variables(gf.expression_text)) {
@@ -4337,6 +4342,18 @@ Model load_model(const std::string& xml_path,
           deps.merge(self(tok, self));
       }
 
+      auto const shape_of = [&](const std::string& name) {
+        if ((name == "t" && bare_t_is_clock) || (name == "time" && bare_time_is_clock))
+          return expr::ClockShape::Affine;
+        if (model.function_index.count(name) != 0U) {
+          GlobalDeps const callee = self(name, self);
+          return callee.opaque ? expr::ClockShape::Other : callee.shape;
+        }
+        return expr::ClockShape::Constant;
+      };
+      if (deps.time && deps.shape != expr::ClockShape::Other)
+        deps.shape = expr::clock_shape(compiled, shape_of);
+
       std::sort(deps.obs.begin(), deps.obs.end());
       deps.obs.erase(std::unique(deps.obs.begin(), deps.obs.end()), deps.obs.end());
       in_progress.erase(fname);
@@ -4351,11 +4368,19 @@ Model load_model(const std::string& xml_path,
       if (!rl.is_dynamic)
         continue;
       GlobalDeps deps;
-      if (!rl.function_name.empty())
-        deps.merge(global_deps(rl.function_name, global_deps));
-      if (!rl.function_name_b.empty())
-        deps.merge(global_deps(rl.function_name_b, global_deps));
+      auto shape = expr::ClockShape::Constant;
+      for (const std::string& fname : {rl.function_name, rl.function_name_b}) {
+        if (fname.empty())
+          continue;
+        auto const factor = global_deps(fname, global_deps);
+        deps.merge(factor);
+        // The propensity has the two functions as factors.
+        shape = shape == expr::ClockShape::Constant || factor.shape == expr::ClockShape::Constant
+                    ? std::max(shape, factor.shape)
+                    : expr::ClockShape::Other;
+      }
       rl.rate_tracks_time = deps.time || deps.opaque;
+      rl.rate_affine_in_time = shape == expr::ClockShape::Affine && !deps.opaque;
       if (!rl.is_local && rl.type != RateLawType::FunctionProduct)
         continue;
       std::sort(deps.obs.begin(), deps.obs.end());
@@ -5283,6 +5308,7 @@ struct RuleMonkeySimulator::Impl {
   // must run one restoring pass.
   bool overrides_applied_ = false;
   int molecule_limit = -1;
+  double max_clock_step = 0; // 0: the engine's own
 
   std::unique_ptr<Engine> session;
   // The bonds between molecules the session can make (model_bond_graph,
@@ -5966,7 +5992,7 @@ struct RuleMonkeySimulator::Impl {
           // Fresh, independent run from seed species at per_point.t_start.
           // Every point uses the same seed: as in BNG, the seed is
           // run-level, not per-point, so points share a random stream.
-          Engine engine(model, seed, molecule_limit);
+          Engine engine(model, seed, molecule_limit, max_clock_step);
           r = engine.run(TimeSpec{per_point.t_start, per_point.t_end, per_point.n_points, {}});
         } else {
           // Carry-over chain: point 0 starts from seed species at
@@ -5974,10 +6000,10 @@ struct RuleMonkeySimulator::Impl {
           // later point resumes the prior point's pool + RNG state, and its
           // clock.
           if (k == 0) {
-            session = std::make_unique<Engine>(model, seed, molecule_limit);
+            session = std::make_unique<Engine>(model, seed, molecule_limit, max_clock_step);
             session->initialize(per_point.t_start);
           } else {
-            session = std::make_unique<Engine>(model, 0, molecule_limit);
+            session = std::make_unique<Engine>(model, 0, molecule_limit, max_clock_step);
             std::istringstream is(carried_state);
             session->load_state(is);
           }
@@ -6172,6 +6198,18 @@ void RuleMonkeySimulator::set_molecule_limit(int limit) {
   impl_->molecule_limit = limit;
 }
 
+void RuleMonkeySimulator::set_max_clock_step(double dt) {
+  if (impl_->session)
+    throw std::runtime_error("Cannot set_max_clock_step during active session");
+  bool const usable = std::isfinite(dt) && dt >= 0; // false for NaN too
+  if (!usable) {
+    std::ostringstream msg;
+    msg << "set_max_clock_step: the step must be finite and not negative, got " << dt;
+    throw std::runtime_error(msg.str());
+  }
+  impl_->max_clock_step = dt;
+}
+
 void RuleMonkeySimulator::set_block_same_complex_binding(bool value) {
   if (impl_->session)
     throw std::runtime_error("Cannot set_block_same_complex_binding during active session");
@@ -6204,7 +6242,7 @@ Result RuleMonkeySimulator::run(const TimeSpec& ts, std::uint64_t seed,
     throw std::runtime_error("run: t_end (" + std::to_string(ts.t_end) +
                              ") is earlier than t_start (" + std::to_string(ts.t_start) + ")");
   impl_->apply_overrides();
-  Engine engine(impl_->model, seed, impl_->molecule_limit);
+  Engine engine(impl_->model, seed, impl_->molecule_limit, impl_->max_clock_step);
   return engine.run(ts, should_continue);
 }
 
@@ -6272,6 +6310,7 @@ EnsembleResult RuleMonkeySimulator::run_ensemble(const TimeSpec& ts, const Ensem
   impl_->apply_overrides();
   const Model& model = impl_->model;
   int const molecule_limit = impl_->molecule_limit;
+  double const max_clock_step = impl_->max_clock_step;
   int const n_reps = spec.n_reps;
 
   EnsembleResult out;
@@ -6284,7 +6323,8 @@ EnsembleResult RuleMonkeySimulator::run_ensemble(const TimeSpec& ts, const Ensem
   detail::run_replicates(
       n_reps, spec.n_threads, should_continue,
       [&](int i, const CancelCallback& poll) {
-        Engine engine(model, base_seed + static_cast<std::uint64_t>(i), molecule_limit);
+        Engine engine(model, base_seed + static_cast<std::uint64_t>(i), molecule_limit,
+                      max_clock_step);
         return engine.run(ts, poll);
       },
       [&](Result&& r) {
@@ -6375,7 +6415,8 @@ void RuleMonkeySimulator::initialize(std::uint64_t seed, double t_start) {
   // Published only once initialized: an engine left behind by a throw here
   // would initialize itself lazily at the next simulate()'s t_start.
   impl_->session.reset();
-  auto session = std::make_unique<Engine>(impl_->model, seed, impl_->molecule_limit);
+  auto session =
+      std::make_unique<Engine>(impl_->model, seed, impl_->molecule_limit, impl_->max_clock_step);
   session->initialize(t_start);
   impl_->session = std::move(session);
   impl_->match_once_bonds =
@@ -6478,7 +6519,8 @@ void RuleMonkeySimulator::load_state(const std::string& path) {
   // It becomes the session only once loaded: a refused rate (issue #147)
   // throws from load_state.
   impl_->session.reset();
-  auto session = std::make_unique<Engine>(impl_->model, 0, impl_->molecule_limit);
+  auto session =
+      std::make_unique<Engine>(impl_->model, 0, impl_->molecule_limit, impl_->max_clock_step);
   session->load_state(path);
   BondGraph base;
   std::optional<BondGraph> grown;

@@ -119,6 +119,21 @@ std::string strip_slot_call_args(const std::string& expr,
 // integration node.
 bool reads_clock(const std::string& compiled, bool bare_t_is_clock, bool bare_time_is_clock);
 
+// How the value of `compiled` moves with the clock, all else held (issue
+// #222).  A function takes the most of what it reads.
+enum class ClockShape {
+  Constant,
+  Affine, // a + b*time(): nothing happens between two times but a line
+  Other,  // anything else, and any text this does not read
+};
+
+// The same text as for reads_clock.  `shape_of` answers for a name alone or
+// before an argument list that is not a builtin's: Constant for a parameter or
+// an observable, Affine for a bare name that is the clock.  `time()` needs no
+// answer.
+ClockShape clock_shape(const std::string& compiled,
+                       const std::function<ClockShape(const std::string&)>& shape_of);
+
 // What a rate law is made of, for the loader to see which tag each part reads
 // (issue #183).  RM prices a local rate law as one factor per reactant
 // pattern, each read at one molecule or complex, and a rate law that reads

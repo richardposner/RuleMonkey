@@ -615,6 +615,35 @@ void test_bng2_readings() {
     check(!may_be_true_zero(text, carriers), std::string(text) + " is no zero that is true");
 }
 
+// clock_shape: how a function's text moves with the clock.
+void test_clock_shape() {
+  using rulemonkey::expr::clock_shape;
+  using rulemonkey::expr::ClockShape;
+  auto const shape_of = [](const std::string& name) {
+    if (name == "now" || name == "t")
+      return ClockShape::Affine;
+    return name == "wave" ? ClockShape::Other : ClockShape::Constant;
+  };
+  for (const char* text : {"2", "k*Obs", "if(Obs>5,k,0)", "exp(-k)/Obs()", "min(a,b)^2", "wave2",
+                           "time2", "(a>1) and (b<2)", "-k", " ( 1.5e-3 ) "})
+    check(clock_shape(text, shape_of) == ClockShape::Constant,
+          std::string("clock_shape: ") + text + " is constant");
+  for (const char* text :
+       {"time()", "time( )", "t", "now", "now()", "k*time()", "time()*k*Obs", "2 + 3*time()/k",
+        "-(time()-t0)", "((kl*time())*Au)/2", "if(b>0,b*(t1-time()),0)", "if((Obs==2),t,k)",
+        "time()-time()", "+time()", "k*(time()+exp(k))"})
+    check(clock_shape(text, shape_of) == ClockShape::Affine,
+          std::string("clock_shape: ") + text + " is a line");
+  for (const char* text :
+       {"time()*time()", "time()^2", "2^time()", "k/time()", "exp(-time())", "wave", "k*wave()",
+        "if(time()>1,k,0)", "(time()>1)*k", "(time()>1) and (time()<2)", "min(time(),k)",
+        "abs(time())", "time()*now", "sin(k*t)", "k*(1+time())*now",
+        // Not read, so not vouched for.
+        "2time()", "2(time())", "k*", "(time()", "time()%2", "", "!k", "a b", "f(time(),"})
+    check(clock_shape(text, shape_of) == ClockShape::Other,
+          std::string("clock_shape: ") + text + " is neither");
+}
+
 // refuse_bng2_numbers: a number whose exponent only BNG2 reads, and nothing
 // that merely looks like one.
 void test_refuse_bng2_numbers() {
@@ -681,6 +710,7 @@ int main() {
     test_respell_bng2_operators();
     test_respell_negative_bases();
     test_bng2_readings();
+    test_clock_shape();
     test_refuse_bng2_numbers();
     test_scale_each_operand();
   } catch (const std::exception& e) {

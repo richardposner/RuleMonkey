@@ -835,6 +835,24 @@ add_test(
         ${_rulemonkey_test_dir}/cpp/tfun_clock_rate_model.xml
 )
 
+# The steps in which a rate that reads time() is integrated (issue #222).  Each
+# call took a thousand, so a session cut into many calls paid that many times
+# over.  A rate that moves along a line has no such limit now, and
+# set_max_clock_step sets it for the others.  Checks the cost of 1,000 calls
+# against that of one step each, the means in one call and in many against
+# closed forms, that a rate which would be negative only after its last reactant
+# is gone is not refused, and that a pulse is found or missed as the step set
+# has it.  The jump to a rate of 1e12 used to hang, hence the timeout.
+add_executable(clock_step_test cpp/clock_step_test.cpp)
+target_link_libraries(clock_step_test PRIVATE rulemonkey)
+
+add_test(
+    NAME clock_step_test
+    COMMAND clock_step_test ${_rulemonkey_test_dir}/cpp/clock_step_affine_model.xml
+            ${_rulemonkey_test_dir}/cpp/clock_step_pulse_model.xml
+)
+set_tests_properties(clock_step_test PROPERTIES TIMEOUT 300)
+
 # The loader reads numbers the way BNG2 writes them under a decimal-comma
 # locale, set by setlocale or as the C++ global locale (issue #122), and
 # refuses a value that is only partly a number.  Exits 77, reported as
