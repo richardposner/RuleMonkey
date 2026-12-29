@@ -2961,6 +2961,8 @@ struct RunningSumDrift {
     high_water = std::max(high_water, std::fabs(sum));
     writes += 2;
   }
+  // `n` replacements of a zero by a zero, which leave the sum as it is.
+  void replaced_nothing(int64_t n) { writes += 2 * n; }
   double bound() const { return rounding(terms + writes); }
   // The writes alone can have moved `sum` by more than `fraction` of it.  A
   // fresh sum would mend that.
@@ -3134,6 +3136,11 @@ struct RuleState {
   // and on those its bonds lead to.  incremental_update then refreshes just
   // the rows collect_rows_to_refresh lists.  Set by build_site_index.
   bool site_indexed = false;
+  // A local-rate rule whose slots are of that shape (issue #175).  A local
+  // function can read the whole complex, so incremental_update still goes over
+  // every row of it for the rates, but the counts in a row are worked out again
+  // only where collect_rows_to_refresh lists it.
+  bool counts_indexed = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -3927,6 +3934,9 @@ struct Engine::Impl {
   // Scratch of incremental_update: its two molecule sets as lists.
   std::vector<int> affected_list;
   std::vector<int> local_list;
+  // [molecule] == row_mark: its row is in the list mark_rows was last given.
+  std::vector<uint64_t> row_marks;
+  uint64_t row_mark = 0;
 
   // Per-rule event counting for diagnostics
   std::vector<uint64_t> rule_fire_counts;
@@ -9600,9 +9610,31 @@ struct Engine::Impl {
   // by complex, so the caller clears them when it moves to another rule, or
   // when the pool or anything else the rate depends on has changed.  It moves
   // rest_epoch_ on at the same points, for the counts of rest_in_complex.
+  //
+  // With `keep_counts` the counts and their split are taken from the stored row
+  // and only the rates are worked out.
   RM_ALWAYS_INLINE void compute_mol_row(const RowRule& rr, int mid, PerMolRuleData& nd,
-                                        PerMolRuleAux& ndx) {
-    int const ri = rr.ri;
+                                        PerMolRuleAux& ndx, bool keep_counts = false) {
+    nd = PerMolRuleData{};
+    ndx = PerMolRuleAux{};
+    if (mid >= pool.molecule_count() || !pool.molecule(mid).active)
+      return;
+    if (keep_counts) {
+      nd = rr.rs.mol_data[mid];
+      auto const& ax = rr.rs.mol_aux[mid];
+      ndx.a_only = ax.a_only;
+      ndx.b_only = ax.b_only;
+      ndx.ab_both = ax.ab_both;
+    } else {
+      compute_mol_counts(rr, mid, nd, ndx);
+    }
+    compute_mol_rates(rr, mid, nd, ndx);
+  }
+
+  // The counts of compute_mol_row, for a live molecule.
+  RM_ALWAYS_INLINE void compute_mol_counts(const RowRule& rr, int mid, PerMolRuleData& nd,
+                                           PerMolRuleAux& ndx) {
+    [[maybe_unused]] int const ri = rr.ri;
     auto& rule = rr.rule;
     auto& rs = rr.rs;
     auto& bi = rr.bi;
@@ -9610,131 +9642,132 @@ struct Engine::Impl {
     int const seed_b = rr.seed_b;
     auto& pm_a = rr.pm_a;
 
-    nd = PerMolRuleData{};
-    ndx = PerMolRuleAux{};
-
-    if (mid < pool.molecule_count() && pool.molecule(mid).active) {
-      // Count A embeddings
-      if (pool.molecule(mid).type_index == pm_a.type_index) {
-        if (rs.use_multi_mol_count) {
-          if constexpr (kIncrUpdateProfile) {
-            incr_profile_.count_a_multi_calls++;
-            if (static_cast<int>(incr_profile_.per_rule_count_a_multi.size()) <= ri)
-              incr_profile_.per_rule_count_a_multi.resize(ri + 1, 0);
-            incr_profile_.per_rule_count_a_multi[ri]++;
-          }
-          nd.count_a = count_multi_slot(rule, rs, 0, mid);
-        } else {
-          if constexpr (kIncrUpdateProfile)
-            incr_profile_.count_a_single_calls++;
-          nd.count_a = count_embeddings_single(pool, mid, pm_a, model, nullptr, rs.seed_dedup_a());
+    // Count A embeddings
+    if (pool.molecule(mid).type_index == pm_a.type_index) {
+      if (rs.use_multi_mol_count) {
+        if constexpr (kIncrUpdateProfile) {
+          incr_profile_.count_a_multi_calls++;
+          if (static_cast<int>(incr_profile_.per_rule_count_a_multi.size()) <= ri)
+            incr_profile_.per_rule_count_a_multi.resize(ri + 1, 0);
+          incr_profile_.per_rule_count_a_multi[ri]++;
         }
-      }
-
-      if constexpr (kIncrUpdateProfile) {
-        if (incr_mid_sampled_) {
-          auto now = iup_clock::now();
-          incr_profile_.count_a_ns += iup_dns(incr_mid_mark_, now);
-          incr_mid_mark_ = now;
-        }
-      }
-
-      // Count B embeddings
-      if (rule.molecularity >= 2 && seed_b >= 0 &&
-          seed_b < static_cast<int>(rule.reactant_pattern.molecules.size())) {
-        auto& pm_b = rule.reactant_pattern.molecules[seed_b];
-        if (pool.molecule(mid).type_index == pm_b.type_index) {
-          if (rs.use_multi_mol_count_b) {
-            if constexpr (kIncrUpdateProfile)
-              incr_profile_.count_b_multi_calls++;
-            nd.count_b = count_multi_slot(rule, rs, 1, mid);
-          } else {
-            if constexpr (kIncrUpdateProfile)
-              incr_profile_.count_b_single_calls++;
-            nd.count_b =
-                count_embeddings_single(pool, mid, pm_b, model, nullptr, rs.seed_dedup_b());
-          }
-        }
-      }
-
-      if constexpr (kIncrUpdateProfile) {
-        if (incr_mid_sampled_) {
-          auto now = iup_clock::now();
-          incr_profile_.count_b_ns += iup_dns(incr_mid_mark_, now);
-          incr_mid_mark_ = now;
-        }
-      }
-
-      // Shared component analysis
-      if (rs.needs_mol_aux) {
-        if (rule.molecularity >= 2 && nd.count_a > 0 && nd.count_b > 0) {
-          if constexpr (kIncrUpdateProfile)
-            incr_profile_.shared_comp_calls++;
-          compute_shared_components(pool, mid, rule, model, seed_a, seed_b, bi.bind_local_a,
-                                    bi.bind_local_b, bi.seed_mol_a, bi.seed_mol_b, ndx.a_only,
-                                    ndx.b_only, ndx.ab_both);
-        } else {
-          ndx.a_only = nd.count_a;
-          ndx.b_only = nd.count_b;
-        }
-      }
-
-      if constexpr (kIncrUpdateProfile) {
-        if (incr_mid_sampled_) {
-          auto now = iup_clock::now();
-          incr_profile_.shared_ns += iup_dns(incr_mid_mark_, now);
-          incr_mid_mark_ = now;
-        }
-      }
-
-      // Local rate computation.  For pattern-level argument binding,
-      // local observables are complex-wide so the rate can be cached per
-      // complex.  For molecule-level binding, each molecule may have a
-      // different rate.
-      if (rs.has_local_rates && nd.count_a > 0) {
+        nd.count_a = count_multi_slot(rule, rs, 0, mid);
+      } else {
         if constexpr (kIncrUpdateProfile)
-          incr_profile_.local_rate_path_calls++;
-        if (!rule.rate_law.local_arg_is_molecule) {
-          // Pattern-level: cache per complex
-          int const cx = pool.complex_of(mid);
-          auto cit = local_rate_cache.find(cx);
-          if (cit != local_rate_cache.end()) {
-            ndx.local_rate = cit->second;
-          } else {
-            ndx.local_rate = evaluate_local_rate(ri, mid);
-            local_rate_cache[cx] = ndx.local_rate;
-          }
-        } else {
-          // Molecule-level: evaluate per molecule
-          ndx.local_rate = evaluate_local_rate(ri, mid);
-        }
-        ndx.local_propensity = (nd.count_a / rs.embedding_correction_a) * ndx.local_rate;
+          incr_profile_.count_a_single_calls++;
+        nd.count_a = count_embeddings_single(pool, mid, pm_a, model, nullptr, rs.seed_dedup_a());
       }
+    }
 
-      // FunctionProduct B-side factor f2, mirroring the A-side path above
-      // but keyed off count_b and the dedicated complex cache.
-      if (rule.rate_law.type == RateLawType::FunctionProduct && nd.count_b > 0) {
-        if (!rule.rate_law.local_arg_is_molecule_b) {
-          int const cx = pool.complex_of(mid);
-          auto cit = local_rate_cache_b.find(cx);
-          if (cit != local_rate_cache_b.end()) {
-            ndx.local_rate_b = cit->second;
-          } else {
-            ndx.local_rate_b = evaluate_local_rate_b(ri, mid);
-            local_rate_cache_b[cx] = ndx.local_rate_b;
-          }
+    if constexpr (kIncrUpdateProfile) {
+      if (incr_mid_sampled_) {
+        auto now = iup_clock::now();
+        incr_profile_.count_a_ns += iup_dns(incr_mid_mark_, now);
+        incr_mid_mark_ = now;
+      }
+    }
+
+    // Count B embeddings
+    if (rule.molecularity >= 2 && seed_b >= 0 &&
+        seed_b < static_cast<int>(rule.reactant_pattern.molecules.size())) {
+      auto& pm_b = rule.reactant_pattern.molecules[seed_b];
+      if (pool.molecule(mid).type_index == pm_b.type_index) {
+        if (rs.use_multi_mol_count_b) {
+          if constexpr (kIncrUpdateProfile)
+            incr_profile_.count_b_multi_calls++;
+          nd.count_b = count_multi_slot(rule, rs, 1, mid);
+        } else {
+          if constexpr (kIncrUpdateProfile)
+            incr_profile_.count_b_single_calls++;
+          nd.count_b = count_embeddings_single(pool, mid, pm_b, model, nullptr, rs.seed_dedup_b());
+        }
+      }
+    }
+
+    if constexpr (kIncrUpdateProfile) {
+      if (incr_mid_sampled_) {
+        auto now = iup_clock::now();
+        incr_profile_.count_b_ns += iup_dns(incr_mid_mark_, now);
+        incr_mid_mark_ = now;
+      }
+    }
+
+    // Shared component analysis
+    if (rs.needs_mol_aux) {
+      if (rule.molecularity >= 2 && nd.count_a > 0 && nd.count_b > 0) {
+        if constexpr (kIncrUpdateProfile)
+          incr_profile_.shared_comp_calls++;
+        compute_shared_components(pool, mid, rule, model, seed_a, seed_b, bi.bind_local_a,
+                                  bi.bind_local_b, bi.seed_mol_a, bi.seed_mol_b, ndx.a_only,
+                                  ndx.b_only, ndx.ab_both);
+      } else {
+        ndx.a_only = nd.count_a;
+        ndx.b_only = nd.count_b;
+      }
+    }
+
+    if constexpr (kIncrUpdateProfile) {
+      if (incr_mid_sampled_) {
+        auto now = iup_clock::now();
+        incr_profile_.shared_ns += iup_dns(incr_mid_mark_, now);
+        incr_mid_mark_ = now;
+      }
+    }
+  }
+
+  // The rates of compute_mol_row, for a live molecule whose counts are in `nd`.
+  RM_ALWAYS_INLINE void compute_mol_rates(const RowRule& rr, int mid, const PerMolRuleData& nd,
+                                          PerMolRuleAux& ndx) {
+    int const ri = rr.ri;
+    auto& rule = rr.rule;
+    auto& rs = rr.rs;
+    // Local rate computation.  For pattern-level argument binding,
+    // local observables are complex-wide so the rate can be cached per
+    // complex.  For molecule-level binding, each molecule may have a
+    // different rate.
+    if (rs.has_local_rates && nd.count_a > 0) {
+      if constexpr (kIncrUpdateProfile)
+        incr_profile_.local_rate_path_calls++;
+      if (!rule.rate_law.local_arg_is_molecule) {
+        // Pattern-level: cache per complex
+        int const cx = pool.complex_of(mid);
+        auto cit = local_rate_cache.find(cx);
+        if (cit != local_rate_cache.end()) {
+          ndx.local_rate = cit->second;
+        } else {
+          ndx.local_rate = evaluate_local_rate(ri, mid);
+          local_rate_cache[cx] = ndx.local_rate;
+        }
+      } else {
+        // Molecule-level: evaluate per molecule
+        ndx.local_rate = evaluate_local_rate(ri, mid);
+      }
+      ndx.local_propensity = (nd.count_a / rs.embedding_correction_a) * ndx.local_rate;
+    }
+
+    // FunctionProduct B-side factor f2, mirroring the A-side path above
+    // but keyed off count_b and the dedicated complex cache.
+    if (rule.rate_law.type == RateLawType::FunctionProduct && nd.count_b > 0) {
+      if (!rule.rate_law.local_arg_is_molecule_b) {
+        int const cx = pool.complex_of(mid);
+        auto cit = local_rate_cache_b.find(cx);
+        if (cit != local_rate_cache_b.end()) {
+          ndx.local_rate_b = cit->second;
         } else {
           ndx.local_rate_b = evaluate_local_rate_b(ri, mid);
+          local_rate_cache_b[cx] = ndx.local_rate_b;
         }
-        ndx.local_propensity_b = (nd.count_b / rs.embedding_correction_b) * ndx.local_rate_b;
+      } else {
+        ndx.local_rate_b = evaluate_local_rate_b(ri, mid);
       }
+      ndx.local_propensity_b = (nd.count_b / rs.embedding_correction_b) * ndx.local_rate_b;
+    }
 
-      if constexpr (kIncrUpdateProfile) {
-        if (incr_mid_sampled_) {
-          auto now = iup_clock::now();
-          incr_profile_.local_rate_ns += iup_dns(incr_mid_mark_, now);
-          incr_mid_mark_ = now;
-        }
+    if constexpr (kIncrUpdateProfile) {
+      if (incr_mid_sampled_) {
+        auto now = iup_clock::now();
+        incr_profile_.local_rate_ns += iup_dns(incr_mid_mark_, now);
+        incr_mid_mark_ = now;
       }
     }
   }
@@ -9748,7 +9781,8 @@ struct Engine::Impl {
   //
   // rescan_all_molecules_for_rule is the from-scratch counterpart, and the
   // comment there lists where the two differ.
-  RM_ALWAYS_INLINE void refresh_mol_row(const RowRule& rr, int mid) {
+  // `keep_counts` is compute_mol_row's: the event moved no count of this row.
+  RM_ALWAYS_INLINE void refresh_mol_row(const RowRule& rr, int mid, bool keep_counts = false) {
     int const ri = rr.ri;
     auto& rule = rr.rule;
     auto& rs = rr.rs;
@@ -9798,7 +9832,7 @@ struct Engine::Impl {
 
     PerMolRuleData nd;
     PerMolRuleAux ndx;
-    compute_mol_row(rr, mid, nd, ndx);
+    compute_mol_row(rr, mid, nd, ndx, keep_counts);
 
     // Add new values
     rs.a_total += nd.count_a;
@@ -10080,11 +10114,13 @@ struct Engine::Impl {
       auto& rs = rule_states[ri];
       const Rule& rule = model.rules[ri];
       int const n_slots = rule.molecularity;
-      rs.site_indexed = !rs.nary.enabled && !rs.has_local_rates && !rs.needs_complex_expansion &&
-                        (n_slots == 1 || n_slots == 2);
-      for (int slot = 0; slot < n_slots && rs.site_indexed; ++slot)
-        rs.site_indexed = index_slot(rule, rs, slot, slots[slot]);
-      if (!rs.site_indexed)
+      bool indexed =
+          !rs.nary.enabled && !rs.needs_complex_expansion && (n_slots == 1 || n_slots == 2);
+      for (int slot = 0; slot < n_slots && indexed; ++slot)
+        indexed = index_slot(rule, rs, slot, slots[slot]);
+      rs.site_indexed = indexed && !rs.has_local_rates;
+      rs.counts_indexed = indexed && rs.has_local_rates;
+      if (!indexed)
         continue;
       for (int slot = 0; slot < n_slots; ++slot) {
         for (const auto& m : slots[slot].mols) {
@@ -10253,6 +10289,15 @@ struct Engine::Impl {
       std::sort(rows.begin(), rows.end());
       rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
     }
+  }
+
+  // Mark the molecules of `rows`, until the next call.
+  void mark_rows(const std::vector<int>& rows) {
+    if (static_cast<int>(row_marks.size()) < pool.molecule_count())
+      row_marks.resize(pool.molecule_count(), 0);
+    ++row_mark;
+    for (int const mid : rows)
+      row_marks[mid] = row_mark;
   }
 
   // `affected_mols` holds every molecule whose rows the event may have moved,
@@ -10496,11 +10541,26 @@ struct Engine::Impl {
                                      : rs.has_local_rates ? mols_for_local_list
                                                           : affected_list;
 
+      // Where a row's counts stand, only its rate can have moved, and with no
+      // match in it there is nothing to price.  A per-complex tally keeps a
+      // record of its own of each row, so under one every row is refreshed.
+      if (rs.counts_indexed)
+        mark_rows(rows_to_refresh[ri]);
+      bool const pass_empty = rs.counts_indexed && !rs.per_complex_a && !rs.per_complex_b;
+      int64_t passed = 0;
+
       RowRule const rr = row_rule(ri);
       for (int const mid : rows) {
         // A molecule born since the table was last sized.
         if (mid >= static_cast<int>(rs.mol_data.size()))
           grow_mol_tables(rs, mid);
+
+        bool const keep_counts = rs.counts_indexed && row_marks[mid] != row_mark;
+        if (keep_counts && pass_empty && rs.mol_data[mid].count_a == 0 &&
+            rs.mol_data[mid].count_b == 0) {
+          ++passed;
+          continue;
+        }
 
         if constexpr (kIncrUpdateProfile) {
           incr_profile_.per_mid_entries++;
@@ -10519,7 +10579,12 @@ struct Engine::Impl {
           }
         }
 
-        refresh_mol_row(rr, mid);
+        refresh_mol_row(rr, mid, keep_counts);
+      }
+      if (passed != 0) {
+        rs.local_drift[0].replaced_nothing(passed);
+        if (rule.rate_law.type == RateLawType::FunctionProduct)
+          rs.local_drift[1].replaced_nothing(passed);
       }
       // A row refreshed or computed from anywhere else is not a sample.
       if constexpr (kIncrUpdateProfile)

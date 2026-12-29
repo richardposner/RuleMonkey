@@ -394,8 +394,7 @@ they must.
 
 A slot that is one molecule counts the same as long as none of the
 components its pattern names changes. `build_site_index` (issue #134) uses
-that for each rule whose rate is not local. For every molecule type it lists
-those rules by the component they read. `fire_rule` stamps each molecule it
+that. For every molecule type it lists the rules by the component they read. `fire_rule` stamps each molecule it
 changes with the components changed (`event_mol_change_mask`), and
 `collect_rows_to_refresh` looks those up:
 
@@ -426,10 +425,16 @@ changed components one by one (`event_wide_changes`).
 
 Which rules are candidates does not depend on the index, and each still has
 its propensity worked out again even when none of its rows moved: a tally
-or a rate can move without one. Rules with a local rate, three or more
-reactants, or a slot whose molecules are not all joined by bonds are not
-indexed (`RuleState::site_indexed`). A mistake here is a row not
-refreshed, which is what the recount audit looks for.
+or a rate can move without one. Rules with three or more reactants, or a slot
+whose molecules are not all joined by bonds, are not indexed
+(`RuleState::site_indexed`). A mistake here is a row not refreshed, which is
+what the recount audit looks for.
+
+A rule with a local rate is indexed for its counts only
+(`RuleState::counts_indexed`, issue #175). Its rate can move with any molecule
+of the complex, so each event still goes over every row of the complexes it
+touched. A row the index does not list keeps its counts, and only its rate is
+worked out again; one with no match is passed over.
 
 The tracked observables have an index of the same kind (issue #172). An
 observable is in it if each of its patterns is one molecule, of a type with

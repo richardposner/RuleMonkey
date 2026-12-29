@@ -1,0 +1,73 @@
+# Fixture for local_counts_test: rules with a local rate whose reactants are
+# molecules joined by bonds (issue #175).  Every event goes over whole
+# complexes for the rates, and the match counts are kept where the site index
+# says the event left them alone.  The rules cover:
+#
+#   Middle, End   a chain counted from either end, priced by its complex
+#   Tagged        the same, priced by one molecule
+#   Pair          a molecule with two sites of one name
+#   Cut           a molecule deleted from the middle of a chain
+#   Swap          a molecule deleted and one of another type made, which can
+#                 take its slot
+#   Join, Dimer   two reactants, each with a local rate
+#   Lone          a reactant the rule only reads, which is counted per complex
+begin model
+begin parameters
+  kb   0.02
+  ku   0.3
+  kf   0.4
+  kr   0.4
+  kx   0.05
+  ks   3
+end parameters
+begin molecule types
+  A(b,s~U~P)
+  B(a,c,s~U~P)
+  C(b,s~U~P)
+  D(x,x,s~U~P)
+  E(d,s~U~P)
+end molecule types
+begin seed species
+  A(b,s~U)    50
+  B(a,c,s~U)  50
+  C(b,s~U)    50
+  D(x,x,s~U)  30
+  E(d,s~U)    40
+end seed species
+begin observables
+  Molecules Phos  A(s~P), B(s~P), C(s~P), D(s~P), E(s~P)
+  Molecules ABC   A(b!1).B(a!1,c!2).C(b!2)
+  Molecules B_P   B(s~P)
+  Molecules D_two D(x!+,x!+)
+  Molecules E_P   E(s~P)
+end observables
+begin functions
+  up(z)   = kf*(1+Phos(z))
+  down(z) = kr/(1+Phos(z))
+  half(z) = 0.2*(1+Phos(z))
+  join(z) = kb*(1+Phos(z))
+end functions
+begin reaction rules
+  A(b) + B(a) <-> A(b!1).B(a!1)          kb, ku
+  B(c) + C(b) <-> B(c!1).C(b!1)          kb, ku
+  D(x) + E(d) <-> D(x!1).E(d!1)          kb, ku
+  C(s~U) <-> C(s~P)                      kf, kr
+  A(s~P) -> A(s~U)                       kr
+  E(s~U) <-> E(s~P)                      kf, kr
+  Middle: %z:A(b!1,s~P).B(a!1,c!2,s~U).C(b!2) -> A(b!1,s~P).B(a!1,c!2,s~P).C(b!2)  up(z)
+  End:    %z:A(b!1,s~U).B(a!1,c!2).C(b!2,s~P) -> A(b!1,s~P).B(a!1,c!2).C(b!2,s~P)  up(z)
+  Tagged: B%z(a!1,c!2,s~P).C(b!2,s~U).A(b!1) -> B%z(a!1,c!2,s~U).C(b!2,s~U).A(b!1) down(z)
+  Pair:   %z:D(x!1,x!2,s~U).E(d!1,s~P).E(d!2) -> D(x!1,x!2,s~P).E(d!1,s~P).E(d!2)  up(z)
+  D(s~P) -> D(s~U)                       kr
+  Cut:    %z:A(b!1).B(a!1,c!2).C(b!2) -> A(b) + C(b)       half(z) DeleteMolecules
+  Swap:   %z:B(a,c!1).C(b!1) -> C(b) + D(x,x,s~P)          half(z) DeleteMolecules
+  Join:   %y:A(b,s~P) + %z:B(a,c!1).C(b!1) -> A(b!2,s~P).B(a!2,c!1).C(b!1)         join(y)*half(z)
+  Dimer:  %y:D(x!1,x).E(d!1) + %z:E(d,s~P) -> D(x!1,x!2).E(d!1).E(d!2,s~P)         join(y)*half(z)
+  Lone:   %z:B(a!1,s~P).A(b!1) + E(s~P) -> B(a!1,s~P).A(b!1) + E(s~U)              join(z)
+  0 -> B(a,c,s~U)                        ks
+  D() -> 0                               kx DeleteMolecules
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

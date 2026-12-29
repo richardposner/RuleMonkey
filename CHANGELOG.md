@@ -95,6 +95,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rm_tlbr_rings`, with rings in aggregates of a few hundred molecules, runs
   12 times faster (21.3 s to 1.8 s). The output is unchanged.
 
+- **Rules with a local rate no longer match every molecule of a complex again
+  after each event (issue #175).** The rates still have to be worked out
+  again, but the matches are now kept where the event changed nothing they
+  read. `AN` runs 3.4 times faster (6.4 s to 1.9 s). The output is unchanged.
+
 - **A Fixed (`$`) species no longer slows every event in proportion to its
   count (issue #217).** The clamp scanned every molecule of the species' type
   after each event. It now keeps a list of the copies. With `$S(r) 100000`, a
