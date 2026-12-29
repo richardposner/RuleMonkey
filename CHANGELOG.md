@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`set_param("x", 0)` makes a zero written `0.0` false** (issue #275).
+  BNG2.pl counts such a zero as true where another parameter tests it, so with
+  `x 0.0` and `c 5` it gives `p if(x,c,7)` the value 5, and `setParameter("x",0)`
+  makes it 7. In 3.16.0 the override moved nothing, because `x` was loaded as 0,
+  and `p` stayed at 5, with no error. `set_params`, `parameter_scan` and
+  `bifurcate` did the same: the point `x` = 0 of a scan ran at 5. A model with no
+  parameter that tests a zero written so is not affected, and neither is a run
+  without overrides.
+
 ## [3.16.0] — 2026-12-29
 
 ### Added

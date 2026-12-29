@@ -17,9 +17,11 @@
 //
 // This test asserts the gate holds across every model XML in the tree.
 // For each model it issues a NO-OP override (set_param on the first
-// declared parameter, to the value that parameter already has), which is
-// enough to switch the whole cascade onto the `expr` source, and then
+// declared parameter that is not 0, to the value that parameter already has),
+// which is enough to switch the whole cascade onto the `expr` source, and then
 // requires every parameter to be bit-identical to the un-overridden load.
+// Setting a parameter to 0 is not always a no-op: it makes a zero written `0.0`
+// false, which BNG2 counts as true (issue #275).
 // A single model whose `value=` and `expr=` disagree beyond the gate's
 // reach would fail here rather than silently shifting a trajectory.
 //
@@ -92,7 +94,11 @@ int main(int argc, char* argv[]) {
         continue;
       ++swept;
 
-      over.set_param(names.front(), base.get_parameter(names.front()));
+      auto const nonzero = std::find_if(names.begin(), names.end(), [&](const std::string& name) {
+        return base.get_parameter(name) != 0;
+      });
+      const std::string& same = nonzero != names.end() ? *nonzero : names.front();
+      over.set_param(same, base.get_parameter(same));
 
       for (const auto& name : names) {
         const double before = base.get_parameter(name);

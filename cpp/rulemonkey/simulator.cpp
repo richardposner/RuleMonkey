@@ -5616,14 +5616,17 @@ struct RuleMonkeySimulator::Impl {
     reset_to_loaded_values();
     if (!param_overrides.empty()) {
       // The cascade works from the full values.  An override to the loaded
-      // value moves nothing: 0.33333333 is how the XML writes 1/3.
+      // value leaves the value as it is: 0.33333333 is how the XML writes 1/3.
+      // But an override is a number, whose 0 is false, also where the text of
+      // the parameter has a zero that is true, `0.0` (issue #275).
       for (auto& [name, val] : model.parameters) {
         auto const oit = param_overrides.find(name);
-        bool const moved = oit != param_overrides.end() &&
-                           !same_parameter_value(oit->second, base_parameters.at(name));
+        bool const overridden = oit != param_overrides.end();
+        bool const moved =
+            overridden && !same_parameter_value(oit->second, base_parameters.at(name));
         val = moved ? oit->second : full_values_.at(name);
         if (auto const tit = truths_.find(name); tit != truths_.end())
-          tit->second = moved ? static_cast<double>(val != 0) : full_truths_.at(name);
+          tit->second = overridden ? static_cast<double>(val != 0) : full_truths_.at(name);
       }
       cascade_overrides();
       // Functions and energy patterns read these (issue #269).

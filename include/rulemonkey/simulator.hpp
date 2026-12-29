@@ -425,7 +425,9 @@ public:
   // numerically identical outside the override's dependency cone.  What it
   // does reach is worked out as BNG2.pl does it, from the full values of the
   // other parameters and not from the eight digits of `value` (issue #267).
-  // Setting a parameter to its loaded value moves nothing.
+  // Setting a parameter to its loaded value moves nothing, but for a zero that
+  // the model writes `0.0`.  BNG2.pl counts that as true where another
+  // parameter tests it, and the 0 it is set to as false (issue #275).
   //
   // Throws std::runtime_error if `name` is not a parameter declared in the
   // loaded XML, or if a session is currently active; call `destroy_session()`
