@@ -413,6 +413,9 @@ struct SrProfile {
   std::array<uint64_t, kNPaths> path_hits = {0, 0, 0, 0, 0, 0};
 };
 
+// "bfs" is the search from both ends of the removed bond: bfs_ns its time,
+// half_edges the bond ends both searches looked at, and cx_size_*_bfs the size
+// of the complex it ran in, which since issue #132 it need not walk.
 struct RemoveBondProfile {
   uint64_t remove_bond_calls = 0;
   uint64_t split_calls = 0;

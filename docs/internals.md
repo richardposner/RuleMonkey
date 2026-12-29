@@ -302,24 +302,39 @@ without re-walking the graph.
 - `add_bond` — sets bidirectional partners; if endpoints
   are in different complexes, calls `merge_complexes`; if same,
   increments the cycle count (the new bond closes a cycle).
+- `merge_complexes` — the complex with more members keeps its id and takes
+  in the other's (issue #132), so a molecule that joins a large aggregate
+  costs one move, whichever end of the bond it is on.
 - `remove_bond` — clears partners, then
   `split_complex_if_needed`.
 - `split_complex_if_needed` — singleton complexes short-circuit.
-  Otherwise BFS from `mol_a` within the old complex, counting half-edges
-  en route. If `mol_b` is reached, the removed bond was a cycle edge —
-  decrement cycle count. If not, it was a tree edge — partition into two
-  pieces and redistribute the cycle count using `edges − vertices + 1`
-  per piece. The BFS visited-set is reused for the partition; no second
-  walk.
+  Otherwise two searches, one from each end of the bond, take turns a
+  component at a time (`ends_still_joined`, issue #132). If they meet, the
+  removed bond was a cycle edge — decrement cycle count. If one runs out
+  first, it was a tree edge, and that search holds a whole piece: the piece
+  gets a new id and a cycle count of `edges − vertices + 1`, and the rest
+  keep the old id and the remainder. Parting two pieces so costs what the
+  smaller one does. A cycle edge can still cost the length of its cycle.
+
+Which piece keeps the id is therefore not a property of `mol_a` or `mol_b`,
+and the order of a complex's member list says nothing. No count and no
+probability may depend on either. A trajectory can, in two ways.
+`walk_slot_embeddings`, for a piece no pattern bond joins, goes over
+the members in list order, and a draw picks the r-th match: the matches are
+equally likely in any order, but which one a random number picks changes. And
+the local rates of a complex's molecules are added up in an order that
+follows the list, so their sum can round differently.
 
 `agent_pool_test` is the gate: it drives the pool through 20,000 random
 edits and after each one checks the complexes, the cycle counts and the
-change lists the engine drains against a fresh walk of the bond graph.
+change lists the engine drains against a fresh walk of the bond graph. It
+then parts and joins a chain of 5,000 molecules, and checks that the cost is
+the smaller piece's.
 
 ### Pool side tables
 
-Three `AgentPool` reads sit on the per-event path, so all three are O(1)
-side tables rather than walks, and all three have an ordering or
+Four `AgentPool` lookups sit on the per-event path, so all four are O(1)
+side tables rather than walks, and all four have an ordering or
 bookkeeping contract a future edit can break silently:
 
 - `type_mol_index_[type]` — the live molecules of one type. Removal is a
@@ -334,12 +349,16 @@ bookkeeping contract a future edit can break silently:
   `add_molecule` / `delete_molecule`. `active_molecule_count()` is read
   every event when a molecule limit is set, so it must never go back to
   scanning for `.active`.
+- `cx_pos_[mol_id]` — where a molecule sits in its complex's member list, so
+  that a split or a deletion takes it out by swap-with-back and does not go
+  over the list. Every write to a member list has to write it too.
 - `cycle_bond_count_` — see above.
 
 `kPoolIndexSelfCheck` (Debug and ASan builds, gated from CMakeLists.txt)
-proves the first two on every deletion: the recorded position against the
-type list's own contents, and the tally against `molecules_ − free_mol_ids_`.
-Both checks are O(1).
+proves the first three: the recorded position against the type list's own
+contents, and the tally against `molecules_ − free_mol_ids_`, on every
+deletion, and `cx_pos_` against the member list whenever a molecule is taken
+out of one. All the checks are O(1).
 
 ### Who marks a complex dirty
 
