@@ -4415,7 +4415,8 @@ struct Engine::Impl {
   // the walk's inner loop stays a single code path.
   std::vector<int> obs_walk_singleton_scratch{-1};
 
-  // Max pattern diameter across all tracked obs.  Determines the BFS
+  // Max pattern diameter across the tracked obs the site index leaves out,
+  // the only ones the BFS serves (issue #173).  Determines the BFS
   // depth required for incremental contrib updates: a bond/state
   // change on mol X can alter contrib(Y) only when Y is within
   // obs_max_depth bond-hops of X.  Rule BFS (fire_rule) uses its own
@@ -4441,22 +4442,39 @@ struct Engine::Impl {
   std::vector<uint64_t> obs_cx_state_mask_;
   std::unordered_set<int> obs_deferred_mols_;
 
-  // The site index of the observables (issue #172), the rules' of issue #134
-  // applied to them.  What a molecule contributes to a pattern of one
-  // molecule depends on that molecule's own components alone, and only on
-  // those the pattern names.  For an observable made only of such patterns,
-  // refresh_indexed_observables recounts just the rows whose components the
-  // event changed.  Any other observable is recounted over every molecule it
-  // is handed, as recount_tracked_obs does.  Built by build_obs_site_index.
+  // The site index of the observables (issues #172 and #173), the rules' of
+  // issues #134 and #135 applied to them.  What a molecule contributes to a
+  // pattern depends on the components the pattern names, on the molecule and
+  // on those the pattern's bonds lead to from it.  So
+  // refresh_indexed_observables recounts just the rows a changed component
+  // can have moved: the changed molecule's own, and those of the molecules a
+  // route leads back to.  An observable with a pattern its own bonds do not
+  // join, or a molecule type of more than 64 components, is not indexed, and
+  // is recounted over every molecule it is handed, as recount_tracked_obs
+  // does.  Built by build_obs_site_index.
   struct ObsRow {
     int oi;
-    int pi; // -1 for a Molecules observable, whose row sums its patterns
+    int pi;     // -1 for a Molecules observable, whose row sums its patterns
+    bool multi; // it reads a pattern of two or more molecules
   };
   struct TypeObsIndex {
+    struct Far {
+      int row;
+      int route; // into obs_routes_
+      bool operator==(const Far& o) const { return row == o.row && route == o.route; }
+    };
     std::vector<std::vector<int>> by_site; // [component] -> obs_rows_ that read it
     uint64_t sites = 0;                    // the components with a row in by_site
     std::vector<int> all;                  // every row seeded on the type
+    // The same for the pattern molecules that are not the seed, with the
+    // route to it.
+    std::vector<std::vector<Far>> far_by_site;
+    std::vector<Far> far_all;
   };
+  SeedRoutes obs_routes_;
+  // The (row, molecule) pairs this event may have moved of the `multi` rows,
+  // which several changed molecules can lead to.
+  std::vector<std::pair<int, int>> obs_multi_rows_;
   std::vector<ObsRow> obs_rows_;
   std::vector<TypeObsIndex> obs_site_index_; // [type]
   std::vector<char> obs_indexed_;            // [observable]
@@ -8413,8 +8431,6 @@ struct Engine::Impl {
     // another piece needs whole complexes (see obs_span_).
     for (int const oi : incr_tracked_obs_indices) {
       for (auto& pat : model.observables[oi].patterns) {
-        int const d = pattern_diameter(pat);
-        obs_max_pattern_depth = std::max(d, obs_max_pattern_depth);
         int const n_pm = static_cast<int>(pat.molecules.size());
         if (nary_slot_connected(pat, 0, n_pm))
           continue;
@@ -8571,63 +8587,75 @@ struct Engine::Impl {
     seed_tracked_obs_values();
   }
 
-  // The components of a molecule of type `pm.type_index` that pattern
-  // molecule `pm` can read, as bits.  False if they cannot be given that way:
-  // the type has more than 64, or `pm` names one the type lacks.
-  bool sites_read(const PatternMolecule& pm, uint64_t& mask) const {
-    mask = 0;
-    if (pm.type_index < 0 || pm.type_index >= static_cast<int>(model.molecule_types.size()))
-      return false;
-    const auto& mtype = model.molecule_types[pm.type_index];
-    int const n_comps = static_cast<int>(mtype.components.size());
-    if (n_comps > 64)
-      return false;
-    for (const auto& pc : pm.components) {
-      uint64_t fits = 0;
-      for (int ci = 0; ci < n_comps; ++ci)
-        if (pattern_component_fits(mtype, pc, ci))
-          fits |= uint64_t{1} << ci;
-      if (fits == 0)
-        return false;
-      mask |= fits;
-    }
-    return true;
-  }
-
   // Sort the tracked observables into the site index.  A pattern that names
   // no component counts a molecule for being there, so its row is listed
-  // under `all` only.
+  // under `all` only.  What is left out sets obs_max_pattern_depth.
   void build_obs_site_index() {
-    obs_site_index_.assign(model.molecule_types.size(), {});
+    using Far = TypeObsIndex::Far;
+    int const n_types = static_cast<int>(model.molecule_types.size());
+    obs_site_index_.assign(n_types, {});
+    for (int t = 0; t < n_types; ++t) {
+      obs_site_index_[t].by_site.resize(model.molecule_types[t].components.size());
+      obs_site_index_[t].far_by_site.resize(model.molecule_types[t].components.size());
+    }
+    obs_routes_.clear();
+    obs_max_pattern_depth = 0;
     auto add = [](std::vector<int>& rows, int row) {
       if (rows.empty() || rows.back() != row)
         rows.push_back(row);
     };
-    std::vector<uint64_t> masks;
+    // Entries of one row follow each other, so a repeat is near the end.
+    auto add_far = [](std::vector<Far>& list, Far const& f) {
+      for (auto it = list.rbegin(); it != list.rend() && it->row == f.row; ++it)
+        if (*it == f)
+          return;
+      list.push_back(f);
+    };
+    std::vector<IndexedSlot> slots;
     for (int const oi : incr_tracked_obs_indices) {
       const auto& pats = model.observables[oi].patterns;
       int const n_pat = static_cast<int>(pats.size());
-      masks.assign(n_pat, 0);
+      slots.assign(n_pat, {});
       bool indexed = true;
-      for (int pi = 0; pi < n_pat && indexed; ++pi)
-        indexed = pats[pi].molecules.size() == 1 && sites_read(pats[pi].molecules[0], masks[pi]);
-      if (!indexed)
+      bool multi = false;
+      for (int pi = 0; pi < n_pat && indexed; ++pi) {
+        int const n_mols = static_cast<int>(pats[pi].molecules.size());
+        multi = multi || n_mols > 1;
+        indexed = index_pattern(pats[pi], 0, n_mols, 0, pats[pi].bonded, slots[pi]) &&
+                  std::all_of(slots[pi].mols.begin(), slots[pi].mols.end(), [&](const auto& m) {
+                    return model.molecule_types[m.type].components.size() <= 64;
+                  });
+      }
+      if (!indexed) {
+        for (const auto& pat : pats)
+          obs_max_pattern_depth = std::max(pattern_diameter(pat), obs_max_pattern_depth);
         continue;
+      }
       obs_indexed_[oi] = 1;
       bool const is_species = incr_obs_is_species[oi] != 0;
       if (is_species)
         obs_indexed_species_.push_back(oi);
       for (int pi = 0; pi < n_pat; ++pi) {
-        if (is_species || pi == 0)
-          obs_rows_.push_back({oi, is_species ? pi : -1});
+        if (is_species)
+          obs_rows_.push_back({oi, pi, pats[pi].molecules.size() > 1});
+        else if (pi == 0)
+          obs_rows_.push_back({oi, -1, multi});
         int const row = static_cast<int>(obs_rows_.size()) - 1;
-        int const type = pats[pi].molecules[0].type_index;
-        auto& idx = obs_site_index_[type];
-        idx.by_site.resize(model.molecule_types[type].components.size());
-        add(idx.all, row);
-        idx.sites |= masks[pi];
-        for (uint64_t left = masks[pi]; left != 0; left &= left - 1)
-          add(idx.by_site[lowest_bit(left)], row);
+        for (const auto& m : slots[pi].mols) {
+          auto& idx = obs_site_index_[m.type];
+          for (int const ci : m.sites)
+            idx.sites |= uint64_t{1} << ci;
+          if (m.steps.empty()) {
+            add(idx.all, row);
+            for (int const ci : m.sites)
+              add(idx.by_site[ci], row);
+          } else {
+            Far const f{row, obs_routes_.route_for(m.type, m.steps)};
+            add_far(idx.far_all, f);
+            for (int const ci : m.sites)
+              add_far(idx.far_by_site[ci], f);
+          }
+        }
       }
     }
     obs_row_visit_.assign(obs_rows_.size(), 0);
@@ -8850,9 +8878,9 @@ struct Engine::Impl {
 
   // Refresh the rows of the indexed observables this event can have moved.
   // Which those are is worked out as collect_rows_to_refresh does for the
-  // rules: none at a molecule the event did not itself change, those that
-  // read a changed component at one it did, and every row of the type at a
-  // new or deleted one.
+  // rules: none for a molecule the event did not itself change, those that
+  // read a changed component for one it did, on it or on the seeds a route
+  // leads back to, and every row of the type for a new or deleted one.
   void refresh_indexed_observables(const std::unordered_set<int>& affected,
                                    const std::vector<DeletedMolecule>& deleted) {
     if (obs_rows_.empty())
@@ -8864,17 +8892,28 @@ struct Engine::Impl {
       obs_rows_sized_ = n_mols;
     }
 
+    obs_multi_rows_.clear();
+    auto refresh_row = [&](const ObsRow& row, int mid) {
+      if (row.pi < 0)
+        refresh_molecules_row(row.oi, mid);
+      else
+        refresh_species_row(row.oi, row.pi, mid);
+    };
     auto refresh = [&](const std::vector<int>& rows, int mid) {
       for (int const r : rows) {
         if (obs_row_visit_[r] == obs_visit_)
           continue;
         obs_row_visit_[r] = obs_visit_;
-        auto const& row = obs_rows_[r];
-        if (row.pi < 0)
-          refresh_molecules_row(row.oi, mid);
+        if (obs_rows_[r].multi)
+          obs_multi_rows_.emplace_back(r, mid);
         else
-          refresh_species_row(row.oi, row.pi, mid);
+          refresh_row(obs_rows_[r], mid);
       }
+    };
+    auto refresh_far = [&](const std::vector<TypeObsIndex::Far>& list, int mid) {
+      for (const auto& f : list)
+        for (int const seed : obs_routes_.seeds_from(pool, f.route, mid))
+          obs_multi_rows_.emplace_back(f.row, seed);
     };
 
     // The slot of a deleted molecule can already hold one of another type.
@@ -8900,11 +8939,16 @@ struct Engine::Impl {
           event_mol_change_epoch[mid] != event_epoch)
         continue;
       uint64_t const changed = event_mol_change_mask[mid];
+      obs_routes_.next_molecule();
       if (changed == ~uint64_t{0}) {
         refresh(idx.all, mid);
+        refresh_far(idx.far_all, mid);
       } else {
-        for (uint64_t left = changed & idx.sites; left != 0; left &= left - 1)
-          refresh(idx.by_site[lowest_bit(left)], mid);
+        for (uint64_t left = changed & idx.sites; left != 0; left &= left - 1) {
+          int const ci = lowest_bit(left);
+          refresh(idx.by_site[ci], mid);
+          refresh_far(idx.far_by_site[ci], mid);
+        }
       }
       // The rows above went into this complex's counts, which can also move
       // with its members and no row change.  Every complex an event joined or
@@ -8916,6 +8960,12 @@ struct Engine::Impl {
       for (int const oi : obs_indexed_species_)
         mark_obs_cx_dirty(oi, pool.complex_of(mid));
     }
+
+    std::sort(obs_multi_rows_.begin(), obs_multi_rows_.end());
+    obs_multi_rows_.erase(std::unique(obs_multi_rows_.begin(), obs_multi_rows_.end()),
+                          obs_multi_rows_.end());
+    for (auto const& [r, mid] : obs_multi_rows_)
+      refresh_row(obs_rows_[r], mid);
   }
 
   // Bring the observables that wait for a sample up to date (ObsSpan).  Any

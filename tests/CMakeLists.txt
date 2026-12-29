@@ -482,6 +482,18 @@ add_test(
     COMMAND observable_dot_test ${_rulemonkey_test_dir}/cpp/observable_index_model.xml
 )
 
+# And on observables of molecules joined by bonds (issue #173): chains, rings,
+# two sites of one name, a state that changes two bonds from the molecule it is
+# counted at, and a bond broken or a molecule deleted in the middle of a match.
+add_test(
+    NAME observable_index_bonded_test
+    COMMAND observable_dot_test
+        ${_rulemonkey_test_dir}/cpp/observable_index_bonded_model.xml
+)
+set_tests_properties(
+    observable_index_bonded_test PROPERTIES ENVIRONMENT "RM_RECOUNT_AUDIT_EVERY=1"
+)
+
 # And on Species observables of chains that break and rejoin, where a
 # complex's count moves with its members and no molecule's own count does.
 add_test(
