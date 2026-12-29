@@ -170,6 +170,13 @@ target_compile_definitions(agent_pool_test PRIVATE
 
 add_test(NAME agent_pool_test COMMAND agent_pool_test)
 
+# The set of molecules an event carries from step to step (issue #133), against
+# std::set.  Needs PRIVATE access to cpp/rulemonkey/mol_set.hpp.
+add_executable(mol_set_test cpp/mol_set_test.cpp)
+target_link_libraries(mol_set_test PRIVATE rulemonkey)
+target_include_directories(mol_set_test PRIVATE ${_rulemonkey_private_include_dir})
+add_test(NAME mol_set_test COMMAND mol_set_test)
+
 # Per-molecule rule tables split by rule shape (issue #71): a rule now carries
 # a narrow row every shape reads and, only where its shape reads one, a second
 # wide row that must stay exactly as long as the first.  The model runs one
@@ -480,6 +487,20 @@ add_test(
 add_test(
     NAME observable_index_test
     COMMAND observable_dot_test ${_rulemonkey_test_dir}/cpp/observable_index_model.xml
+)
+
+# And on observables of molecules joined by bonds (issue #173): chains, rings,
+# two sites of one name, a state that changes two bonds from the molecule it is
+# counted at, and a bond broken or a molecule deleted in the middle of a match.
+# Audited every tenth event: a row left stale stays so, and every event would
+# take two minutes under ASan.
+add_test(
+    NAME observable_index_bonded_test
+    COMMAND observable_dot_test
+        ${_rulemonkey_test_dir}/cpp/observable_index_bonded_model.xml
+)
+set_tests_properties(
+    observable_index_bonded_test PROPERTIES ENVIRONMENT "RM_RECOUNT_AUDIT_EVERY=10"
 )
 
 # And on Species observables of chains that break and rejoin, where a

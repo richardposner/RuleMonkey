@@ -6,6 +6,7 @@
 #include "event_trace.hpp"
 #include "expr_eval.hpp"
 #include "model.hpp"
+#include "mol_set.hpp"
 #include "table_function.hpp"
 
 #include "bngsim/expression.hpp"
@@ -136,6 +137,7 @@ using engine_detail::AgentPool;
 using engine_detail::ClassicStreamScope;
 using engine_detail::ComponentInstance;
 using engine_detail::MoleculeInstance;
+using engine_detail::MolSet;
 using engine_detail::StateFileReader;
 
 // The molecule pool as the energy-pattern matcher reads it (energy_match.hpp):
@@ -521,25 +523,20 @@ void for_each_assignment(const std::uint64_t* candidates, int n_pat, int* assign
   }
 }
 
-// count_embeddings_single for a pattern molecule with compiled components.
-// Nothing on the heap except the assignments asked for and the keys of the
-// reacting-component collapse, which runs only where there is something to
-// collapse.
+// The components of molecule `mol_id` each component of `pm`, which is
+// compiled, can go to, as bits in `candidates`.  Returns how many components
+// that is, or -1 if one of them, or `pm` itself, has no match.  `one_way` says
+// that every component has one candidate, all of them different.
 template <class Pool>
-int count_embeddings_single_compiled(const Pool& pool, int mol_id, const PatternMolecule& pm,
-                                     std::vector<std::vector<int>>* all_assignments,
-                                     const std::vector<int>* reacting_local) {
+int find_candidates(const Pool& pool, int mol_id, const PatternMolecule& pm,
+                    std::uint64_t* candidates, bool& one_way) {
   const auto& mol = pool.molecule(mol_id);
   if (!mol.active || mol.type_index != pm.type_index)
-    return 0;
-
-  // The molecule components each pattern component can go to.  Written up to
-  // n_pat and read no further.  NOLINTNEXTLINE(*-member-init)
-  std::uint64_t candidates[kMaxCompiledComponents];
+    return -1;
   int const n_pat = static_cast<int>(pm.compiled.size());
   int const* const comp_ids = mol.comp_ids.data();
   std::uint64_t seen = 0;
-  bool one_way = true; // every component has one candidate, all of them different
+  one_way = true;
   for (int pi = 0; pi < n_pat; ++pi) {
     const CompiledComponent& cc = pm.compiled[pi];
     std::uint64_t found = 0;
@@ -549,11 +546,28 @@ int count_embeddings_single_compiled(const Pool& pool, int mol_id, const Pattern
         found |= std::uint64_t{1} << ci;
     }
     if (found == 0)
-      return 0;
+      return -1;
     one_way = one_way && (found & (found - 1)) == 0 && (found & seen) == 0;
     seen |= found;
     candidates[pi] = found;
   }
+  return n_pat;
+}
+
+// count_embeddings_single for a pattern molecule with compiled components.
+// Nothing on the heap except the assignments asked for and the keys of the
+// reacting-component collapse, which runs only where there is something to
+// collapse.
+template <class Pool>
+int count_embeddings_single_compiled(const Pool& pool, int mol_id, const PatternMolecule& pm,
+                                     std::vector<std::vector<int>>* all_assignments,
+                                     const std::vector<int>* reacting_local) {
+  // Written up to n_pat and read no further.  NOLINTNEXTLINE(*-member-init)
+  std::uint64_t candidates[kMaxCompiledComponents];
+  bool one_way = true;
+  int const n_pat = find_candidates(pool, mol_id, pm, candidates, one_way);
+  if (n_pat < 0)
+    return 0;
 
   if (one_way) {
     if (all_assignments) {
@@ -725,7 +739,9 @@ bool check_pattern_bonds(
 // ---------------------------------------------------------------------------
 
 // Count the number of complete multi-molecule pattern embeddings that start
-// from a given seed molecule (pattern molecule index 0).
+// from a given seed molecule (pattern molecule index 0).  The first version of
+// count_multi_molecule_embeddings, below, kept as the oracle of
+// kMultiMatchInvariant.
 //
 // Algorithm: for each embedding of the seed pattern molecule into the actual
 // molecule, follow the pattern's bond constraints to discover which actual
@@ -737,8 +753,8 @@ bool check_pattern_bonds(
 // For "Species" type, the caller de-duplicates by complex.
 
 template <class Pool>
-int count_multi_molecule_embeddings(const Pool& pool, int seed_mol_id, const Pattern& pat,
-                                    const Model& model) {
+int count_multi_molecule_embeddings_reference(const Pool& pool, int seed_mol_id, const Pattern& pat,
+                                              const Model& model) {
 
   int n_pat_mols = static_cast<int>(pat.molecules.size());
   if (n_pat_mols == 0)
@@ -953,6 +969,236 @@ int count_multi_molecule_embeddings(const Pool& pool, int seed_mol_id, const Pat
   return total_count;
 }
 
+// ---------------------------------------------------------------------------
+// Multi-molecule matching (issue #131)
+// ---------------------------------------------------------------------------
+
+// What the matchers write while they walk a pattern.  They run many times an
+// event, and building their lists afresh each time was most of the run time of
+// a model with multi-molecule observables.  So a walk writes all it needs at
+// the end of one buffer per thread, and takes it off again when it is done: a
+// walk inside another, or one level of a walk inside the level before it,
+// cannot write over what the outer one still reads.  The buffer can move when
+// it grows, so whatever lies in it is named by its index.
+struct MatchFrame {
+  static std::vector<int>& buffer() {
+    static thread_local std::vector<int> b;
+    return b;
+  }
+  std::size_t const base = buffer().size();
+
+  MatchFrame() = default;
+  MatchFrame(const MatchFrame&) = delete;
+  MatchFrame& operator=(const MatchFrame&) = delete;
+  MatchFrame(MatchFrame&&) = delete;
+  MatchFrame& operator=(MatchFrame&&) = delete;
+  ~MatchFrame() {
+    auto& b = buffer();
+    b.erase(b.begin() + static_cast<std::ptrdiff_t>(base), b.end());
+  }
+};
+
+// The embeddings count_embeddings_single lists for `pm` in `mol_id`, in its
+// order, added to the end of `out`: pm.components.size() component indices
+// each.  Returns how many.
+template <class Pool>
+int append_embeddings(const Pool& pool, int mol_id, const PatternMolecule& pm, const Model& model,
+                      std::vector<int>& out) {
+  if (kSingleMatchInvariant || pm.compiled.size() != pm.components.size()) {
+    std::vector<std::vector<int>> embs;
+    int const n = count_embeddings_single(pool, mol_id, pm, model, &embs);
+    for (const auto& e : embs)
+      out.insert(out.end(), e.begin(), e.end());
+    return n;
+  }
+  // Written up to n_pat and read no further.  NOLINTNEXTLINE(*-member-init)
+  std::uint64_t candidates[kMaxCompiledComponents];
+  bool one_way = true;
+  int const n_pat = find_candidates(pool, mol_id, pm, candidates, one_way);
+  if (n_pat < 0)
+    return 0;
+  if (one_way) {
+    for (int pi = 0; pi < n_pat; ++pi)
+      out.push_back(lowest_bit(candidates[pi]));
+    return 1;
+  }
+  int count = 0;
+  int assignment[kMaxCompiledComponents]; // NOLINT(*-member-init): as `candidates`
+  auto on_assignment = [&]() {
+    out.insert(out.end(), assignment, assignment + n_pat);
+    ++count;
+  };
+  for_each_assignment(candidates, n_pat, assignment, 0, 0, on_assignment);
+  return count;
+}
+
+// Where a walk has put each pattern molecule and its components.  Valid only
+// while the walk that made it runs.
+struct Placement {
+  const std::vector<int>* buf;
+  std::size_t mols;  // buf[mols + p]: the molecule of pattern molecule p, or -1
+  std::size_t sites; // buf[sites + p]: where in `buf` p's embedding starts
+
+  int mol(int p) const { return (*buf)[mols + p]; }
+  // The component of mol(p) that p's component `local` is on, by local index.
+  int site(int p, int local) const { return (*buf)[(*buf)[sites + p] + local]; }
+};
+
+// Call on_complete(seed_emb, placement) for every complete embedding of
+// pattern molecules [pat_start, pat_end) that places `seed_pat_idx` on
+// `seed_mol_id`.  `seed_emb` indexes the seed's embeddings in
+// count_embeddings_single order.  Unlike the BFS in
+// count_multi_mol_fast_generic, which commits to
+// the first partner embedding consistent with the bond it walked, this
+// branches over all of them, so a partner with symmetric components offers
+// every way it can fill the rest of the pattern.  An `on_complete` that
+// returns bool ends the walk by returning true.  Returns the number of seed
+// embeddings.
+template <class Pool, class OnComplete>
+int walk_slot_embeddings(const Pool& pool, int seed_mol_id, const Pattern& pat, const Model& model,
+                         int pat_start, int pat_end, int seed_pat_idx, const PatternAdj& pa,
+                         const OnComplete& on_complete) {
+  MatchFrame const frame;
+  std::vector<int>& buf = MatchFrame::buffer();
+  int const n_seed = append_embeddings(pool, seed_mol_id, pat.molecules[seed_pat_idx], model, buf);
+  if (n_seed == 0)
+    return 0;
+
+  auto const n_pat_mols = pat.molecules.size();
+  std::size_t const mols = buf.size();
+  std::size_t const sites = mols + n_pat_mols;
+  buf.resize(sites + n_pat_mols, -1);
+  Placement const at{&buf, mols, sites};
+  int cur_seed = -1;
+  bool stop = false;
+
+  auto placed = [&](int mol_id) {
+    for (int p = pat_start; p < pat_end; ++p)
+      if (at.mol(p) == mol_id)
+        return true;
+    return false;
+  };
+  auto comp_of = [&](int p, int local) {
+    return pool.molecule(at.mol(p)).comp_ids[at.site(p, local)];
+  };
+  // Each molecule is placed through one bond, so a ring's closing bond is
+  // only checked here, once everything is placed.
+  auto bonds_hold = [&]() {
+    for (int p = pat_start; p < pat_end; ++p)
+      for (const auto& ae : pa.adj[p])
+        if (ae.other_mol > p && pool.component(comp_of(p, ae.my_local)).bond_partner !=
+                                    comp_of(ae.other_mol, ae.other_local))
+          return false;
+    return true;
+  };
+
+  // Put pattern molecule q on `mol_id`, and go on from each of its embeddings
+  // in turn, or only from those with component `local` on `on_site`.
+  auto branch = [&](auto& extend, int q, int mol_id, int local, int on_site) {
+    std::size_t const embs = buf.size();
+    auto const width = pat.molecules[q].components.size();
+    int const n = append_embeddings(pool, mol_id, pat.molecules[q], model, buf);
+    buf[mols + q] = mol_id;
+    for (int e = 0; e < n && !stop; ++e) {
+      std::size_t const emb = embs + (static_cast<std::size_t>(e) * width);
+      if (local >= 0 && buf[emb + local] != on_site)
+        continue;
+      buf[sites + q] = static_cast<int>(emb);
+      extend(extend);
+    }
+    buf.resize(embs);
+    buf[mols + q] = -1;
+  };
+
+  auto extend = [&](auto& self) -> void {
+    // A pattern molecule bonded to a placed one is fixed by that bond; its
+    // embeddings that put the bond on the right component are the branches.
+    for (int p = pat_start; p < pat_end; ++p) {
+      if (at.mol(p) < 0)
+        continue;
+      for (const auto& ae : pa.adj[p]) {
+        int const q = ae.other_mol;
+        if (at.mol(q) >= 0)
+          continue;
+        int const partner_comp = pool.component(comp_of(p, ae.my_local)).bond_partner;
+        if (partner_comp < 0)
+          return;
+        int const partner = pool.mol_of_comp(partner_comp);
+        if (pool.molecule(partner).type_index != pat.molecules[q].type_index || placed(partner))
+          return;
+        const auto& pcomps = pool.molecule(partner).comp_ids;
+        int const partner_local = static_cast<int>(
+            std::find(pcomps.begin(), pcomps.end(), partner_comp) - pcomps.begin());
+        branch(self, q, partner, ae.other_local, partner_local);
+        return;
+      }
+    }
+    // Whatever is left has no bond path from the seed (a `.`-joined
+    // molecule) and may be any molecule of the seed's complex.
+    for (int q = pat_start; q < pat_end; ++q) {
+      if (at.mol(q) >= 0)
+        continue;
+      for (int const cand : pool.molecules_in_complex(pool.complex_of(seed_mol_id))) {
+        if (!pool.molecule(cand).active ||
+            pool.molecule(cand).type_index != pat.molecules[q].type_index || placed(cand))
+          continue;
+        branch(self, q, cand, -1, -1);
+        if (stop)
+          return;
+      }
+      return;
+    }
+    if (!bonds_hold())
+      return;
+    if constexpr (std::is_void_v<decltype(on_complete(cur_seed, at))>)
+      on_complete(cur_seed, at);
+    else
+      stop = on_complete(cur_seed, at);
+  };
+
+  buf[mols + seed_pat_idx] = seed_mol_id;
+  auto const width = pat.molecules[seed_pat_idx].components.size();
+  for (cur_seed = 0; cur_seed < n_seed && !stop; ++cur_seed) {
+    buf[sites + seed_pat_idx] =
+        static_cast<int>(frame.base + (static_cast<std::size_t>(cur_seed) * width));
+    extend(extend);
+  }
+  return n_seed;
+}
+
+// The number of complete embeddings of a whole pattern that place its first
+// molecule on `seed_mol_id`.  A Molecules observable counts these; for a
+// Species one the caller adds them up by complex.
+template <class Pool>
+int count_multi_molecule_embeddings(const Pool& pool, int seed_mol_id, const Pattern& pat,
+                                    const Model& model) {
+  int const n_pat_mols = static_cast<int>(pat.molecules.size());
+  if (n_pat_mols == 0)
+    return 0;
+  if (n_pat_mols == 1)
+    return count_embeddings_single(pool, seed_mol_id, pat.molecules[0], model);
+
+  int count = 0;
+  auto walk = [&](const PatternAdj& pa) {
+    walk_slot_embeddings(pool, seed_mol_id, pat, model, 0, n_pat_mols, 0, pa,
+                         [&](int, const Placement&) { ++count; });
+  };
+  if (pat.bonded.adj.size() == pat.molecules.size())
+    walk(pat.bonded);
+  else // not one compile_patterns saw
+    walk(build_pattern_adjacency(pat, 0, n_pat_mols));
+
+  if constexpr (kMultiMatchInvariant) {
+    int const ref = count_multi_molecule_embeddings_reference(pool, seed_mol_id, pat, model);
+    if (count != ref) {
+      std::fprintf(stderr, "[multi_match_invariant] molecule %d: %d embeddings, reference %d\n",
+                   seed_mol_id, count, ref);
+      std::abort();
+    }
+  }
+  return count;
+}
+
 // Whether `pat` embeds anywhere in complex `cx`: BNG2's isomorphicToSubgraph
 // of a pattern into a species graph, which is how it tests include/exclude
 // constraints (RxnRule::find_embeddings, RxnRule::apply_rule).  The pattern
@@ -973,42 +1219,6 @@ bool pattern_in_complex(const Pool& pool, int cx, const Pattern& pat, const Mode
     return pool.molecule(m).type_index == t0 &&
            count_multi_molecule_embeddings(pool, m, pat, model) > 0;
   });
-}
-
-// Pre-computed bond adjacency for multi-molecule pattern matching.
-struct PatternAdj {
-  struct Entry {
-    int other_mol, my_local, other_local;
-  };
-  std::vector<std::vector<Entry>> adj; // indexed by pattern molecule
-};
-// Build pre-computed adjacency for a sub-range of a pattern.
-PatternAdj build_pattern_adjacency(const Pattern& pat, int pat_start, int pat_end) {
-  int const n_pat_mols = static_cast<int>(pat.molecules.size());
-  PatternAdj result;
-  result.adj.resize(n_pat_mols);
-
-  for (auto& bond : pat.bonds) {
-    int mol_a = -1, local_a = -1, mol_b = -1, local_b = -1;
-    int base = 0;
-    for (int mi = 0; mi < n_pat_mols; ++mi) {
-      int const nc = static_cast<int>(pat.molecules[mi].components.size());
-      if (bond.comp_flat_a >= base && bond.comp_flat_a < base + nc) {
-        mol_a = mi;
-        local_a = bond.comp_flat_a - base;
-      }
-      if (bond.comp_flat_b >= base && bond.comp_flat_b < base + nc) {
-        mol_b = mi;
-        local_b = bond.comp_flat_b - base;
-      }
-      base += nc;
-    }
-    if (mol_a >= pat_start && mol_a < pat_end && mol_b >= pat_start && mol_b < pat_end) {
-      result.adj[mol_a].push_back({mol_b, local_a, local_b});
-      result.adj[mol_b].push_back({mol_a, local_b, local_a});
-    }
-  }
-  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -1681,134 +1891,32 @@ int slot_seed(int start, int end, const SlotCenter& center, int tag_mol) {
   return start;
 }
 
-// Call on_complete(seed_emb, mols, comps) for every complete embedding of
-// pattern molecules [pat_start, pat_end) that places `seed_pat_idx` on
-// `seed_mol_id`.  `seed_emb` indexes the seed's embeddings in
-// count_embeddings_single order; `mols` / `comps` are indexed by pattern
-// molecule.  Unlike the BFS in count_multi_mol_fast_generic, which commits to
-// the first partner embedding consistent with the bond it walked, this
-// branches over all of them, so a partner with symmetric components offers
-// every way it can fill the rest of the pattern.  An `on_complete` that
-// returns bool ends the walk by returning true.  Returns the number of seed
-// embeddings.
-template <class OnComplete>
-int walk_slot_embeddings(const AgentPool& pool, int seed_mol_id, const Pattern& pat,
-                         const Model& model, int pat_start, int pat_end, int seed_pat_idx,
-                         const PatternAdj& pa, const OnComplete& on_complete) {
-  std::vector<std::vector<int>> seed_embs;
-  count_embeddings_single(pool, seed_mol_id, pat.molecules[seed_pat_idx], model, &seed_embs);
-  int const n_seed = static_cast<int>(seed_embs.size());
-  if (n_seed == 0)
-    return 0;
-
-  int const n_pat_mols = static_cast<int>(pat.molecules.size());
-  std::vector<int> mols(n_pat_mols, -1);
-  std::vector<std::vector<int>> comps(n_pat_mols);
-  int cur_seed = -1;
-  bool stop = false;
-
-  auto placed = [&](int mol_id) {
-    for (int p = pat_start; p < pat_end; ++p)
-      if (mols[p] == mol_id)
-        return true;
-    return false;
-  };
-  auto comp_of = [&](int p, int local) { return pool.molecule(mols[p]).comp_ids[comps[p][local]]; };
-  // Each molecule is placed through one bond, so a ring's closing bond is
-  // only checked here, once everything is placed.
-  auto bonds_hold = [&]() {
-    for (int p = pat_start; p < pat_end; ++p)
-      for (const auto& ae : pa.adj[p])
-        if (ae.other_mol > p && pool.component(comp_of(p, ae.my_local)).bond_partner !=
-                                    comp_of(ae.other_mol, ae.other_local))
-          return false;
-    return true;
-  };
-
-  auto extend = [&](auto& self) -> void {
-    // A pattern molecule bonded to a placed one is fixed by that bond; its
-    // embeddings that put the bond on the right component are the branches.
-    for (int p = pat_start; p < pat_end; ++p) {
-      if (mols[p] < 0)
-        continue;
-      for (const auto& ae : pa.adj[p]) {
-        int const q = ae.other_mol;
-        if (mols[q] >= 0)
-          continue;
-        int const partner_comp = pool.component(comp_of(p, ae.my_local)).bond_partner;
-        if (partner_comp < 0)
-          return;
-        int const partner = pool.mol_of_comp(partner_comp);
-        if (pool.molecule(partner).type_index != pat.molecules[q].type_index || placed(partner))
-          return;
-        const auto& pcomps = pool.molecule(partner).comp_ids;
-        int const partner_local = static_cast<int>(
-            std::find(pcomps.begin(), pcomps.end(), partner_comp) - pcomps.begin());
-        std::vector<std::vector<int>> embs;
-        count_embeddings_single(pool, partner, pat.molecules[q], model, &embs);
-        mols[q] = partner;
-        for (auto& e : embs) {
-          if (ae.other_local >= static_cast<int>(e.size()) || e[ae.other_local] != partner_local)
-            continue;
-          comps[q] = std::move(e);
-          self(self);
-          if (stop)
-            return;
-        }
-        mols[q] = -1;
-        comps[q].clear();
-        return;
-      }
-    }
-    // Whatever is left has no bond path from the seed (a `.`-joined
-    // molecule) and may be any molecule of the seed's complex.
-    for (int q = pat_start; q < pat_end; ++q) {
-      if (mols[q] >= 0)
-        continue;
-      for (int const cand : pool.molecules_in_complex(pool.complex_of(seed_mol_id))) {
-        mols[q] = -1;
-        if (!pool.molecule(cand).active ||
-            pool.molecule(cand).type_index != pat.molecules[q].type_index || placed(cand))
-          continue;
-        std::vector<std::vector<int>> embs;
-        count_embeddings_single(pool, cand, pat.molecules[q], model, &embs);
-        mols[q] = cand;
-        for (auto& e : embs) {
-          comps[q] = std::move(e);
-          self(self);
-          if (stop)
-            return;
-        }
-      }
-      mols[q] = -1;
-      comps[q].clear();
-      return;
-    }
-    if (!bonds_hold())
-      return;
-    if constexpr (std::is_void_v<decltype(on_complete(cur_seed, mols, comps))>)
-      on_complete(cur_seed, mols, comps);
-    else
-      stop = on_complete(cur_seed, mols, comps);
-  };
-
-  for (cur_seed = 0; cur_seed < n_seed && !stop; ++cur_seed) {
-    mols[seed_pat_idx] = seed_mol_id;
-    comps[seed_pat_idx] = std::move(seed_embs[cur_seed]);
-    extend(extend);
-  }
-  return n_seed;
+// Add to `out` where a complete embedding puts the slot's center: the actual
+// component for each center component, then the actual molecule for each
+// deleted one.
+void append_center_image(const AgentPool& pool, const SlotCenter& center, const Placement& at,
+                         std::vector<int>& out) {
+  for (const auto& [mi, local] : center.comps)
+    out.push_back(pool.molecule(at.mol(mi)).comp_ids[at.site(mi, local)]);
+  for (int const mi : center.mols)
+    out.push_back(at.mol(mi));
 }
 
-// Where a complete embedding puts the slot's center: the actual component
-// for each center component, then the actual molecule for each deleted one.
-void center_image(const AgentPool& pool, const SlotCenter& center, const std::vector<int>& mols,
-                  const std::vector<std::vector<int>>& comps, std::vector<int>& key) {
-  key.clear();
-  for (const auto& [mi, local] : center.comps)
-    key.push_back(pool.molecule(mols[mi]).comp_ids[comps[mi][local]]);
-  for (int const mi : center.mols)
-    key.push_back(mols[mi]);
+// `images` holds center images one after another, `width` ints each.  Is the
+// last one new?  Returns its place among the different ones if so.  Otherwise
+// takes it off again and returns the place of the one it repeats.
+int settle_last_image(std::vector<int>& images, std::size_t width) {
+  if (width == 0)
+    return 0;
+  auto const last = images.end() - static_cast<std::ptrdiff_t>(width);
+  int place = 0;
+  for (auto it = images.begin(); it != last; it += static_cast<std::ptrdiff_t>(width), ++place) {
+    if (std::equal(last, images.end(), it)) {
+      images.erase(last, images.end());
+      return place;
+    }
+  }
+  return place;
 }
 
 // Reaction instances of a multi-molecule slot seeded at `seed_mol_id`: the
@@ -1817,31 +1925,53 @@ void center_image(const AgentPool& pool, const SlotCenter& center, const std::ve
 int count_slot_instances(const AgentPool& pool, int seed_mol_id, const Pattern& pat,
                          const Model& model, int pat_start, int pat_end, int seed_pat_idx,
                          const PatternAdj& pa, const SlotCenter& center) {
-  std::vector<std::vector<int>> seen;
-  std::vector<int> key;
-  walk_slot_embeddings(
-      pool, seed_mol_id, pat, model, pat_start, pat_end, seed_pat_idx, pa,
-      [&](int, const std::vector<int>& mols, const std::vector<std::vector<int>>& comps) {
-        center_image(pool, center, mols, comps, key);
-        if (std::find(seen.begin(), seen.end(), key) == seen.end())
-          seen.push_back(key);
-      });
-  return static_cast<int>(seen.size());
+  // Apart from the walk's own buffer, which has to end as the walk left it.
+  static thread_local std::vector<int> images;
+  images.clear();
+  std::size_t const width = center.comps.size() + center.mols.size();
+  walk_slot_embeddings(pool, seed_mol_id, pat, model, pat_start, pat_end, seed_pat_idx, pa,
+                       [&](int, const Placement& at) {
+                         append_center_image(pool, center, at, images);
+                         settle_last_image(images, width);
+                       });
+  return width == 0 ? 0 : static_cast<int>(images.size() / width);
 }
 
 // The same instances as count_slot_instances, for the samplers, with every
 // complete embedding kept: where it landed, the seed embedding it grew
-// from, and the instance (center image) it belongs to.
+// from, and the instance (center image) it belongs to.  The engine keeps two
+// and fills them again for each draw.
 struct SlotInstances {
   int n_seed_embs = 0;
-  std::vector<std::vector<int>> mols; // per complete embedding, by pattern molecule
-  std::vector<std::vector<std::vector<int>>> comps;
-  std::vector<int> seed_emb;
-  std::vector<int> instance;
-  std::vector<std::vector<int>> keys; // per instance, its center image
-  std::vector<int> first;             // per instance, its first complete embedding
+  std::vector<int> seed_emb; // per complete embedding
+  std::vector<int> instance; // per complete embedding
+  std::vector<int> first;    // per instance, its first complete embedding
+  // For the slot's pattern molecules in order, n_slot_mols molecules per
+  // embedding, and all their components, n_slot_sites local indices.
+  int pat_start = 0;
+  std::size_t n_slot_mols = 0;
+  std::size_t n_slot_sites = 0;
+  std::vector<int> mols;
+  std::vector<int> sites;
+  std::vector<int> images; // per instance, its center image
 
-  int size() const { return static_cast<int>(keys.size()); }
+  int size() const { return static_cast<int>(first.size()); }
+  int n_embs() const { return static_cast<int>(instance.size()); }
+  // The molecule embedding `e` puts pattern molecule `p` on.
+  int mol(int e, int p) const {
+    return mols[(static_cast<std::size_t>(e) * n_slot_mols) +
+                static_cast<std::size_t>(p - pat_start)];
+  }
+
+  void clear() {
+    n_seed_embs = 0;
+    seed_emb.clear();
+    instance.clear();
+    first.clear();
+    mols.clear();
+    sites.clear();
+    images.clear();
+  }
 
   // Is a uniform draw over the seed embeddings that reach a whole match a
   // uniform draw over the instances?  Yes when no seed embedding reaches
@@ -1850,7 +1980,7 @@ struct SlotInstances {
   // keeps its draw sequence (an L(r!1,r!+,r!+).R(l!1) unbinding on a fully
   // bound trivalent L: six seed embeddings, two per instance).
   bool seed_draw_is_uniform() const {
-    std::vector<int> reach(keys.size(), 0);
+    std::vector<int> reach(first.size(), 0);
     for (std::size_t e = 0; e < instance.size(); ++e) {
       if (e > 0 && seed_emb[e] == seed_emb[e - 1])
         return false;
@@ -1862,30 +1992,34 @@ struct SlotInstances {
 
 // `first_only` stops at the first complete embedding, for a pure-context
 // slot whose draw only needs some match to lay down (issue #216).
-SlotInstances collect_slot_instances(const AgentPool& pool, int seed_mol_id, const Pattern& pat,
-                                     const Model& model, int pat_start, int pat_end,
-                                     int seed_pat_idx, const PatternAdj& pa,
-                                     const SlotCenter& center, bool first_only = false) {
-  SlotInstances out;
-  std::vector<int> key;
-  out.n_seed_embs = walk_slot_embeddings(
-      pool, seed_mol_id, pat, model, pat_start, pat_end, seed_pat_idx, pa,
-      [&](int se, const std::vector<int>& mols, const std::vector<std::vector<int>>& comps) {
-        center_image(pool, center, mols, comps, key);
-        int const e = static_cast<int>(out.mols.size());
-        auto it = std::find(out.keys.begin(), out.keys.end(), key);
-        int const inst = static_cast<int>(it - out.keys.begin());
-        if (it == out.keys.end()) {
-          out.keys.push_back(key);
-          out.first.push_back(e);
-        }
-        out.mols.push_back(mols);
-        out.comps.push_back(comps);
-        out.seed_emb.push_back(se);
-        out.instance.push_back(inst);
-        return first_only;
-      });
-  return out;
+void collect_slot_instances(SlotInstances& out, const AgentPool& pool, int seed_mol_id,
+                            const Pattern& pat, const Model& model, int pat_start, int pat_end,
+                            int seed_pat_idx, const PatternAdj& pa, const SlotCenter& center,
+                            bool first_only = false) {
+  out.clear();
+  out.pat_start = pat_start;
+  out.n_slot_mols = static_cast<std::size_t>(pat_end - pat_start);
+  out.n_slot_sites = 0;
+  for (int p = pat_start; p < pat_end; ++p)
+    out.n_slot_sites += pat.molecules[p].components.size();
+  std::size_t const width = center.comps.size() + center.mols.size();
+  out.n_seed_embs = walk_slot_embeddings(pool, seed_mol_id, pat, model, pat_start, pat_end,
+                                         seed_pat_idx, pa, [&](int se, const Placement& at) {
+                                           append_center_image(pool, center, at, out.images);
+                                           int const inst = settle_last_image(out.images, width);
+                                           if (inst == out.size())
+                                             out.first.push_back(out.n_embs());
+                                           for (int p = pat_start; p < pat_end; ++p) {
+                                             out.mols.push_back(at.mol(p));
+                                             int const n_comps = static_cast<int>(
+                                                 pat.molecules[p].components.size());
+                                             for (int local = 0; local < n_comps; ++local)
+                                               out.sites.push_back(at.site(p, local));
+                                           }
+                                           out.seed_emb.push_back(se);
+                                           out.instance.push_back(inst);
+                                           return first_only;
+                                         });
 }
 
 // A pure-context slot whose own bonds do not join its molecules
@@ -1899,7 +2033,7 @@ int count_ctx_walk(const AgentPool& pool, int seed_mol_id, const Pattern& pat, c
                    int pat_start, int pat_end, int seed_pat_idx, const PatternAdj& pa, bool any) {
   int n = 0;
   walk_slot_embeddings(pool, seed_mol_id, pat, model, pat_start, pat_end, seed_pat_idx, pa,
-                       [&](int, const std::vector<int>&, const std::vector<std::vector<int>>&) {
+                       [&](int, const Placement&) {
                          ++n;
                          return any;
                        });
@@ -3645,6 +3779,100 @@ BindInfo find_bind_info(const Rule& rule) {
   return bi;
 }
 
+// Ways from the image of a pattern molecule back to the seed the pattern is
+// counted from, over the bonds of the pattern (issue #135): the steps of
+// `parent`, then `last`.  Patterns that agree on a route share it, whatever
+// else they ask for, and so do the first steps of two routes that part later.
+class SeedRoutes {
+public:
+  struct Step {
+    std::vector<int> near; // the components the bond can leave by
+    int type = -1;         // the molecule type it has to lead to
+    std::vector<int> far;  // the components it can arrive at; empty for any
+    bool operator==(const Step& o) const {
+      return type == o.type && near == o.near && far == o.far;
+    }
+  };
+
+  void clear() {
+    routes_.clear();
+    visit_ = 0;
+  }
+
+  // The route of `steps` from a molecule of `from_type`, made if there is none.
+  int route_for(int from_type, const std::vector<Step>& steps) {
+    int route = -1;
+    for (const auto& step : steps) {
+      int next = route + 1;
+      while (next < static_cast<int>(routes_.size()) &&
+             (routes_[next].from_type != from_type || routes_[next].parent != route ||
+              !(routes_[next].last == step)))
+        ++next;
+      if (next == static_cast<int>(routes_.size())) {
+        Route r;
+        r.from_type = from_type;
+        r.parent = route;
+        r.last = step;
+        routes_.push_back(std::move(r));
+      }
+      route = next;
+    }
+    return route;
+  }
+
+  // To be called for each molecule before its routes are looked up.
+  void next_molecule() { ++visit_; }
+
+  // The molecules `route` leads to from `mid`, over the bonds there are now.
+  // Worked out once per molecule and route.
+  const std::vector<int>& seeds_from(const AgentPool& pool, int route, int mid) {
+    Route& r = routes_[route];
+    if (r.visit == visit_)
+      return r.seeds;
+    r.visit = visit_;
+    r.seeds.clear();
+    if (r.parent < 0)
+      add_step(pool, r.last, mid, r.seeds);
+    else
+      for (int const m : seeds_from(pool, r.parent, mid))
+        add_step(pool, r.last, m, r.seeds);
+    return r.seeds;
+  }
+
+private:
+  struct Route {
+    int from_type = -1;
+    int parent = -1; // always an earlier one; -1 for none
+    Step last;
+    // The seeds found for the molecule of visit `visit` (seeds_from).
+    uint64_t visit = 0;
+    std::vector<int> seeds;
+  };
+
+  // Add to `out` the molecules one step of a route leads to from `mid`.
+  static void add_step(const AgentPool& pool, const Step& step, int mid, std::vector<int>& out) {
+    const auto& comps = pool.molecule(mid).comp_ids;
+    for (int const ci : step.near) {
+      int const partner = pool.component(comps[ci]).bond_partner;
+      if (partner < 0)
+        continue;
+      int const far = pool.mol_of_comp(partner);
+      const auto& far_mol = pool.molecule(far);
+      if (far_mol.type_index != step.type)
+        continue;
+      if (!step.far.empty() && std::none_of(step.far.begin(), step.far.end(), [&](int fc) {
+            return far_mol.comp_ids[fc] == partner;
+          }))
+        continue;
+      if (std::find(out.begin(), out.end(), far) == out.end())
+        out.push_back(far);
+    }
+  }
+
+  std::vector<Route> routes_;
+  uint64_t visit_ = 0;
+};
+
 // Match info for a fired reaction
 struct ReactionMatch {
   std::vector<int> mol_ids;  // pattern mol idx -> actual mol_id
@@ -3656,13 +3884,14 @@ struct ReactionMatch {
 // component each pattern component did.
 void apply_slot_embedding(const AgentPool& pool, const Pattern& pat, int pat_start, int pat_end,
                           const SlotInstances& si, int e, ReactionMatch& m) {
+  int flat = pat.flat_index(pat_start, 0);
+  std::size_t site = static_cast<std::size_t>(e) * si.n_slot_sites;
   for (int p = pat_start; p < pat_end; ++p) {
-    int const mol = si.mols[e][p];
+    int const mol = si.mol(e, p);
     m.mol_ids[p] = mol;
-    int const flat_base = pat.flat_index(p, 0);
-    const auto& cmap = si.comps[e][p];
-    for (int ci = 0; ci < static_cast<int>(cmap.size()); ++ci)
-      m.comp_ids[flat_base + ci] = pool.molecule(mol).comp_ids[cmap[ci]];
+    const auto& comp_ids = pool.molecule(mol).comp_ids;
+    for (std::size_t ci = 0; ci < pat.molecules[p].components.size(); ++ci)
+      m.comp_ids[flat++] = comp_ids[si.sites[site++]];
   }
 }
 
@@ -3883,28 +4112,7 @@ struct Engine::Impl {
   std::vector<char> rule_needed_buf; // pre-allocated, reused each update
   int max_pattern_depth = 0;         // max pattern diameter across all rules
 
-  // The way from the image of a slot's pattern molecule back to the slot's
-  // seed, over the bonds of the pattern (issue #135): the steps of `parent`,
-  // then `last`.  Slots that agree on a route share it, whatever else their
-  // patterns ask for, and so do the first steps of two routes that part later.
-  struct SeedRoute {
-    struct Step {
-      std::vector<int> near; // the components the bond can leave by
-      int type = -1;         // the molecule type it has to lead to
-      std::vector<int> far;  // the components it can arrive at; empty for any
-      bool operator==(const Step& o) const {
-        return type == o.type && near == o.near && far == o.far;
-      }
-    };
-    int from_type = -1;
-    int parent = -1; // into seed_routes, always an earlier one; -1 for none
-    Step last;
-    // The seeds found for the molecule of visit `visit` (seeds_from).
-    uint64_t visit = 0;
-    std::vector<int> seeds;
-  };
-  std::vector<SeedRoute> seed_routes;
-  uint64_t seed_route_visit = 0;
+  SeedRoutes seed_routes; // of the rules' slots, for site_index
 
   // Site index (issues #134 and #135): for one molecule type, the indexed
   // rules (RuleState::site_indexed) with a pattern molecule of it, by the
@@ -3931,9 +4139,10 @@ struct Engine::Impl {
   // Filled by collect_rows_to_refresh.
   std::vector<std::vector<int>> rows_to_refresh;
   std::vector<int> rules_with_rows;
-  // Scratch of incremental_update: its two molecule sets as lists.
-  std::vector<int> affected_list;
-  std::vector<int> local_list;
+  // Scratch of incremental_update: the molecules a local rate may have moved
+  // for, and the molecule types it has met.
+  MolSet local_mols_;
+  std::vector<char> type_seen_;
   // [molecule] == row_mark: its row is in the list mark_rows was last given.
   std::vector<uint64_t> row_marks;
   uint64_t row_mark = 0;
@@ -3948,6 +4157,10 @@ struct Engine::Impl {
   // the rule being rescanned in full, which is what a local rate tagged `t`
   // cost while the loader read that tag as the clock.
   std::vector<uint64_t> rule_local_rate_evals;
+
+  // What select_reactants draws from, for a rule's two slots, refilled each time.
+  SlotInstances slot_instances_a_;
+  SlotInstances slot_instances_b_;
 
   // SSA loop timing instrumentation (cumulative seconds).  All but
   // timing_wall stay 0 unless a report will print them (see run_ssa).
@@ -4206,7 +4419,8 @@ struct Engine::Impl {
   // the walk's inner loop stays a single code path.
   std::vector<int> obs_walk_singleton_scratch{-1};
 
-  // Max pattern diameter across all tracked obs.  Determines the BFS
+  // Max pattern diameter across the tracked obs the site index leaves out,
+  // the only ones the BFS serves (issue #173).  Determines the BFS
   // depth required for incremental contrib updates: a bond/state
   // change on mol X can alter contrib(Y) only when Y is within
   // obs_max_depth bond-hops of X.  Rule BFS (fire_rule) uses its own
@@ -4230,24 +4444,44 @@ struct Engine::Impl {
   bool any_obs_each_event_ = false;
   bool any_obs_each_sample_ = false;
   std::vector<uint64_t> obs_cx_state_mask_;
-  std::unordered_set<int> obs_deferred_mols_;
+  MolSet obs_deferred_mols_;
+  // Scratch of incremental_update_observables and recount_deferred_observables.
+  MolSet obs_reach_;
+  MolSet obs_complexes_;
 
-  // The site index of the observables (issue #172), the rules' of issue #134
-  // applied to them.  What a molecule contributes to a pattern of one
-  // molecule depends on that molecule's own components alone, and only on
-  // those the pattern names.  For an observable made only of such patterns,
-  // refresh_indexed_observables recounts just the rows whose components the
-  // event changed.  Any other observable is recounted over every molecule it
-  // is handed, as recount_tracked_obs does.  Built by build_obs_site_index.
+  // The site index of the observables (issues #172 and #173), the rules' of
+  // issues #134 and #135 applied to them.  What a molecule contributes to a
+  // pattern depends on the components the pattern names, on the molecule and
+  // on those the pattern's bonds lead to from it.  So
+  // refresh_indexed_observables recounts just the rows a changed component
+  // can have moved: the changed molecule's own, and those of the molecules a
+  // route leads back to.  An observable with a pattern its own bonds do not
+  // join, or a molecule type of more than 64 components, is not indexed, and
+  // is recounted over every molecule it is handed, as recount_tracked_obs
+  // does.  Built by build_obs_site_index.
   struct ObsRow {
     int oi;
-    int pi; // -1 for a Molecules observable, whose row sums its patterns
+    int pi;     // -1 for a Molecules observable, whose row sums its patterns
+    bool multi; // it reads a pattern of two or more molecules
   };
   struct TypeObsIndex {
+    struct Far {
+      int row;
+      int route; // into obs_routes_
+      bool operator==(const Far& o) const { return row == o.row && route == o.route; }
+    };
     std::vector<std::vector<int>> by_site; // [component] -> obs_rows_ that read it
     uint64_t sites = 0;                    // the components with a row in by_site
     std::vector<int> all;                  // every row seeded on the type
+    // The same for the pattern molecules that are not the seed, with the
+    // route to it.
+    std::vector<std::vector<Far>> far_by_site;
+    std::vector<Far> far_all;
   };
+  SeedRoutes obs_routes_;
+  // The (row, molecule) pairs this event may have moved of the `multi` rows,
+  // which several changed molecules can lead to.
+  std::vector<std::pair<int, int>> obs_multi_rows_;
   std::vector<ObsRow> obs_rows_;
   std::vector<TypeObsIndex> obs_site_index_; // [type]
   std::vector<char> obs_indexed_;            // [observable]
@@ -5522,8 +5756,7 @@ struct Engine::Impl {
   // Did this event change, on a molecule of `affected`, a component `mask`
   // flags?  Reads what fire_rule marked; a type whose bits are all set
   // answers yes for any change to a molecule of it.
-  bool event_changed_flagged(const std::unordered_set<int>& affected,
-                             const std::vector<uint64_t>& mask) const {
+  bool event_changed_flagged(const MolSet& affected, const std::vector<uint64_t>& mask) const {
     return std::any_of(affected.begin(), affected.end(), [&](int mid) {
       if (mid < 0 || mid >= pool.molecule_count() ||
           mid >= static_cast<int>(event_mol_change_epoch.size()) ||
@@ -5538,24 +5771,44 @@ struct Engine::Impl {
   // the event deleted stays in the set: it has no complex to expand, but the
   // updates have to see it to take its counts out of their totals (issue
   // #148).
-  std::unordered_set<int> whole_complexes(const std::unordered_set<int>& affected) const {
-    std::unordered_set<int> out;
-    std::unordered_set<int> seen_cx;
+  // They go into `out`, which must be another set.
+  void whole_complexes(const MolSet& affected, MolSet& out) const {
+    out.clear();
     for (int const mid : affected) {
-      if (mid < 0 || mid >= pool.molecule_count())
+      if (mid >= pool.molecule_count())
         continue;
       if (!pool.molecule(mid).active) {
         out.insert(mid);
         continue;
       }
-      int const cx = pool.complex_of(mid);
-      if (!seen_cx.insert(cx).second)
-        continue;
-      for (int const m : pool.molecules_in_complex(cx))
+      if (out.contains(mid))
+        continue; // came with its complex
+      for (int const m : pool.molecules_in_complex(pool.complex_of(mid)))
         if (pool.molecule(m).active)
           out.insert(m);
     }
-    return out;
+  }
+
+  // Add to `mols` the active molecules within `depth` bonds of an active one
+  // in it.
+  void expand_over_bonds(MolSet& mols, int depth) const {
+    std::size_t next = 0;
+    for (int d = 0; d < depth; ++d) {
+      std::size_t const reached = mols.size(); // those at most d bonds away
+      for (; next < reached; ++next) {
+        int const mid = mols[next];
+        if (mid >= pool.molecule_count() || !pool.molecule(mid).active)
+          continue;
+        for (int const cid : pool.molecule(mid).comp_ids) {
+          int const partner = pool.component(cid).bond_partner;
+          if (partner < 0)
+            continue;
+          int const neighbor = pool.mol_of_comp(partner);
+          if (pool.molecule(neighbor).active)
+            mols.insert(neighbor);
+        }
+      }
+    }
   }
 
   // Is reactant slot `slot` counted once per matching complex?  Pure context
@@ -8204,8 +8457,6 @@ struct Engine::Impl {
     // another piece needs whole complexes (see obs_span_).
     for (int const oi : incr_tracked_obs_indices) {
       for (auto& pat : model.observables[oi].patterns) {
-        int const d = pattern_diameter(pat);
-        obs_max_pattern_depth = std::max(d, obs_max_pattern_depth);
         int const n_pm = static_cast<int>(pat.molecules.size());
         if (nary_slot_connected(pat, 0, n_pm))
           continue;
@@ -8362,63 +8613,75 @@ struct Engine::Impl {
     seed_tracked_obs_values();
   }
 
-  // The components of a molecule of type `pm.type_index` that pattern
-  // molecule `pm` can read, as bits.  False if they cannot be given that way:
-  // the type has more than 64, or `pm` names one the type lacks.
-  bool sites_read(const PatternMolecule& pm, uint64_t& mask) const {
-    mask = 0;
-    if (pm.type_index < 0 || pm.type_index >= static_cast<int>(model.molecule_types.size()))
-      return false;
-    const auto& mtype = model.molecule_types[pm.type_index];
-    int const n_comps = static_cast<int>(mtype.components.size());
-    if (n_comps > 64)
-      return false;
-    for (const auto& pc : pm.components) {
-      uint64_t fits = 0;
-      for (int ci = 0; ci < n_comps; ++ci)
-        if (pattern_component_fits(mtype, pc, ci))
-          fits |= uint64_t{1} << ci;
-      if (fits == 0)
-        return false;
-      mask |= fits;
-    }
-    return true;
-  }
-
   // Sort the tracked observables into the site index.  A pattern that names
   // no component counts a molecule for being there, so its row is listed
-  // under `all` only.
+  // under `all` only.  What is left out sets obs_max_pattern_depth.
   void build_obs_site_index() {
-    obs_site_index_.assign(model.molecule_types.size(), {});
+    using Far = TypeObsIndex::Far;
+    int const n_types = static_cast<int>(model.molecule_types.size());
+    obs_site_index_.assign(n_types, {});
+    for (int t = 0; t < n_types; ++t) {
+      obs_site_index_[t].by_site.resize(model.molecule_types[t].components.size());
+      obs_site_index_[t].far_by_site.resize(model.molecule_types[t].components.size());
+    }
+    obs_routes_.clear();
+    obs_max_pattern_depth = 0;
     auto add = [](std::vector<int>& rows, int row) {
       if (rows.empty() || rows.back() != row)
         rows.push_back(row);
     };
-    std::vector<uint64_t> masks;
+    // Entries of one row follow each other, so a repeat is near the end.
+    auto add_far = [](std::vector<Far>& list, Far const& f) {
+      for (auto it = list.rbegin(); it != list.rend() && it->row == f.row; ++it)
+        if (*it == f)
+          return;
+      list.push_back(f);
+    };
+    std::vector<IndexedSlot> slots;
     for (int const oi : incr_tracked_obs_indices) {
       const auto& pats = model.observables[oi].patterns;
       int const n_pat = static_cast<int>(pats.size());
-      masks.assign(n_pat, 0);
+      slots.assign(n_pat, {});
       bool indexed = true;
-      for (int pi = 0; pi < n_pat && indexed; ++pi)
-        indexed = pats[pi].molecules.size() == 1 && sites_read(pats[pi].molecules[0], masks[pi]);
-      if (!indexed)
+      bool multi = false;
+      for (int pi = 0; pi < n_pat && indexed; ++pi) {
+        int const n_mols = static_cast<int>(pats[pi].molecules.size());
+        multi = multi || n_mols > 1;
+        indexed = index_pattern(pats[pi], 0, n_mols, 0, pats[pi].bonded, slots[pi]) &&
+                  std::all_of(slots[pi].mols.begin(), slots[pi].mols.end(), [&](const auto& m) {
+                    return model.molecule_types[m.type].components.size() <= 64;
+                  });
+      }
+      if (!indexed) {
+        for (const auto& pat : pats)
+          obs_max_pattern_depth = std::max(pattern_diameter(pat), obs_max_pattern_depth);
         continue;
+      }
       obs_indexed_[oi] = 1;
       bool const is_species = incr_obs_is_species[oi] != 0;
       if (is_species)
         obs_indexed_species_.push_back(oi);
       for (int pi = 0; pi < n_pat; ++pi) {
-        if (is_species || pi == 0)
-          obs_rows_.push_back({oi, is_species ? pi : -1});
+        if (is_species)
+          obs_rows_.push_back({oi, pi, pats[pi].molecules.size() > 1});
+        else if (pi == 0)
+          obs_rows_.push_back({oi, -1, multi});
         int const row = static_cast<int>(obs_rows_.size()) - 1;
-        int const type = pats[pi].molecules[0].type_index;
-        auto& idx = obs_site_index_[type];
-        idx.by_site.resize(model.molecule_types[type].components.size());
-        add(idx.all, row);
-        idx.sites |= masks[pi];
-        for (uint64_t left = masks[pi]; left != 0; left &= left - 1)
-          add(idx.by_site[lowest_bit(left)], row);
+        for (const auto& m : slots[pi].mols) {
+          auto& idx = obs_site_index_[m.type];
+          for (int const ci : m.sites)
+            idx.sites |= uint64_t{1} << ci;
+          if (m.steps.empty()) {
+            add(idx.all, row);
+            for (int const ci : m.sites)
+              add(idx.by_site[ci], row);
+          } else {
+            Far const f{row, obs_routes_.route_for(m.type, m.steps)};
+            add_far(idx.far_all, f);
+            for (int const ci : m.sites)
+              add_far(idx.far_by_site[ci], f);
+          }
+        }
       }
     }
     obs_row_visit_.assign(obs_rows_.size(), 0);
@@ -8621,7 +8884,7 @@ struct Engine::Impl {
 
   // Recount tracked observable `oi` at each molecule of `mids`, and carry the
   // changes into its tables.
-  void recount_tracked_obs(int oi, const std::unordered_set<int>& mids) {
+  void recount_tracked_obs(int oi, const MolSet& mids) {
     int const n_mols = pool.molecule_count();
     int const n_pat = static_cast<int>(model.observables[oi].patterns.size());
     grow_obs_rows(oi);
@@ -8641,10 +8904,10 @@ struct Engine::Impl {
 
   // Refresh the rows of the indexed observables this event can have moved.
   // Which those are is worked out as collect_rows_to_refresh does for the
-  // rules: none at a molecule the event did not itself change, those that
-  // read a changed component at one it did, and every row of the type at a
-  // new or deleted one.
-  void refresh_indexed_observables(const std::unordered_set<int>& affected,
+  // rules: none for a molecule the event did not itself change, those that
+  // read a changed component for one it did, on it or on the seeds a route
+  // leads back to, and every row of the type for a new or deleted one.
+  void refresh_indexed_observables(const MolSet& affected,
                                    const std::vector<DeletedMolecule>& deleted) {
     if (obs_rows_.empty())
       return;
@@ -8655,17 +8918,28 @@ struct Engine::Impl {
       obs_rows_sized_ = n_mols;
     }
 
+    obs_multi_rows_.clear();
+    auto refresh_row = [&](const ObsRow& row, int mid) {
+      if (row.pi < 0)
+        refresh_molecules_row(row.oi, mid);
+      else
+        refresh_species_row(row.oi, row.pi, mid);
+    };
     auto refresh = [&](const std::vector<int>& rows, int mid) {
       for (int const r : rows) {
         if (obs_row_visit_[r] == obs_visit_)
           continue;
         obs_row_visit_[r] = obs_visit_;
-        auto const& row = obs_rows_[r];
-        if (row.pi < 0)
-          refresh_molecules_row(row.oi, mid);
+        if (obs_rows_[r].multi)
+          obs_multi_rows_.emplace_back(r, mid);
         else
-          refresh_species_row(row.oi, row.pi, mid);
+          refresh_row(obs_rows_[r], mid);
       }
+    };
+    auto refresh_far = [&](const std::vector<TypeObsIndex::Far>& list, int mid) {
+      for (const auto& f : list)
+        for (int const seed : obs_routes_.seeds_from(pool, f.route, mid))
+          obs_multi_rows_.emplace_back(f.row, seed);
     };
 
     // The slot of a deleted molecule can already hold one of another type.
@@ -8691,11 +8965,16 @@ struct Engine::Impl {
           event_mol_change_epoch[mid] != event_epoch)
         continue;
       uint64_t const changed = event_mol_change_mask[mid];
+      obs_routes_.next_molecule();
       if (changed == ~uint64_t{0}) {
         refresh(idx.all, mid);
+        refresh_far(idx.far_all, mid);
       } else {
-        for (uint64_t left = changed & idx.sites; left != 0; left &= left - 1)
-          refresh(idx.by_site[lowest_bit(left)], mid);
+        for (uint64_t left = changed & idx.sites; left != 0; left &= left - 1) {
+          int const ci = lowest_bit(left);
+          refresh(idx.by_site[ci], mid);
+          refresh_far(idx.far_by_site[ci], mid);
+        }
       }
       // The rows above went into this complex's counts, which can also move
       // with its members and no row change.  Every complex an event joined or
@@ -8707,6 +8986,12 @@ struct Engine::Impl {
       for (int const oi : obs_indexed_species_)
         mark_obs_cx_dirty(oi, pool.complex_of(mid));
     }
+
+    std::sort(obs_multi_rows_.begin(), obs_multi_rows_.end());
+    obs_multi_rows_.erase(std::unique(obs_multi_rows_.begin(), obs_multi_rows_.end()),
+                          obs_multi_rows_.end());
+    for (auto const& [r, mid] : obs_multi_rows_)
+      refresh_row(obs_rows_[r], mid);
   }
 
   // Bring the observables that wait for a sample up to date (ObsSpan).  Any
@@ -8717,10 +9002,10 @@ struct Engine::Impl {
     if (obs_deferred_mols_.empty())
       return;
     ++eval_vars_gen; // obs_values about to change
-    std::unordered_set<int> const mids = whole_complexes(obs_deferred_mols_);
+    whole_complexes(obs_deferred_mols_, obs_complexes_);
     for (int const oi : incr_tracked_obs_indices)
       if (obs_span_[oi] == ObsSpan::kEachSample)
-        recount_tracked_obs(oi, mids);
+        recount_tracked_obs(oi, obs_complexes_);
     obs_deferred_mols_.clear();
   }
 
@@ -8741,7 +9026,7 @@ struct Engine::Impl {
   // `bond_changed` says whether the event made or broke a bond, which can
   // change a pattern its bonds do not join anywhere in the complex.
   // `deleted` lists the molecules it deleted, with the types they had.
-  void incremental_update_observables(const std::unordered_set<int>& affected,
+  void incremental_update_observables(const MolSet& affected,
                                       const std::vector<DeletedMolecule>& deleted,
                                       bool bond_changed) {
     if (incr_tracked_obs_indices.empty())
@@ -8776,49 +9061,24 @@ struct Engine::Impl {
     // that, per-mid contribs further away can still be stale (e.g. a
     // neighbor's state change invalidates a 2-mol obs pattern seeded
     // at our mid).  Re-expand here to cover obs reach.
-    const std::unordered_set<int>* affected_ptr = &affected;
-    std::unordered_set<int> obs_expanded;
+    const MolSet* affected_ptr = &affected;
     if (obs_max_pattern_depth > max_pattern_depth) {
-      obs_expanded = affected;
-      std::queue<std::pair<int, int>> bfs_q;
-      for (int const mid : affected) {
-        if (mid >= 0 && mid < n_mols && pool.molecule(mid).active)
-          bfs_q.emplace(mid, 0);
-      }
-      int const extra = obs_max_pattern_depth; // BFS up to this depth from each seed
-      while (!bfs_q.empty()) {
-        auto front = bfs_q.front();
-        bfs_q.pop();
-        int const mid = front.first;
-        int const depth = front.second;
-        if (depth >= extra)
-          continue;
-        auto& mol = pool.molecule(mid);
-        for (int const cid : mol.comp_ids) {
-          int const partner = pool.component(cid).bond_partner;
-          if (partner < 0)
-            continue;
-          int const neighbor = pool.mol_of_comp(partner);
-          if (pool.molecule(neighbor).active && !obs_expanded.count(neighbor)) {
-            obs_expanded.insert(neighbor);
-            bfs_q.emplace(neighbor, depth + 1);
-          }
-        }
-      }
-      affected_ptr = &obs_expanded;
+      obs_reach_.clear();
+      obs_reach_.insert_all(affected);
+      expand_over_bonds(obs_reach_, obs_max_pattern_depth);
+      affected_ptr = &obs_reach_;
     }
 
     // No depth covers a pattern its own bonds do not join (issue #237), so
     // the observables with one are recounted over whole complexes, which
     // hold everything the walk above reached.
     if (any_obs_each_sample_)
-      obs_deferred_mols_.insert(affected.begin(), affected.end());
-    std::unordered_set<int> complexes;
+      obs_deferred_mols_.insert_all(affected);
     bool const recount_complexes =
         any_obs_each_event_ &&
         (bond_changed || event_changed_flagged(affected, obs_cx_state_mask_));
     if (recount_complexes)
-      complexes = whole_complexes(affected);
+      whole_complexes(affected, obs_complexes_);
 
     refresh_indexed_observables(affected, deleted);
 
@@ -8832,7 +9092,7 @@ struct Engine::Impl {
       }
 
       recount_tracked_obs(oi, recount_complexes && obs_span_[oi] == ObsSpan::kEachEvent
-                                  ? complexes
+                                  ? obs_complexes_
                                   : *affected_ptr);
 
       if constexpr (kObsIncrProfile) {
@@ -10012,7 +10272,7 @@ struct Engine::Impl {
     struct Mol {
       int type = -1;
       std::vector<int> sites;
-      std::vector<SeedRoute::Step> steps; // empty for the seed
+      std::vector<SeedRoutes::Step> steps; // empty for the seed
     };
     std::vector<Mol> mols;
   };
@@ -10020,16 +10280,21 @@ struct Engine::Impl {
   // False if the slot cannot be indexed: it has no seed, names a component
   // its type lacks, or has a molecule no bond path joins to the seed.
   bool index_slot(const Rule& rule, const RuleState& rs, int slot, IndexedSlot& out) const {
+    return index_pattern(rule.reactant_pattern, slot_begin(rule, slot), slot_end(rule, slot),
+                         slot == 0 ? rs.seed_pat_a : rs.seed_pat_b,
+                         slot == 0 ? rs.pat_adj_a : rs.pat_adj_b, out);
+  }
+
+  // The same for the molecules [begin, end) of any pattern, counted from
+  // `seed`.  `adj` is read only if there is more than one.
+  bool index_pattern(const Pattern& pat, int begin, int end, int seed, const PatternAdj& adj,
+                     IndexedSlot& out) const {
     out.mols.clear();
-    const auto& pat = rule.reactant_pattern;
-    int const begin = slot_begin(rule, slot);
-    int const end = slot_end(rule, slot);
-    int const seed = slot == 0 ? rs.seed_pat_a : rs.seed_pat_b;
     if (begin < 0 || seed < begin || seed >= end || end > static_cast<int>(pat.molecules.size()))
       return false;
 
     // Breadth first from the seed, so that each route is a shortest one.
-    std::vector<std::vector<SeedRoute::Step>> steps(end);
+    std::vector<std::vector<SeedRoutes::Step>> steps(end);
     std::vector<char> reached(end, 0);
     std::vector<int> order{seed};
     reached[seed] = 1;
@@ -10043,7 +10308,6 @@ struct Engine::Impl {
       out.mols.push_back(std::move(m));
       if (end - begin == 1)
         break; // the adjacency is built for multi-molecule slots only
-      const PatternAdj& adj = slot == 0 ? rs.pat_adj_a : rs.pat_adj_b;
       for (const auto& e : adj.adj[p]) {
         int const q = e.other_mol;
         if (reached[q] != 0)
@@ -10051,7 +10315,7 @@ struct Engine::Impl {
         reached[q] = 1;
         order.push_back(q);
         // The way back from q crosses this bond first, then goes on as from p.
-        SeedRoute::Step step;
+        SeedRoutes::Step step;
         step.near = component_sites(pat.molecules[q], e.other_local);
         step.type = pat.molecules[p].type_index;
         step.far = component_sites(pat.molecules[p], e.my_local);
@@ -10062,27 +10326,6 @@ struct Engine::Impl {
       }
     }
     return static_cast<int>(order.size()) == end - begin;
-  }
-
-  // The route of `steps` from a molecule of `from_type`, made if there is none.
-  int seed_route_for(int from_type, const std::vector<SeedRoute::Step>& steps) {
-    int route = -1;
-    for (const auto& step : steps) {
-      int next = route + 1;
-      while (next < static_cast<int>(seed_routes.size()) &&
-             (seed_routes[next].from_type != from_type || seed_routes[next].parent != route ||
-              !(seed_routes[next].last == step)))
-        ++next;
-      if (next == static_cast<int>(seed_routes.size())) {
-        SeedRoute r;
-        r.from_type = from_type;
-        r.parent = route;
-        r.last = step;
-        seed_routes.push_back(std::move(r));
-      }
-      route = next;
-    }
-    return route;
   }
 
   // Sort the rules into the site index.  Run by init_rule_states once every
@@ -10096,7 +10339,6 @@ struct Engine::Impl {
       site_index[t].far_by_site.resize(model.molecule_types[t].components.size());
     }
     seed_routes.clear();
-    seed_route_visit = 0;
     rows_to_refresh.assign(n_rules, {});
     rules_with_rows.clear();
     // Entries of one rule follow each other, so a repeat is near the end.
@@ -10136,50 +10378,13 @@ struct Engine::Impl {
             for (int const ci : m.sites)
               add(idx.by_site[ci], ri);
           } else {
-            TypeSiteIndex::Far const f{ri, seed_route_for(m.type, m.steps)};
+            TypeSiteIndex::Far const f{ri, seed_routes.route_for(m.type, m.steps)};
             add_far(idx.far_all, f);
             for (int const ci : m.sites)
               add_far(idx.far_by_site[ci], f);
           }
         }
       }
-    }
-  }
-
-  // The molecules `route` leads to from `mid`, over the bonds there are now.
-  // Worked out once per molecule and route: the caller moves
-  // seed_route_visit on for each molecule it looks up.
-  const std::vector<int>& seeds_from(int route, int mid) {
-    SeedRoute& r = seed_routes[route];
-    if (r.visit == seed_route_visit)
-      return r.seeds;
-    r.visit = seed_route_visit;
-    r.seeds.clear();
-    if (r.parent < 0)
-      add_step(r.last, mid, r.seeds);
-    else
-      for (int const m : seeds_from(r.parent, mid))
-        add_step(r.last, m, r.seeds);
-    return r.seeds;
-  }
-
-  // Add to `out` the molecules one step of a route leads to from `mid`.
-  void add_step(const SeedRoute::Step& step, int mid, std::vector<int>& out) const {
-    const auto& comps = pool.molecule(mid).comp_ids;
-    for (int const ci : step.near) {
-      int const partner = pool.component(comps[ci]).bond_partner;
-      if (partner < 0)
-        continue;
-      int const far = pool.mol_of_comp(partner);
-      const auto& far_mol = pool.molecule(far);
-      if (far_mol.type_index != step.type)
-        continue;
-      if (!step.far.empty() && std::none_of(step.far.begin(), step.far.end(), [&](int fc) {
-            return far_mol.comp_ids[fc] == partner;
-          }))
-        continue;
-      if (std::find(out.begin(), out.end(), far) == out.end())
-        out.push_back(far);
     }
   }
 
@@ -10202,7 +10407,8 @@ struct Engine::Impl {
   // to the seed are all still there.  If that molecule is gone too, the bond
   // before it is, so it was the seed, whose row is taken out as a deleted
   // molecule's.
-  void collect_rows_to_refresh(const std::vector<DeletedMolecule>& deleted) {
+  void collect_rows_to_refresh(const MolSet& affected,
+                               const std::vector<DeletedMolecule>& deleted) {
     for (int const ri : rules_with_rows)
       rows_to_refresh[ri].clear();
     rules_with_rows.clear();
@@ -10221,7 +10427,7 @@ struct Engine::Impl {
     };
     auto add_far = [&](const std::vector<TypeSiteIndex::Far>& list, int mid) {
       for (const auto& f : list)
-        for (int const seed : seeds_from(f.route, mid))
+        for (int const seed : seed_routes.seeds_from(pool, f.route, mid))
           add_row(f.rule, seed);
     };
     auto add_site = [&](const TypeSiteIndex& idx, int ci, int mid) {
@@ -10241,7 +10447,7 @@ struct Engine::Impl {
           pool.molecule(d.mid).type_index != d.type_index)
         retyped_slots.push_back(d);
 
-    for (int const mid : affected_list) {
+    for (int const mid : affected) {
       if (mid < 0 || mid >= pool.molecule_count())
         continue;
       const auto& mol = pool.molecule(mid);
@@ -10256,7 +10462,7 @@ struct Engine::Impl {
       if (mid >= static_cast<int>(event_mol_change_epoch.size()) ||
           event_mol_change_epoch[mid] != event_epoch)
         continue;
-      ++seed_route_visit;
+      seed_routes.next_molecule();
       uint64_t const changed = event_mol_change_mask[mid];
       if (idx.by_site.size() > 64) {
         // More components than the mask has bits.  A record can also be of a
@@ -10303,7 +10509,7 @@ struct Engine::Impl {
 
   // `affected_mols` holds every molecule whose rows the event may have moved,
   // the ones it deleted included; `deleted` gives those with their types.
-  void incremental_update(const std::unordered_set<int>& affected_mols,
+  void incremental_update(const MolSet& affected_mols,
                           const std::vector<DeletedMolecule>& deleted) {
     // Pure-context per-complex tallies first (issue #33).  fire_rule may have
     // merged or split complexes, which moves molecules the affected-molecule
@@ -10344,40 +10550,19 @@ struct Engine::Impl {
     // complex.  A state change on one molecule alters observable values for
     // every molecule in the same complex, so we must expand to all complex
     // members — not just bonded neighbors.
-    std::unordered_set<int> expanded;
+    // A molecule the event deleted has no complex to expand, but it stays in
+    // the set: the per-molecule pass below is what takes its counts and local
+    // propensity out of the rule's totals.  Dropping it left a local-rate rule
+    // pricing molecules that no longer exist.
     if (have_local_rules_) {
-      if constexpr (kIncrUpdateProfile)
+      whole_complexes(affected_mols, local_mols_);
+      if constexpr (kIncrUpdateProfile) {
         incr_profile_.have_local_calls++;
-      std::unordered_set<int> seen_cx;
-      for (int const mid : affected_mols) {
-        if (mid < 0 || mid >= pool.molecule_count())
-          continue;
-        // A molecule the event deleted has no complex to expand, but it
-        // stays in the set: the per-molecule pass below is what takes its
-        // counts and local propensity out of the rule's totals.  Dropping it
-        // left a local-rate rule pricing molecules that no longer exist.
-        if (!pool.molecule(mid).active) {
-          expanded.insert(mid);
-          continue;
-        }
-        int const cx = pool.complex_of(mid);
-        if (!seen_cx.insert(cx).second)
-          continue;
-        for (int const m : pool.molecules_in_complex(cx))
-          if (pool.molecule(m).active)
-            expanded.insert(m);
+        incr_profile_.mols_for_local_sum += local_mols_.size();
       }
-      if constexpr (kIncrUpdateProfile)
-        incr_profile_.mols_for_local_sum += expanded.size();
     }
-    const auto& mols_for_local = have_local_rules_ ? expanded : affected_mols;
-
-    // The rule loop below walks these once per rule, so as lists.
-    affected_list.assign(affected_mols.begin(), affected_mols.end());
-    if (have_local_rules_)
-      local_list.assign(expanded.begin(), expanded.end());
-    const auto& mols_for_local_list = have_local_rules_ ? local_list : affected_list;
-    collect_rows_to_refresh(deleted);
+    const MolSet& mols_for_local = have_local_rules_ ? local_mols_ : affected_mols;
+    collect_rows_to_refresh(affected_mols, deleted);
 
     if constexpr (kIncrUpdateProfile) {
       if (prof_sampled) {
@@ -10393,7 +10578,8 @@ struct Engine::Impl {
 
     // Collect unique types from affected molecules, then mark relevant rules
     {
-      std::vector<char> type_seen(n_types, 0);
+      auto& type_seen = type_seen_;
+      type_seen.assign(n_types, 0);
       auto const mark_type = [&](int t) {
         if (t >= 0 && t < n_types && !type_seen[t]) {
           type_seen[t] = 1;
@@ -10539,8 +10725,8 @@ struct Engine::Impl {
       // can have moved, otherwise one for every molecule of the affected
       // set, expanded to whole complexes for a local rate.
       const std::vector<int>& rows = rs.site_indexed      ? rows_to_refresh[ri]
-                                     : rs.has_local_rates ? mols_for_local_list
-                                                          : affected_list;
+                                     : rs.has_local_rates ? mols_for_local.list()
+                                                          : affected_mols.list();
 
       // Where a row's counts stand, only its rate can have moved, and with no
       // match in it there is nothing to price.  A per-complex tally keeps a
@@ -10664,7 +10850,7 @@ struct Engine::Impl {
 
     if (rule.molecularity == 0) {
       // Zero-order synthesis: no reactants to select, just return empty match
-      // (fire_rule will process Add operations via product_mol_to_actual)
+      // (fire_rule will process Add operations via made_mols_)
       sr_finish(SrProfile::kPathZero, /*outcome=*/2);
       return match;
     }
@@ -10737,9 +10923,10 @@ struct Engine::Impl {
         // whole matches and instances correspond one to one this is the
         // single draw over extending seed embeddings made below.
         if (ns.slot_multi[slot] != 0 && !ns.center[slot].empty()) {
-          SlotInstances const si = collect_slot_instances(
-              pool, chosen[slot], rule.reactant_pattern, model, ns.slot_start[slot],
-              ns.slot_end[slot], pat_mi, ns.slot_adj[slot], ns.center[slot]);
+          SlotInstances& si = slot_instances_a_;
+          collect_slot_instances(si, pool, chosen[slot], rule.reactant_pattern, model,
+                                 ns.slot_start[slot], ns.slot_end[slot], pat_mi, ns.slot_adj[slot],
+                                 ns.center[slot]);
           if (si.size() == 0) {
             match.mol_ids.clear();
             sr_finish(SrProfile::kPathNary, /*outcome=*/1);
@@ -10757,16 +10944,17 @@ struct Engine::Impl {
         // same reaction, so the first will do, unless two slots may share a
         // complex, where one may use a molecule another slot holds.
         if (ns.slot_walk[slot] != 0) {
-          SlotInstances const si = collect_slot_instances(
-              pool, chosen[slot], rule.reactant_pattern, model, ns.slot_start[slot],
-              ns.slot_end[slot], pat_mi, ns.slot_adj[slot], ns.center[slot],
-              /*first_only=*/model.block_same_complex_binding);
-          if (si.mols.empty()) {
+          SlotInstances& si = slot_instances_a_;
+          collect_slot_instances(si, pool, chosen[slot], rule.reactant_pattern, model,
+                                 ns.slot_start[slot], ns.slot_end[slot], pat_mi, ns.slot_adj[slot],
+                                 ns.center[slot],
+                                 /*first_only=*/model.block_same_complex_binding);
+          if (si.n_embs() == 0) {
             match.mol_ids.clear();
             sr_finish(SrProfile::kPathNary, /*outcome=*/1);
             return match;
           }
-          int const n = static_cast<int>(si.mols.size());
+          int const n = si.n_embs();
           int const pick = n > 1 ? std::min(static_cast<int>(uniform() * n), n - 1) : 0;
           apply_slot_embedding(pool, rule.reactant_pattern, ns.slot_start[slot], ns.slot_end[slot],
                                si, pick, match);
@@ -11107,15 +11295,18 @@ struct Engine::Impl {
       // Sample embeddings (deduped by reacting-component targets so that
       // the uniform pick below selects among physically distinct reactions).
       std::vector<std::vector<int>> embs_a, embs_b;
-      SlotInstances si_a, si_b;
+      SlotInstances& si_a = slot_instances_a_;
+      SlotInstances& si_b = slot_instances_b_;
+      si_a.clear();
+      si_b.clear();
       if (inst_a || walk_a)
-        si_a = collect_slot_instances(pool, mol_a, rule.reactant_pattern, model, begin_a, end_a,
-                                      seed_a, rs.pat_adj_a, rs.center_a, walk_a && walk_first);
+        collect_slot_instances(si_a, pool, mol_a, rule.reactant_pattern, model, begin_a, end_a,
+                               seed_a, rs.pat_adj_a, rs.center_a, walk_a && walk_first);
       else
         count_embeddings_single(pool, mol_a, pm_a, model, &embs_a, rs.seed_dedup_a());
       if (inst_b || walk_b)
-        si_b = collect_slot_instances(pool, mol_b, rule.reactant_pattern, model, begin_b, end_b,
-                                      seed_b, rs.pat_adj_b, rs.center_b, walk_b && walk_first);
+        collect_slot_instances(si_b, pool, mol_b, rule.reactant_pattern, model, begin_b, end_b,
+                               seed_b, rs.pat_adj_b, rs.center_b, walk_b && walk_first);
       else
         count_embeddings_single(pool, mol_b, pm_b, model, &embs_b, rs.seed_dedup_b());
       // What the uniform pick below ranges over: instances, complete
@@ -11124,7 +11315,7 @@ struct Engine::Impl {
                           const std::vector<std::vector<int>>& embs) {
         if (inst)
           return static_cast<std::size_t>(si.size());
-        return walk ? si.mols.size() : embs.size();
+        return walk ? static_cast<std::size_t>(si.n_embs()) : embs.size();
       };
       std::size_t const n_embs_a = n_choices(inst_a, walk_a, si_a, embs_a);
       std::size_t const n_embs_b = n_choices(inst_b, walk_b, si_b, embs_b);
@@ -11260,18 +11451,18 @@ struct Engine::Impl {
       // injective embedding is seeded elsewhere in the complex, or whose
       // other reactant is the representative itself, is still a null event.
       if (!walk_first && (walk_a || walk_b)) {
-        auto avoids = [&](const std::vector<int>& emb, int pb, int pe, int ob, int oe) {
+        auto avoids = [&](const SlotInstances& si, int e, int pb, int pe, int ob, int oe) {
           for (int p = pb; p < pe; ++p)
             for (int q = ob; q < oe; ++q)
-              if (emb[p] == match.mol_ids[q])
+              if (si.mol(e, p) == match.mol_ids[q])
                 return false;
           return true;
         };
         // Lay down the first embedding of the walked slot [pb, pe) that
         // avoids the molecules placed for [ob, oe).
         auto place_avoiding = [&](const SlotInstances& si, int pb, int pe, int ob, int oe) {
-          for (int e = 0; e < static_cast<int>(si.mols.size()); ++e) {
-            if (avoids(si.mols[e], pb, pe, ob, oe)) {
+          for (int e = 0; e < si.n_embs(); ++e) {
+            if (avoids(si, e, pb, pe, ob, oe)) {
               apply_slot_embedding(pool, rule.reactant_pattern, pb, pe, si, e, match);
               return true;
             }
@@ -11280,7 +11471,7 @@ struct Engine::Impl {
         };
         bool found = false;
         if (walk_a && walk_b) {
-          for (int ea = 0; ea < static_cast<int>(si_a.mols.size()) && !found; ++ea) {
+          for (int ea = 0; ea < si_a.n_embs() && !found; ++ea) {
             apply_slot_embedding(pool, rule.reactant_pattern, begin_a, end_a, si_a, ea, match);
             found = place_avoiding(si_b, begin_b, end_b, begin_a, end_a);
           }
@@ -12060,8 +12251,9 @@ struct Engine::Impl {
     if (!rs.center_a.empty()) {
       int const begin = slot_begin(rule, 0);
       int const end = slot_end(rule, 0);
-      SlotInstances const si = collect_slot_instances(pool, seed_mol_id, pat, model, begin, end,
-                                                      seed_a, rs.pat_adj_a, rs.center_a);
+      SlotInstances& si = slot_instances_a_;
+      collect_slot_instances(si, pool, seed_mol_id, pat, model, begin, end, seed_a, rs.pat_adj_a,
+                             rs.center_a);
       if (si.size() == 0)
         return match;
       int pick = -1; // a complete embedding
@@ -12120,10 +12312,11 @@ struct Engine::Impl {
     if (rs.ctx_walk_a) {
       int const begin = slot_begin(rule, 0);
       int const end = slot_end(rule, 0);
-      SlotInstances const si = collect_slot_instances(pool, seed_mol_id, pat, model, begin, end,
-                                                      seed_a, rs.pat_adj_a, rs.center_a,
-                                                      /*first_only=*/true);
-      if (si.mols.empty())
+      SlotInstances& si = slot_instances_a_;
+      collect_slot_instances(si, pool, seed_mol_id, pat, model, begin, end, seed_a, rs.pat_adj_a,
+                             rs.center_a,
+                             /*first_only=*/true);
+      if (si.n_embs() == 0)
         return match;
       match.mol_ids.assign(n_pat_mols, -1);
       match.comp_ids.assign(pat.flat_comp_count(), -1);
@@ -13172,21 +13365,31 @@ struct Engine::Impl {
   }
 
   struct FireResult {
-    std::unordered_set<int> affected;
+    MolSet affected;
     // True if the event made or broke a bond, including the bonds a
     // molecule deleted out of a complex takes with it: whenever a complex's
     // membership may have changed.
-    bool bond_changed;
+    bool bond_changed = false;
     // The molecules the event deleted.  incremental_update visits the rules
     // over their types, and the kDeletedRowSelfCheck audit reads them.
     std::vector<DeletedMolecule> deleted;
   };
 
-  FireResult fire_rule(int rule_idx, const ReactionMatch& match) {
+  // What the present event did, filled again by each fire_rule.
+  FireResult fired_;
+  // The molecules it has made, by product-pattern molecule; -1 for the others.
+  std::vector<int> made_mols_;
+  MolSet event_complexes_; // scratch of run_ssa
+
+  // The result holds until the next call.
+  FireResult& fire_rule(int rule_idx, const ReactionMatch& match) {
     auto& rule = model.rules[rule_idx];
-    std::unordered_set<int> affected;
-    std::vector<DeletedMolecule> deleted_mols; // track deletions for count bookkeeping
-    bool bond_changed = false;
+    MolSet& affected = fired_.affected;
+    auto& deleted_mols = fired_.deleted; // for count bookkeeping
+    bool& bond_changed = fired_.bond_changed;
+    affected.clear();
+    deleted_mols.clear();
+    bond_changed = false;
 
     // Profile sampling: every Kth call is timed at sub-phase resolution.
     bool prof_sampled = false;
@@ -13258,8 +13461,10 @@ struct Engine::Impl {
         affected.insert(mid);
 
     // Track newly added molecules for AddBond operations that reference products.
-    // Maps product-pattern molecule index → actual molecule ID.
-    std::unordered_map<int, int> product_mol_to_actual;
+    made_mols_.clear();
+    auto made_mol = [&](int product_mol) {
+      return product_mol < static_cast<int>(made_mols_.size()) ? made_mols_[product_mol] : -1;
+    };
 
     std::chrono::steady_clock::time_point prof_t_switch_start;
     if constexpr (kFireRuleProfile) {
@@ -13352,17 +13557,17 @@ struct Engine::Impl {
 
         // Resolve references to newly added product molecules
         if (comp_a < 0 && op.product_mol_a >= 0 && op.product_comp_a >= 0) {
-          auto it = product_mol_to_actual.find(op.product_mol_a);
-          if (it != product_mol_to_actual.end()) {
-            auto& mol = pool.molecule(it->second);
+          int const made = made_mol(op.product_mol_a);
+          if (made >= 0) {
+            auto& mol = pool.molecule(made);
             if (op.product_comp_a < static_cast<int>(mol.comp_ids.size()))
               comp_a = mol.comp_ids[op.product_comp_a];
           }
         }
         if (comp_b < 0 && op.product_mol_b >= 0 && op.product_comp_b >= 0) {
-          auto it = product_mol_to_actual.find(op.product_mol_b);
-          if (it != product_mol_to_actual.end()) {
-            auto& mol = pool.molecule(it->second);
+          int const made = made_mol(op.product_mol_b);
+          if (made >= 0) {
+            auto& mol = pool.molecule(made);
             if (op.product_comp_b < static_cast<int>(mol.comp_ids.size()))
               comp_b = mol.comp_ids[op.product_comp_b];
           }
@@ -13393,8 +13598,11 @@ struct Engine::Impl {
         mark_mol(new_mid, ~uint64_t{0});
         event_wide_changes.emplace_back(new_mid, -1);
         affected.insert(new_mid);
-        if (op.add_product_mol_idx >= 0)
-          product_mol_to_actual[op.add_product_mol_idx] = new_mid;
+        if (op.add_product_mol_idx >= 0) {
+          if (op.add_product_mol_idx >= static_cast<int>(made_mols_.size()))
+            made_mols_.resize(op.add_product_mol_idx + 1, -1);
+          made_mols_[op.add_product_mol_idx] = new_mid;
+        }
         break;
       }
 
@@ -13461,13 +13669,12 @@ struct Engine::Impl {
     }
 
     // Remove deleted molecules from affected set
-    std::vector<int> to_remove;
-    for (int const mid : affected) {
-      if (mid < 0 || mid >= pool.molecule_count() || !pool.molecule(mid).active)
-        to_remove.push_back(mid);
+    // (from the end, since the last one takes the place of one erased).
+    for (std::size_t i = affected.size(); i-- > 0;) {
+      int const mid = affected[i];
+      if (mid >= pool.molecule_count() || !pool.molecule(mid).active)
+        affected.erase(mid);
     }
-    for (int const mid : to_remove)
-      affected.erase(mid);
 
     // Re-include deleted molecules so incremental_update can zero out their
     // stale embedding counts from rule state totals (a_total, b_total, etc.)
@@ -13491,31 +13698,7 @@ struct Engine::Impl {
     // bonds of any directly-affected molecule.  This replaces the old full-
     // complex expansion: only molecules whose multi-mol embedding counts
     // could have changed need reprocessing.
-    std::unordered_set<int> expanded = affected;
-    if (max_pattern_depth > 0) {
-      std::queue<std::pair<int, int>> bfs_q;
-      for (int const mid : affected) {
-        if (mid >= 0 && mid < pool.molecule_count() && pool.molecule(mid).active)
-          bfs_q.emplace(mid, 0);
-      }
-      while (!bfs_q.empty()) {
-        auto [mid, depth] = bfs_q.front();
-        bfs_q.pop();
-        if (depth >= max_pattern_depth)
-          continue;
-        auto& mol = pool.molecule(mid);
-        for (int const cid : mol.comp_ids) {
-          int const partner = pool.component(cid).bond_partner;
-          if (partner < 0)
-            continue;
-          int const neighbor = pool.mol_of_comp(partner);
-          if (pool.molecule(neighbor).active && !expanded.count(neighbor)) {
-            expanded.insert(neighbor);
-            bfs_q.emplace(neighbor, depth + 1);
-          }
-        }
-      }
-    }
+    expand_over_bonds(affected, max_pattern_depth);
 
     if constexpr (kFireRuleProfile) {
       if (prof_sampled) {
@@ -13527,12 +13710,12 @@ struct Engine::Impl {
                                       prof_t_total_end - prof_t_total_start)
                                       .count();
       }
-      auto sz = static_cast<uint64_t>(expanded.size());
+      auto sz = static_cast<uint64_t>(affected.size());
       fire_profile_.affected_final_sum += sz;
       fire_profile_.affected_final_max = std::max(sz, fire_profile_.affected_final_max);
     }
 
-    return {std::move(expanded), bond_changed, std::move(deleted_mols)};
+    return fired_;
   }
 
   // --- Fixed-species clamping ---
@@ -13586,7 +13769,7 @@ struct Engine::Impl {
 
   // Bring the lists of Fixed species' copies up to date with an event that
   // touched `affected`: every molecule it changed, added or deleted is there.
-  void update_fixed_copies(const std::unordered_set<int>& affected) {
+  void update_fixed_copies(const MolSet& affected) {
     auto& fc = fixed_copies_;
     std::vector<int> held; // scratch: the states one set of equivalent components holds
     if (!fc.current) {
@@ -13683,8 +13866,7 @@ struct Engine::Impl {
   // rule or by the clamp on another Fixed species, and be of another type
   // than the molecule that left.  `deleted` carries the type that left, so
   // that the rules over it drop the slot's old row.
-  void replenish_fixed_species(std::unordered_set<int>& affected,
-                               std::vector<DeletedMolecule>& deleted) {
+  void replenish_fixed_species(MolSet& affected, std::vector<DeletedMolecule>& deleted) {
     if (model.fixed_species.empty())
       return;
 
@@ -13882,8 +14064,8 @@ struct Engine::Impl {
   // event read, which the analysis counts as written anyway.  It reads
   // that set, not event_mol_change_epoch, which until issue #216 missed a
   // change past a molecule's 64th component (v21's mRNA has 400).
-  void event_trace_post(int64_t event, int rule_idx, const std::unordered_set<int>& affected,
-                        bool bond_changed, bool deleted_any) {
+  void event_trace_post(int64_t event, int rule_idx, const MolSet& affected, bool bond_changed,
+                        bool deleted_any) {
     auto& tr = event_trace_;
     tr.scratch_post.clear();
     tr.scratch_aff.assign(affected.begin(), affected.end());
@@ -14478,7 +14660,7 @@ struct Engine::Impl {
           event_trace_pre(event_count, match);
       }
 
-      auto fire_result = fire_rule(selected, match);
+      auto& fire_result = fire_rule(selected, match);
       auto& affected = fire_result.affected;
 
       if constexpr (kEventTrace) {
@@ -14512,7 +14694,8 @@ struct Engine::Impl {
             cx_prof_t0 = std::chrono::steady_clock::now();
           }
         }
-        affected = whole_complexes(affected);
+        whole_complexes(affected, event_complexes_);
+        std::swap(affected, event_complexes_);
         if constexpr (kFireRuleProfile) {
           if (cx_prof_sampled) {
             auto cx_prof_t1 = std::chrono::steady_clock::now();
