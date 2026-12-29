@@ -169,9 +169,22 @@ struct PatternBond {
   int comp_flat_b = -1;
 };
 
+// Which molecules of a pattern its bonds join, and by which components.
+struct PatternAdj {
+  struct Entry {
+    int other_mol, my_local, other_local;
+  };
+  std::vector<std::vector<Entry>> adj; // indexed by pattern molecule
+};
+
 struct Pattern {
   std::vector<PatternMolecule> molecules;
   std::vector<PatternBond> bonds;
+
+  // `bonds` by molecule, filled at load by compile_patterns for the patterns
+  // the engine matches whole, and empty in any other (see
+  // PatternMolecule::compiled).
+  PatternAdj bonded;
 
   // For Species observables: optional stoichiometric constraint
   std::string relation; // "", "==", ">=", "<="
@@ -211,6 +224,35 @@ struct Pattern {
     return -1;
   }
 };
+
+// Build pre-computed adjacency for a sub-range of a pattern.
+inline PatternAdj build_pattern_adjacency(const Pattern& pat, int pat_start, int pat_end) {
+  int const n_pat_mols = static_cast<int>(pat.molecules.size());
+  PatternAdj result;
+  result.adj.resize(n_pat_mols);
+
+  for (auto& bond : pat.bonds) {
+    int mol_a = -1, local_a = -1, mol_b = -1, local_b = -1;
+    int base = 0;
+    for (int mi = 0; mi < n_pat_mols; ++mi) {
+      int const nc = static_cast<int>(pat.molecules[mi].components.size());
+      if (bond.comp_flat_a >= base && bond.comp_flat_a < base + nc) {
+        mol_a = mi;
+        local_a = bond.comp_flat_a - base;
+      }
+      if (bond.comp_flat_b >= base && bond.comp_flat_b < base + nc) {
+        mol_b = mi;
+        local_b = bond.comp_flat_b - base;
+      }
+      base += nc;
+    }
+    if (mol_a >= pat_start && mol_a < pat_end && mol_b >= pat_start && mol_b < pat_end) {
+      result.adj[mol_a].push_back({mol_b, local_a, local_b});
+      result.adj[mol_b].push_back({mol_a, local_b, local_a});
+    }
+  }
+  return result;
+}
 
 // ---- Graph rewrite operations ----------------------------------------------
 

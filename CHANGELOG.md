@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Faster events** (issues #131, #133 and #173). An observable of molecules
+  joined by bonds, such as `A(b!1).B(a!1,s~P)`, is now recounted after an
+  event only where the event can have changed it, as observables of one
+  molecule already were. Matching such patterns, and carrying the molecules an
+  event touched from one step to the next, no longer allocate memory each time.
+  Over the 17 models we time, a run takes less CPU time by a factor of 1.1
+  (`tlbr`) to 4.3 (`r10`), with a median of 1.5. Results do not change.
+
 ### Fixed
 
 - **`set_param("x", 0)` makes a zero written `0.0` false** (issue #275).

@@ -429,7 +429,7 @@ A slot of several molecules joined by bonds (issue #135) also counts by the
 components of the molecules its bonds lead to, and is counted at one of
 them, its seed. So each of its other pattern molecules is listed under the
 components it reads, with the route over the pattern's bonds back to the
-seed (`SeedRoute`). When such a component changes, `seeds_from` walks that
+seed (`SeedRoutes`). When such a component changes, `seeds_from` walks that
 route from the changed molecule, over the bonds there are after the event,
 and the rows of the seeds it reaches are refreshed. The walk needs no record
 of the bonds the event removed: a match that used one had its near end on a
@@ -455,18 +455,34 @@ of the complex, so each event still goes over every row of the complexes it
 touched. A row the index does not list keeps its counts, and only its rate is
 worked out again; one with no match is passed over.
 
-The tracked observables have an index of the same kind (issue #172). An
-observable is in it if each of its patterns is one molecule, of a type with
+The tracked observables have an index of the same kind (issues #172 and
+#173), with routes of its own. An observable is in it if the molecules of
+each of its patterns are joined by the pattern's bonds and are of types with
 at most 64 components (`build_obs_site_index`).
 `refresh_indexed_observables` picks the rows to recount by the rules above,
 except that a pattern naming no component moves only when its molecule is
-made or deleted. Any other observable is recounted at every molecule of the
-affected set, or over whole complexes (`ObsSpan`).
+made or deleted. Any other observable is recounted over whole complexes
+(`ObsSpan`), or, with a type of more than 64 components, at every molecule
+of the affected set.
 
 A Species observable also keeps a count per complex, and that can move when
 no row does, because the complex gained or lost members. So the complex of
 every molecule the event changed is marked for recounting, whichever
 components changed.
+
+### What an event reuses
+
+`fire_rule` returns a reference to one `FireResult`, filled again for each
+event. The sets of molecules in it and in the updates after it are `MolSet`s
+(`cpp/rulemonkey/mol_set.hpp`, issue #133): a list of ids and, for each id, its place in the list, so that
+adding one, asking for one and emptying the set take constant time and no
+allocation. The order in which molecules are visited is the order they went
+in. The counts are integers and do not depend on it. The sum of a local rate
+can, in its last bits.
+
+The matchers of multi-molecule patterns write into one buffer per thread
+(`MatchFrame`, issue #131). Each walk, and each level of a walk, works at the
+end of the buffer and takes off what it added.
 
 ## `select_reactants` — five paths
 

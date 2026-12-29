@@ -2543,6 +2543,7 @@ void compile_patterns(Model& model) {
     for (auto& pm : pat.molecules)
       if (pm.type_index >= 0)
         compile_components(model.molecule_types[pm.type_index], pm);
+    pat.bonded = build_pattern_adjacency(pat, 0, static_cast<int>(pat.molecules.size()));
   };
   for (auto& rule : model.rules) {
     compile(rule.reactant_pattern);
