@@ -6,6 +6,7 @@
 #include "event_trace.hpp"
 #include "expr_eval.hpp"
 #include "model.hpp"
+#include "mol_set.hpp"
 #include "table_function.hpp"
 
 #include "bngsim/expression.hpp"
@@ -136,6 +137,7 @@ using engine_detail::AgentPool;
 using engine_detail::ClassicStreamScope;
 using engine_detail::ComponentInstance;
 using engine_detail::MoleculeInstance;
+using engine_detail::MolSet;
 using engine_detail::StateFileReader;
 
 // The molecule pool as the energy-pattern matcher reads it (energy_match.hpp):
@@ -4137,9 +4139,10 @@ struct Engine::Impl {
   // Filled by collect_rows_to_refresh.
   std::vector<std::vector<int>> rows_to_refresh;
   std::vector<int> rules_with_rows;
-  // Scratch of incremental_update: its two molecule sets as lists.
-  std::vector<int> affected_list;
-  std::vector<int> local_list;
+  // Scratch of incremental_update: the molecules a local rate may have moved
+  // for, and the molecule types it has met.
+  MolSet local_mols_;
+  std::vector<char> type_seen_;
   // [molecule] == row_mark: its row is in the list mark_rows was last given.
   std::vector<uint64_t> row_marks;
   uint64_t row_mark = 0;
@@ -4440,7 +4443,10 @@ struct Engine::Impl {
   bool any_obs_each_event_ = false;
   bool any_obs_each_sample_ = false;
   std::vector<uint64_t> obs_cx_state_mask_;
-  std::unordered_set<int> obs_deferred_mols_;
+  MolSet obs_deferred_mols_;
+  // Scratch of incremental_update_observables and recount_deferred_observables.
+  MolSet obs_reach_;
+  MolSet obs_complexes_;
 
   // The site index of the observables (issues #172 and #173), the rules' of
   // issues #134 and #135 applied to them.  What a molecule contributes to a
@@ -5749,8 +5755,7 @@ struct Engine::Impl {
   // Did this event change, on a molecule of `affected`, a component `mask`
   // flags?  Reads what fire_rule marked; a type whose bits are all set
   // answers yes for any change to a molecule of it.
-  bool event_changed_flagged(const std::unordered_set<int>& affected,
-                             const std::vector<uint64_t>& mask) const {
+  bool event_changed_flagged(const MolSet& affected, const std::vector<uint64_t>& mask) const {
     return std::any_of(affected.begin(), affected.end(), [&](int mid) {
       if (mid < 0 || mid >= pool.molecule_count() ||
           mid >= static_cast<int>(event_mol_change_epoch.size()) ||
@@ -5765,24 +5770,44 @@ struct Engine::Impl {
   // the event deleted stays in the set: it has no complex to expand, but the
   // updates have to see it to take its counts out of their totals (issue
   // #148).
-  std::unordered_set<int> whole_complexes(const std::unordered_set<int>& affected) const {
-    std::unordered_set<int> out;
-    std::unordered_set<int> seen_cx;
+  // They go into `out`, which must be another set.
+  void whole_complexes(const MolSet& affected, MolSet& out) const {
+    out.clear();
     for (int const mid : affected) {
-      if (mid < 0 || mid >= pool.molecule_count())
+      if (mid >= pool.molecule_count())
         continue;
       if (!pool.molecule(mid).active) {
         out.insert(mid);
         continue;
       }
-      int const cx = pool.complex_of(mid);
-      if (!seen_cx.insert(cx).second)
-        continue;
-      for (int const m : pool.molecules_in_complex(cx))
+      if (out.contains(mid))
+        continue; // came with its complex
+      for (int const m : pool.molecules_in_complex(pool.complex_of(mid)))
         if (pool.molecule(m).active)
           out.insert(m);
     }
-    return out;
+  }
+
+  // Add to `mols` the active molecules within `depth` bonds of an active one
+  // in it.
+  void expand_over_bonds(MolSet& mols, int depth) const {
+    std::size_t next = 0;
+    for (int d = 0; d < depth; ++d) {
+      std::size_t const reached = mols.size(); // those at most d bonds away
+      for (; next < reached; ++next) {
+        int const mid = mols[next];
+        if (mid >= pool.molecule_count() || !pool.molecule(mid).active)
+          continue;
+        for (int const cid : pool.molecule(mid).comp_ids) {
+          int const partner = pool.component(cid).bond_partner;
+          if (partner < 0)
+            continue;
+          int const neighbor = pool.mol_of_comp(partner);
+          if (pool.molecule(neighbor).active)
+            mols.insert(neighbor);
+        }
+      }
+    }
   }
 
   // Is reactant slot `slot` counted once per matching complex?  Pure context
@@ -8858,7 +8883,7 @@ struct Engine::Impl {
 
   // Recount tracked observable `oi` at each molecule of `mids`, and carry the
   // changes into its tables.
-  void recount_tracked_obs(int oi, const std::unordered_set<int>& mids) {
+  void recount_tracked_obs(int oi, const MolSet& mids) {
     int const n_mols = pool.molecule_count();
     int const n_pat = static_cast<int>(model.observables[oi].patterns.size());
     grow_obs_rows(oi);
@@ -8881,7 +8906,7 @@ struct Engine::Impl {
   // rules: none for a molecule the event did not itself change, those that
   // read a changed component for one it did, on it or on the seeds a route
   // leads back to, and every row of the type for a new or deleted one.
-  void refresh_indexed_observables(const std::unordered_set<int>& affected,
+  void refresh_indexed_observables(const MolSet& affected,
                                    const std::vector<DeletedMolecule>& deleted) {
     if (obs_rows_.empty())
       return;
@@ -8976,10 +9001,10 @@ struct Engine::Impl {
     if (obs_deferred_mols_.empty())
       return;
     ++eval_vars_gen; // obs_values about to change
-    std::unordered_set<int> const mids = whole_complexes(obs_deferred_mols_);
+    whole_complexes(obs_deferred_mols_, obs_complexes_);
     for (int const oi : incr_tracked_obs_indices)
       if (obs_span_[oi] == ObsSpan::kEachSample)
-        recount_tracked_obs(oi, mids);
+        recount_tracked_obs(oi, obs_complexes_);
     obs_deferred_mols_.clear();
   }
 
@@ -9000,7 +9025,7 @@ struct Engine::Impl {
   // `bond_changed` says whether the event made or broke a bond, which can
   // change a pattern its bonds do not join anywhere in the complex.
   // `deleted` lists the molecules it deleted, with the types they had.
-  void incremental_update_observables(const std::unordered_set<int>& affected,
+  void incremental_update_observables(const MolSet& affected,
                                       const std::vector<DeletedMolecule>& deleted,
                                       bool bond_changed) {
     if (incr_tracked_obs_indices.empty())
@@ -9035,49 +9060,24 @@ struct Engine::Impl {
     // that, per-mid contribs further away can still be stale (e.g. a
     // neighbor's state change invalidates a 2-mol obs pattern seeded
     // at our mid).  Re-expand here to cover obs reach.
-    const std::unordered_set<int>* affected_ptr = &affected;
-    std::unordered_set<int> obs_expanded;
+    const MolSet* affected_ptr = &affected;
     if (obs_max_pattern_depth > max_pattern_depth) {
-      obs_expanded = affected;
-      std::queue<std::pair<int, int>> bfs_q;
-      for (int const mid : affected) {
-        if (mid >= 0 && mid < n_mols && pool.molecule(mid).active)
-          bfs_q.emplace(mid, 0);
-      }
-      int const extra = obs_max_pattern_depth; // BFS up to this depth from each seed
-      while (!bfs_q.empty()) {
-        auto front = bfs_q.front();
-        bfs_q.pop();
-        int const mid = front.first;
-        int const depth = front.second;
-        if (depth >= extra)
-          continue;
-        auto& mol = pool.molecule(mid);
-        for (int const cid : mol.comp_ids) {
-          int const partner = pool.component(cid).bond_partner;
-          if (partner < 0)
-            continue;
-          int const neighbor = pool.mol_of_comp(partner);
-          if (pool.molecule(neighbor).active && !obs_expanded.count(neighbor)) {
-            obs_expanded.insert(neighbor);
-            bfs_q.emplace(neighbor, depth + 1);
-          }
-        }
-      }
-      affected_ptr = &obs_expanded;
+      obs_reach_.clear();
+      obs_reach_.insert_all(affected);
+      expand_over_bonds(obs_reach_, obs_max_pattern_depth);
+      affected_ptr = &obs_reach_;
     }
 
     // No depth covers a pattern its own bonds do not join (issue #237), so
     // the observables with one are recounted over whole complexes, which
     // hold everything the walk above reached.
     if (any_obs_each_sample_)
-      obs_deferred_mols_.insert(affected.begin(), affected.end());
-    std::unordered_set<int> complexes;
+      obs_deferred_mols_.insert_all(affected);
     bool const recount_complexes =
         any_obs_each_event_ &&
         (bond_changed || event_changed_flagged(affected, obs_cx_state_mask_));
     if (recount_complexes)
-      complexes = whole_complexes(affected);
+      whole_complexes(affected, obs_complexes_);
 
     refresh_indexed_observables(affected, deleted);
 
@@ -9091,7 +9091,7 @@ struct Engine::Impl {
       }
 
       recount_tracked_obs(oi, recount_complexes && obs_span_[oi] == ObsSpan::kEachEvent
-                                  ? complexes
+                                  ? obs_complexes_
                                   : *affected_ptr);
 
       if constexpr (kObsIncrProfile) {
@@ -10406,7 +10406,8 @@ struct Engine::Impl {
   // to the seed are all still there.  If that molecule is gone too, the bond
   // before it is, so it was the seed, whose row is taken out as a deleted
   // molecule's.
-  void collect_rows_to_refresh(const std::vector<DeletedMolecule>& deleted) {
+  void collect_rows_to_refresh(const MolSet& affected,
+                               const std::vector<DeletedMolecule>& deleted) {
     for (int const ri : rules_with_rows)
       rows_to_refresh[ri].clear();
     rules_with_rows.clear();
@@ -10445,7 +10446,7 @@ struct Engine::Impl {
           pool.molecule(d.mid).type_index != d.type_index)
         retyped_slots.push_back(d);
 
-    for (int const mid : affected_list) {
+    for (int const mid : affected) {
       if (mid < 0 || mid >= pool.molecule_count())
         continue;
       const auto& mol = pool.molecule(mid);
@@ -10507,7 +10508,7 @@ struct Engine::Impl {
 
   // `affected_mols` holds every molecule whose rows the event may have moved,
   // the ones it deleted included; `deleted` gives those with their types.
-  void incremental_update(const std::unordered_set<int>& affected_mols,
+  void incremental_update(const MolSet& affected_mols,
                           const std::vector<DeletedMolecule>& deleted) {
     // Pure-context per-complex tallies first (issue #33).  fire_rule may have
     // merged or split complexes, which moves molecules the affected-molecule
@@ -10548,40 +10549,19 @@ struct Engine::Impl {
     // complex.  A state change on one molecule alters observable values for
     // every molecule in the same complex, so we must expand to all complex
     // members — not just bonded neighbors.
-    std::unordered_set<int> expanded;
+    // A molecule the event deleted has no complex to expand, but it stays in
+    // the set: the per-molecule pass below is what takes its counts and local
+    // propensity out of the rule's totals.  Dropping it left a local-rate rule
+    // pricing molecules that no longer exist.
     if (have_local_rules_) {
-      if constexpr (kIncrUpdateProfile)
+      whole_complexes(affected_mols, local_mols_);
+      if constexpr (kIncrUpdateProfile) {
         incr_profile_.have_local_calls++;
-      std::unordered_set<int> seen_cx;
-      for (int const mid : affected_mols) {
-        if (mid < 0 || mid >= pool.molecule_count())
-          continue;
-        // A molecule the event deleted has no complex to expand, but it
-        // stays in the set: the per-molecule pass below is what takes its
-        // counts and local propensity out of the rule's totals.  Dropping it
-        // left a local-rate rule pricing molecules that no longer exist.
-        if (!pool.molecule(mid).active) {
-          expanded.insert(mid);
-          continue;
-        }
-        int const cx = pool.complex_of(mid);
-        if (!seen_cx.insert(cx).second)
-          continue;
-        for (int const m : pool.molecules_in_complex(cx))
-          if (pool.molecule(m).active)
-            expanded.insert(m);
+        incr_profile_.mols_for_local_sum += local_mols_.size();
       }
-      if constexpr (kIncrUpdateProfile)
-        incr_profile_.mols_for_local_sum += expanded.size();
     }
-    const auto& mols_for_local = have_local_rules_ ? expanded : affected_mols;
-
-    // The rule loop below walks these once per rule, so as lists.
-    affected_list.assign(affected_mols.begin(), affected_mols.end());
-    if (have_local_rules_)
-      local_list.assign(expanded.begin(), expanded.end());
-    const auto& mols_for_local_list = have_local_rules_ ? local_list : affected_list;
-    collect_rows_to_refresh(deleted);
+    const MolSet& mols_for_local = have_local_rules_ ? local_mols_ : affected_mols;
+    collect_rows_to_refresh(affected_mols, deleted);
 
     if constexpr (kIncrUpdateProfile) {
       if (prof_sampled) {
@@ -10597,7 +10577,8 @@ struct Engine::Impl {
 
     // Collect unique types from affected molecules, then mark relevant rules
     {
-      std::vector<char> type_seen(n_types, 0);
+      auto& type_seen = type_seen_;
+      type_seen.assign(n_types, 0);
       auto const mark_type = [&](int t) {
         if (t >= 0 && t < n_types && !type_seen[t]) {
           type_seen[t] = 1;
@@ -10743,8 +10724,8 @@ struct Engine::Impl {
       // can have moved, otherwise one for every molecule of the affected
       // set, expanded to whole complexes for a local rate.
       const std::vector<int>& rows = rs.site_indexed      ? rows_to_refresh[ri]
-                                     : rs.has_local_rates ? mols_for_local_list
-                                                          : affected_list;
+                                     : rs.has_local_rates ? mols_for_local.list()
+                                                          : affected_mols.list();
 
       // Where a row's counts stand, only its rate can have moved, and with no
       // match in it there is nothing to price.  A per-complex tally keeps a
@@ -10868,7 +10849,7 @@ struct Engine::Impl {
 
     if (rule.molecularity == 0) {
       // Zero-order synthesis: no reactants to select, just return empty match
-      // (fire_rule will process Add operations via product_mol_to_actual)
+      // (fire_rule will process Add operations via made_mols_)
       sr_finish(SrProfile::kPathZero, /*outcome=*/2);
       return match;
     }
@@ -13383,21 +13364,31 @@ struct Engine::Impl {
   }
 
   struct FireResult {
-    std::unordered_set<int> affected;
+    MolSet affected;
     // True if the event made or broke a bond, including the bonds a
     // molecule deleted out of a complex takes with it: whenever a complex's
     // membership may have changed.
-    bool bond_changed;
+    bool bond_changed = false;
     // The molecules the event deleted.  incremental_update visits the rules
     // over their types, and the kDeletedRowSelfCheck audit reads them.
     std::vector<DeletedMolecule> deleted;
   };
 
-  FireResult fire_rule(int rule_idx, const ReactionMatch& match) {
+  // What the present event did, filled again by each fire_rule.
+  FireResult fired_;
+  // The molecules it has made, by product-pattern molecule; -1 for the others.
+  std::vector<int> made_mols_;
+  MolSet event_complexes_; // scratch of run_ssa
+
+  // The result holds until the next call.
+  FireResult& fire_rule(int rule_idx, const ReactionMatch& match) {
     auto& rule = model.rules[rule_idx];
-    std::unordered_set<int> affected;
-    std::vector<DeletedMolecule> deleted_mols; // track deletions for count bookkeeping
-    bool bond_changed = false;
+    MolSet& affected = fired_.affected;
+    auto& deleted_mols = fired_.deleted; // for count bookkeeping
+    bool& bond_changed = fired_.bond_changed;
+    affected.clear();
+    deleted_mols.clear();
+    bond_changed = false;
 
     // Profile sampling: every Kth call is timed at sub-phase resolution.
     bool prof_sampled = false;
@@ -13469,8 +13460,10 @@ struct Engine::Impl {
         affected.insert(mid);
 
     // Track newly added molecules for AddBond operations that reference products.
-    // Maps product-pattern molecule index → actual molecule ID.
-    std::unordered_map<int, int> product_mol_to_actual;
+    made_mols_.clear();
+    auto made_mol = [&](int product_mol) {
+      return product_mol < static_cast<int>(made_mols_.size()) ? made_mols_[product_mol] : -1;
+    };
 
     std::chrono::steady_clock::time_point prof_t_switch_start;
     if constexpr (kFireRuleProfile) {
@@ -13563,17 +13556,17 @@ struct Engine::Impl {
 
         // Resolve references to newly added product molecules
         if (comp_a < 0 && op.product_mol_a >= 0 && op.product_comp_a >= 0) {
-          auto it = product_mol_to_actual.find(op.product_mol_a);
-          if (it != product_mol_to_actual.end()) {
-            auto& mol = pool.molecule(it->second);
+          int const made = made_mol(op.product_mol_a);
+          if (made >= 0) {
+            auto& mol = pool.molecule(made);
             if (op.product_comp_a < static_cast<int>(mol.comp_ids.size()))
               comp_a = mol.comp_ids[op.product_comp_a];
           }
         }
         if (comp_b < 0 && op.product_mol_b >= 0 && op.product_comp_b >= 0) {
-          auto it = product_mol_to_actual.find(op.product_mol_b);
-          if (it != product_mol_to_actual.end()) {
-            auto& mol = pool.molecule(it->second);
+          int const made = made_mol(op.product_mol_b);
+          if (made >= 0) {
+            auto& mol = pool.molecule(made);
             if (op.product_comp_b < static_cast<int>(mol.comp_ids.size()))
               comp_b = mol.comp_ids[op.product_comp_b];
           }
@@ -13604,8 +13597,11 @@ struct Engine::Impl {
         mark_mol(new_mid, ~uint64_t{0});
         event_wide_changes.emplace_back(new_mid, -1);
         affected.insert(new_mid);
-        if (op.add_product_mol_idx >= 0)
-          product_mol_to_actual[op.add_product_mol_idx] = new_mid;
+        if (op.add_product_mol_idx >= 0) {
+          if (op.add_product_mol_idx >= static_cast<int>(made_mols_.size()))
+            made_mols_.resize(op.add_product_mol_idx + 1, -1);
+          made_mols_[op.add_product_mol_idx] = new_mid;
+        }
         break;
       }
 
@@ -13672,13 +13668,12 @@ struct Engine::Impl {
     }
 
     // Remove deleted molecules from affected set
-    std::vector<int> to_remove;
-    for (int const mid : affected) {
-      if (mid < 0 || mid >= pool.molecule_count() || !pool.molecule(mid).active)
-        to_remove.push_back(mid);
+    // (from the end, since the last one takes the place of one erased).
+    for (std::size_t i = affected.size(); i-- > 0;) {
+      int const mid = affected[i];
+      if (mid >= pool.molecule_count() || !pool.molecule(mid).active)
+        affected.erase(mid);
     }
-    for (int const mid : to_remove)
-      affected.erase(mid);
 
     // Re-include deleted molecules so incremental_update can zero out their
     // stale embedding counts from rule state totals (a_total, b_total, etc.)
@@ -13702,31 +13697,7 @@ struct Engine::Impl {
     // bonds of any directly-affected molecule.  This replaces the old full-
     // complex expansion: only molecules whose multi-mol embedding counts
     // could have changed need reprocessing.
-    std::unordered_set<int> expanded = affected;
-    if (max_pattern_depth > 0) {
-      std::queue<std::pair<int, int>> bfs_q;
-      for (int const mid : affected) {
-        if (mid >= 0 && mid < pool.molecule_count() && pool.molecule(mid).active)
-          bfs_q.emplace(mid, 0);
-      }
-      while (!bfs_q.empty()) {
-        auto [mid, depth] = bfs_q.front();
-        bfs_q.pop();
-        if (depth >= max_pattern_depth)
-          continue;
-        auto& mol = pool.molecule(mid);
-        for (int const cid : mol.comp_ids) {
-          int const partner = pool.component(cid).bond_partner;
-          if (partner < 0)
-            continue;
-          int const neighbor = pool.mol_of_comp(partner);
-          if (pool.molecule(neighbor).active && !expanded.count(neighbor)) {
-            expanded.insert(neighbor);
-            bfs_q.emplace(neighbor, depth + 1);
-          }
-        }
-      }
-    }
+    expand_over_bonds(affected, max_pattern_depth);
 
     if constexpr (kFireRuleProfile) {
       if (prof_sampled) {
@@ -13738,12 +13709,12 @@ struct Engine::Impl {
                                       prof_t_total_end - prof_t_total_start)
                                       .count();
       }
-      auto sz = static_cast<uint64_t>(expanded.size());
+      auto sz = static_cast<uint64_t>(affected.size());
       fire_profile_.affected_final_sum += sz;
       fire_profile_.affected_final_max = std::max(sz, fire_profile_.affected_final_max);
     }
 
-    return {std::move(expanded), bond_changed, std::move(deleted_mols)};
+    return fired_;
   }
 
   // --- Fixed-species clamping ---
@@ -13797,7 +13768,7 @@ struct Engine::Impl {
 
   // Bring the lists of Fixed species' copies up to date with an event that
   // touched `affected`: every molecule it changed, added or deleted is there.
-  void update_fixed_copies(const std::unordered_set<int>& affected) {
+  void update_fixed_copies(const MolSet& affected) {
     auto& fc = fixed_copies_;
     std::vector<int> held; // scratch: the states one set of equivalent components holds
     if (!fc.current) {
@@ -13894,8 +13865,7 @@ struct Engine::Impl {
   // rule or by the clamp on another Fixed species, and be of another type
   // than the molecule that left.  `deleted` carries the type that left, so
   // that the rules over it drop the slot's old row.
-  void replenish_fixed_species(std::unordered_set<int>& affected,
-                               std::vector<DeletedMolecule>& deleted) {
+  void replenish_fixed_species(MolSet& affected, std::vector<DeletedMolecule>& deleted) {
     if (model.fixed_species.empty())
       return;
 
@@ -14093,8 +14063,8 @@ struct Engine::Impl {
   // event read, which the analysis counts as written anyway.  It reads
   // that set, not event_mol_change_epoch, which until issue #216 missed a
   // change past a molecule's 64th component (v21's mRNA has 400).
-  void event_trace_post(int64_t event, int rule_idx, const std::unordered_set<int>& affected,
-                        bool bond_changed, bool deleted_any) {
+  void event_trace_post(int64_t event, int rule_idx, const MolSet& affected, bool bond_changed,
+                        bool deleted_any) {
     auto& tr = event_trace_;
     tr.scratch_post.clear();
     tr.scratch_aff.assign(affected.begin(), affected.end());
@@ -14674,7 +14644,7 @@ struct Engine::Impl {
           event_trace_pre(event_count, match);
       }
 
-      auto fire_result = fire_rule(selected, match);
+      auto& fire_result = fire_rule(selected, match);
       auto& affected = fire_result.affected;
 
       if constexpr (kEventTrace) {
@@ -14708,7 +14678,8 @@ struct Engine::Impl {
             cx_prof_t0 = std::chrono::steady_clock::now();
           }
         }
-        affected = whole_complexes(affected);
+        whole_complexes(affected, event_complexes_);
+        std::swap(affected, event_complexes_);
         if constexpr (kFireRuleProfile) {
           if (cx_prof_sampled) {
             auto cx_prof_t1 = std::chrono::steady_clock::now();

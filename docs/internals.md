@@ -470,6 +470,20 @@ no row does, because the complex gained or lost members. So the complex of
 every molecule the event changed is marked for recounting, whichever
 components changed.
 
+### What an event reuses
+
+`fire_rule` returns a reference to one `FireResult`, filled again for each
+event. The sets of molecules in it and in the updates after it are `MolSet`s
+(`cpp/rulemonkey/mol_set.hpp`, issue #133): a list of ids and, for each id, its place in the list, so that
+adding one, asking for one and emptying the set take constant time and no
+allocation. The order in which molecules are visited is the order they went
+in. The counts are integers and do not depend on it. The sum of a local rate
+can, in its last bits.
+
+The matchers of multi-molecule patterns write into one buffer per thread
+(`MatchFrame`, issue #131). Each walk, and each level of a walk, works at the
+end of the buffer and takes off what it added.
+
 ## `select_reactants` — five paths
 
 Lines 4983–5350+. The paths are exclusive and labeled in
