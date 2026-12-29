@@ -618,9 +618,14 @@ The runtime severity model is two-level:
   `y min(x,c)`. `x*1` and `-x` are numbers, and false.
 
   This is so in a parameter only. BNG2's own simulators and NFsim take 0.0
-  for false in a function, and so does RuleMonkey. And an override to the
-  value a parameter is loaded with moves nothing, so `set_param("x", 0)`
-  leaves `x` true, where `setParameter("x",0)` in BNG2 makes it false.
+  for false in a function, and so does RuleMonkey.
+
+  An override is a number, and its 0 is false (issue #275). So
+  `set_param("x", 0)` makes `p` 7, as `setParameter("x",0)` does in BNG2, and
+  so does the point `x` = 0 of a `parameter_scan`. This is the one case where
+  an override to the value a parameter is loaded with moves anything. Up to
+  3.16.0 it left `p` at 5. `clear_param_overrides` brings back the 0.0 of the
+  text, which is true.
 
   In BNG2 2.9.4 and 2.9.5 `x && y` is the value of `y`, and in other versions
   it is 1. The cascade follows whichever gives the `value` in the XML. Where

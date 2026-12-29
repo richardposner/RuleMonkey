@@ -178,6 +178,40 @@ void test_full_value(const std::string& xml) {
   check(sim.evaluate_expression("p3 == 5/3") == 1, "p3 should be 5/3 for a function");
 }
 
+// x = 0 beside other overrides, in either order.  c no longer reaches p.
+void test_zero_with_others(const std::string& xml, Values moved) {
+  Sim sim(xml);
+  auto const loaded = values_of(sim);
+  sim.set_param("x", 1);
+  sim.set_param("x", 0);
+  check_values(sim, loaded, moved, "x set to 1, then to 0");
+  moved["c"] = 4;
+  sim.set_param("c", 4);
+  check_values(sim, loaded, moved, "x set to 0, then c");
+  sim.clear_param_overrides();
+  sim.set_params({{"c", 4}, {"x", 0}});
+  check_values(sim, loaded, moved, "c and x set together");
+}
+
+// The point x = 0 of a scan runs at the chain of 14 that BNG2 gives it, and
+// leaves the parameters as they were.
+void test_zero_in_scan(const std::string& xml) {
+  rulemonkey::ScanSpec spec;
+  spec.parameter = "x";
+  spec.values = {0, 3};
+  spec.per_point = {0.0, 5.0, 1};
+  Sim sim(xml);
+  auto const loaded = values_of(sim);
+  auto const got = sim.parameter_scan(spec, 1).observable_endpoints;
+  check_values(sim, loaded, {}, "after a scan of x");
+  for (std::size_t point = 0; point < 2; ++point) {
+    Sim told(xml);
+    told.set_param("chain", point == 0 ? 14 : 10);
+    check(got.at(point) == told.parameter_scan(spec, 1).observable_endpoints.at(point),
+          "a scan's point x = " + std::to_string(point == 0 ? 0 : 3) + " runs at another chain");
+  }
+}
+
 // A run after a refusal is the run without it.
 void test_run(const std::string& xml) {
   Sim plain(xml);
@@ -258,8 +292,22 @@ int main(int argc, char* argv[]) {
     check_taken(xml, "u", 4,
                 {{"w", 8}, {"vu", 6.6666667}, {"_InitialConc1", 40}, {"_rateLaw1", 0.8}});
     check_taken(xml, "n", 90, {{"lo", 30}, {"gap", 3.34}});
-    // Setting x to the 0 it is loaded with moves nothing, so it stays true.
-    check_taken(xml, "x", 0, {});
+
+    // An override is a number, so 0 is false where the `0.0` in the text is
+    // true: setting x to the 0 it is loaded with moves what tests it (issue
+    // #275).  So does one that goes by another value first, one to a parameter
+    // that has its zero from x, and a scan's.
+    Values const x_false = {
+        {"p", 7},  {"chain", 14}, {"t", 7},      {"both", 7},         {"nope", 7},
+        {"p3", 7}, {"by_if", 7},  {"by_min", 7}, {"over", 6.3333333}, {"by_c", 3}};
+    check_taken(xml, "x", 0, x_false);
+    check_taken(xml, "x2", 0, {{"both", 7}});
+    check_taken(xml, "z_if", 0, {{"by_if", 7}});
+    check_taken(xml, "z_min", 0, {{"by_min", 7}});
+    check_taken(xml, "z_c", 0, {{"by_c", 3}});
+    check_taken(xml, "y", 0, {});
+    test_zero_with_others(xml, x_false);
+    test_zero_in_scan(xml);
 
     test_full_value(xml);
   } catch (const std::exception& e) {
