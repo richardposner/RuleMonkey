@@ -1,12 +1,19 @@
-# Fixture for param_disagreement_test.  Parameters whose expression does not
-# give RuleMonkey the number BNG2.pl writes beside it:
+# Fixture for param_disagreement_test.  Parameters whose expression ExprTk gives
+# another number than the one BNG2.pl writes beside it.  BNG2 counts a zero
+# written `0.0` as true, and ExprTk does not.
 #
-#   p, t, guard
-#          BNG2 counts a zero written `0.0` as true, and ExprTk does not.
-#   r      BNG2 2.9.5 and earlier give `x && y` the value of y.  2.9.6, which
-#          wrote the XML, gives 1, as ExprTk does: the test puts in the 5 that
-#          2.9.5 writes.
-#   v      As p and t, but with more than the eight digits BNG2 writes.
+#   p, t, both, nope, over
+#          A condition on such a zero.  `over` magnifies the rounding of the
+#          eight digits of `p3`.
+#   by_if, by_min, by_c
+#          The zero comes through an `if` or a `min` of another parameter.  At
+#          c = 4 `z_c` is still 0, and a `0` that counts as false.
+#   r      BNG2 2.9.5 gives `x && y` the value of y.  2.9.7, which wrote the XML,
+#          gives 1, as ExprTk does: the test puts in the 5 that 2.9.5 writes.
+#   r1     The same with a y of 1, where only the version of the XML tells.
+#   m, v, guard
+#          The test edits their texts by hand, so that they do not give their
+#          numbers.  `v` has more than the eight digits BNG2 writes.
 #
 # BNG2 works the rest out from the full values of the others, and writes eight
 # digits of each.  From those eight digits:
@@ -54,7 +61,7 @@ begin parameters
   tenth 10*rest + 1
   off   third - 0.33333
   j     5
-  v     if(x, j/3, 7)
+  v     j/3
   ninth v^9
   vu    v*u
   f     0.06
@@ -62,7 +69,25 @@ begin parameters
   cube  f^3 - f*f*f2
   three 3*cube
   g2    5
-  guard if(b == 2, if(x, g2, 7), 1e30)
+  b2    2
+  guard if(b2 == 2, g2, 1e30)
+  k     5
+  m     k
+  mm    2*m
+  x2    x
+  one   1
+  r1    (a > 1) && one
+  i     5
+  both  if(x2 && i > 4, i, 7)
+  nope  if(!x, 7, i)
+  p3    if(x, i/3, 7)
+  over  1 + (p3 - i/3)*big
+  z_if  if(a == 2, x, 1)
+  by_if if(z_if, i, 7)
+  z_min min(i, x)
+  by_min if(z_min, i, 7)
+  z_c   if(c > 4, x, 0)
+  by_c  if(z_c, 2, 3)
 end parameters
 begin molecule types
   A()

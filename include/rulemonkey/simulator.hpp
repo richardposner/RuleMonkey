@@ -437,7 +437,8 @@ public:
   // Throws too, and leaves the overrides as they were, if the override
   // reaches a derived parameter it cannot work out: one whose `expr=` has no
   // value, or did not give the parameter's own `value=` at load (issue #258).
-  // BNG2.pl then reads the text differently.  The message names the parameter.
+  // The XML was then edited by hand, or BNG2.pl reads the text in a way
+  // RuleMonkey does not know.  The message names the parameter.
   // Override it as well, first or in the same `set_params`, to say what it is.
   void set_param(const std::string& name, double value);
 

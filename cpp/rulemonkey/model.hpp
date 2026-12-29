@@ -1037,6 +1037,10 @@ struct Model {
   // the `parameter_value_attrs` behaviour.
   std::unordered_map<std::string, std::string> parameter_expr_attrs;
 
+  // Whether the XML says it is from BNG2 2.9.4 or 2.9.5, where `a && b` in a
+  // parameter is the value of b, and not 1 (issue #270).
+  bool and_gives_last = false;
+
   std::vector<std::string> observable_names_ordered;
 
   std::vector<GlobalFunction> functions;

@@ -3,12 +3,17 @@
 //
 // BNG2.pl writes a derived parameter twice, as its text (`expr=`) and as the
 // number it worked out (`value=`), and RuleMonkey's evaluator can give the
-// text another number: BNG2 2.9.6 counts a zero written `0.0` as true, and
-// 2.9.5 gives `(a>1)&&c` the value of c.  The set_param cascade took an
-// expression whose number had not moved as one the override does not reach.
-// For `x 0.0`, `p if(x,c,7)`, that number is 7 whatever c is, so
-// set_param("c", 4) left p at the loaded 5, without a word, for BNG2's 4
-// (issue #258).  Such an override is refused.
+// text another number: BNG2 counts a zero written `0.0` as true, and 2.9.5
+// gives `(a>1)&&c` the value of c.  The set_param cascade took an expression
+// whose number had not moved as one the override does not reach.  For `x 0.0`,
+// `p if(x,c,7)`, that number is 7 whatever c is, so set_param("c", 4) left p at
+// the loaded 5, without a word, for BNG2's 4 (issue #258).
+//
+// Such an override was then refused, and the eight digits of `value=` were all
+// RuleMonkey knew of p.  For `p3 if(x,i/3,7)`, `1+(p3-i/3)*big` came out as
+// 34.3 at big = 1e9, for 1, and a function did without an override (issue
+// #270).  Now the text is read as the BNG2 that wrote it read it, where that
+// gives its number.  Where nothing does, the override is refused.
 //
 // The rounding of the numbers in the XML is no such difference (issue #267).
 // BNG2 works from 1/3 and writes 0.33333333, and the cascade worked from what
@@ -27,6 +32,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -124,19 +130,32 @@ void check_taken(const std::string& xml, const std::string& param, double value,
   check_values(sim, loaded, {}, "after clearing " + param);
 }
 
-// The fixture as BNG2 2.9.5 writes it, which differs in r alone.
-std::string as_written_by_2_9_5(const std::string& xml, const std::string& path) {
+// Writes the fixture to `path` with each first text of `edits` replaced by the
+// second.
+std::string edited(const std::string& xml, const std::string& path,
+                   const std::vector<std::pair<std::string, std::string>>& edits) {
   std::ifstream const in(xml);
   std::stringstream ss;
   ss << in.rdbuf();
   std::string text = ss.str();
-  std::string const from = R"(<Parameter id="r" type="Constant" value="1")";
-  auto const pos = text.find(from);
-  if (pos == std::string::npos)
-    throw std::runtime_error("fixture text not found: " + from);
-  text.replace(pos, from.size(), R"(<Parameter id="r" type="Constant" value="5")");
+  for (const auto& [from, to] : edits) {
+    auto const pos = text.find(from);
+    if (pos == std::string::npos)
+      throw std::runtime_error("fixture text not found: " + from);
+    text.replace(pos, from.size(), to);
+  }
   std::ofstream(path) << text;
   return path;
+}
+
+// The fixture as BNG2 2.9.5 writes it, which differs in r and the version that
+// the comment at the top names.  With `named` false, that comment goes.
+std::string as_written_by_2_9_5(const std::string& xml, const std::string& path, bool named) {
+  return edited(xml, path,
+                {{R"(<Parameter id="r" type="Constant" value="1")",
+                  R"(<Parameter id="r" type="Constant" value="5")"},
+                 {"<!-- Created by BioNetGen 2.9.7  -->",
+                  named ? "<!-- Created by BioNetGen 2.9.5  -->" : ""}});
 }
 
 // Overriding the parameter too says what it is, and what derives from it
@@ -144,19 +163,26 @@ std::string as_written_by_2_9_5(const std::string& xml, const std::string& path)
 void test_way_round(const std::string& xml) {
   Sim sim(xml);
   auto const loaded = values_of(sim);
-  sim.set_params({{"c", 4}, {"p", 4}});
-  check_values(sim, loaded, {{"c", 4}, {"p", 4}, {"chain", 8}}, "c and p set together");
+  sim.set_params({{"k", 4}, {"m", 4}});
+  check_values(sim, loaded, {{"k", 4}, {"m", 4}, {"mm", 8}}, "k and m set together");
   sim.clear_param_overrides();
-  sim.set_param("p", 4);
-  sim.set_param("c", 4);
-  check_values(sim, loaded, {{"c", 4}, {"p", 4}, {"chain", 8}}, "p set, then c");
+  sim.set_param("m", 4);
+  sim.set_param("k", 4);
+  check_values(sim, loaded, {{"k", 4}, {"m", 4}, {"mm", 8}}, "m set, then k");
+}
+
+// What a function reads has the full value too: `p3` is 5/3, not 1.6666667.
+void test_full_value(const std::string& xml) {
+  Sim sim(xml);
+  sim.initialize(1);
+  check(sim.evaluate_expression("p3 == 5/3") == 1, "p3 should be 5/3 for a function");
 }
 
 // A run after a refusal is the run without it.
 void test_run(const std::string& xml) {
   Sim plain(xml);
   Sim refused(xml);
-  check(!refusal([&] { refused.set_param("c", 4); }).empty(), "set_param c is taken");
+  check(!refusal([&] { refused.set_param("k", 4); }).empty(), "set_param k is taken");
   auto const a = plain.run({0.0, 5.0, 5}, 1);
   auto const b = refused.run({0.0, 5.0, 5}, 1);
   check(a.observable_data == b.observable_data, "a refused override changes the run after it");
@@ -171,21 +197,48 @@ int main(int argc, char* argv[]) {
   }
   std::string const xml = argv[1];
   try {
-    std::string const xml_2_9_5 = as_written_by_2_9_5(xml, argv[2]);
+    // BNG2 and ExprTk read the text differently, and RuleMonkey reads it as
+    // BNG2 did: the two cases of issue #258, one reached through another derived
+    // parameter, `&&`, `!`, and a zero that is another parameter's.
+    check_taken(xml, "c", 4, {{"p", 4}, {"chain", 8}, {"by_c", 3}});
+    check_taken(xml, "b", 1, {{"s", 3}, {"t", 3}});
+    check_taken(xml, "i", 4,
+                {{"both", 7}, {"nope", 4}, {"p3", 1.3333333}, {"by_if", 4}, {"by_min", 4}});
+    check_taken(xml, "x", 3, {{"x2", 3}, {"z_if", 3}, {"z_min", 3}, {"z_c", 3}});
+    // A parameter set to 0 is false, whatever its text would give.
+    check_taken(xml, "x", -1, {{"x2", -1}, {"z_if", -1}, {"z_min", -1}, {"z_c", -1}});
+    check_taken(xml, "p", 0, {{"chain", 0}});
 
-    // BNG2 and ExprTk read the text differently: the issue's two cases, and
-    // one reached through another derived parameter.
-    check_refused(xml, "c", 4, "'p' (if(x,c,7))", "7", "5");
-    check_refused(xml_2_9_5, "d", 4, "'r' (((a>1)!=0) and (d!=0))", "1", "5");
-    check_refused(xml, "b", 1, "'t' (if(x,s,7))", "7", "6");
-    check_refused(xml, "j", 4, "'v' (if(x,(j/3),7))", "7", "1.6666667");
+    // `x && y` is y in 2.9.5: the value tells, and where it does not, the
+    // version.
+    check_taken(xml, "one", 4, {});
+    check_taken(as_written_by_2_9_5(xml, argv[2], true), "d", 4, {{"r", 4}});
+    check_taken(argv[2], "one", 4, {{"r1", 4}});
+    check_taken(as_written_by_2_9_5(xml, argv[2], false), "d", 4, {{"r", 4}});
 
-    // The 1e30 is no reason to put 7 for 5 down to rounding.
-    check_refused(xml, "g2", 4, "'guard' (if((b==2),if(x,g2,7),1e30))", "7", "5");
+    // Texts that nothing BNG2 does gives the numbers of.  The 1e30 is no reason
+    // to put 7 for 5 down to rounding.
+    std::string const by_hand =
+        edited(xml, argv[2],
+               {{R"(value="5" expr="k")", R"(value="5" expr="k+2")"},
+                {R"(value="1.6666667" expr="j/3")", R"(value="1.6666667" expr="j+2")"},
+                {"if((b2==2),g2,1e30)", "if((b2==2),g2+2,1e30)"}});
+    check_refused(by_hand, "k", 4, "'m' (k+2)", "7", "5");
+    check_refused(by_hand, "j", 4, "'v' (j+2)", "7", "1.6666667");
+    check_refused(by_hand, "g2", 4, "'guard' (if((b2==2),g2+2,1e30))", "7", "5");
+    // `v` is known to eight digits only, whose rounding the ninth power
+    // magnifies.  Once it is set, what derives from it is exact.
+    check_taken(by_hand, "v", 2, {{"ninth", 512}, {"vu", 6}});
+    check_taken(by_hand, "u", 4,
+                {{"w", 8}, {"vu", 6.6666667}, {"_InitialConc1", 40}, {"_rateLaw1", 0.8}});
+    // An override that moves nothing reaches nothing.
+    check_taken(by_hand, "k", 5, {});
+    test_way_round(by_hand);
+    test_run(by_hand);
 
     // They read it alike, and the eight digits of what it reads would change it
     // (issue #267): a condition, a difference, one the override magnifies, and
-    // what derives from them.
+    // what derives from them.  `big` magnifies that of `p3` as well.
     check_taken(xml, "e", 4, {{"edge", 4}});
     check_taken(xml, "h", 4, {{"small", 4.936e-8}});
     check_taken(xml, "big", 1e9, {});
@@ -197,9 +250,6 @@ int main(int argc, char* argv[]) {
     check_taken(xml, "third", 0.33333333, {});
     // The last digit of a double, and what derives from it.
     check_taken(xml, "f2", 0.01, {{"cube", 0.00018}, {"three", 0.00054}});
-    // `v` is known to eight digits only, whose rounding the ninth power
-    // magnifies.  Once it is set, what derives from it is exact.
-    check_taken(xml, "v", 2, {{"ninth", 512}, {"vu", 6}});
 
     // 2.9.6 and later write the 1 that ExprTk gives.
     check_taken(xml, "d", 4, {});
@@ -208,11 +258,10 @@ int main(int argc, char* argv[]) {
     check_taken(xml, "u", 4,
                 {{"w", 8}, {"vu", 6.6666667}, {"_InitialConc1", 40}, {"_rateLaw1", 0.8}});
     check_taken(xml, "n", 90, {{"lo", 30}, {"gap", 3.34}});
-    // An override that moves nothing reaches nothing.
-    check_taken(xml, "c", 5, {});
+    // Setting x to the 0 it is loaded with moves nothing, so it stays true.
+    check_taken(xml, "x", 0, {});
 
-    test_way_round(xml);
-    test_run(xml);
+    test_full_value(xml);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
     return 2;

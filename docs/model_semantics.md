@@ -600,37 +600,49 @@ The runtime severity model is two-level:
   the same `set_params` call. Before, it kept its loaded value without a
   word.
 
-- **So is one that reaches a parameter whose `expr` did not give its
-  `value`** (issue #258). BNG2.pl and ExprTk can read one text differently.
-  In BNG2 2.9.6 a zero written `0.0` counts as true, so with `x 0.0` and
-  `c 5` it writes `value="5" expr="if(x,c,7)"`, and ExprTk's value of the
-  text is 7. In 2.9.5 and earlier `x && y` is the value of `y`, and in 2.9.6
-  and ExprTk it is 1. RuleMonkey cannot tell what an override of `c` makes of
-  such a parameter, so it refuses one:
+- **A condition is read as BNG2.pl reads it** (issue #270). BNG2 works a
+  parameter out in Perl, where a zero counts as false only if it is written
+  `0`. With `x 0.0` and `c 5` it writes `value="5" expr="if(x,c,7)"`, and
+  ExprTk's value of the text is 7. The cascade counts such an `x` as true in
+  the condition of an `if`, beside `&&` and `||`, and after `!`: after
+  `set_param("c", 4)` the parameter is 4, as in BNG2. So is a zero that
+  comes from `x` through another parameter, such as `y x`, `y if(a,x,1)` or
+  `y min(x,c)`. `x*1` and `-x` are numbers, and false.
+
+  This is so in a parameter only. BNG2's own simulators and NFsim take 0.0
+  for false in a function, and so does RuleMonkey. And an override to the
+  value a parameter is loaded with moves nothing, so `set_param("x", 0)`
+  leaves `x` true, where `setParameter("x",0)` in BNG2 makes it false.
+
+  In BNG2 2.9.4 and 2.9.5 `x && y` is the value of `y`, and in other versions
+  it is 1. The cascade follows whichever gives the `value` in the XML. Where
+  both do, because `y` is 1 at load, it goes by the version BNG2 names in the
+  comment at the top of the XML, and takes 1 if there is none.
+
+- **An override that reaches a parameter whose `expr` does not give its
+  `value` is refused** (issue #258). RuleMonkey cannot tell what the override
+  makes of it. Mostly the `value` or the `expr` was edited by hand, as in
+  `value="5" expr="c+2"` with `c 5`:
 
   ```
-  parameter 'p' (if(x,c,7)) depends on an overridden parameter and cannot be worked out: at the loaded parameters its expression gives 7 in RuleMonkey, and the XML has value="5" (override it as well to say what it is)
+  parameter 'p' (c+2) depends on an overridden parameter and cannot be worked out: at the loaded parameters its expression gives 7 in RuleMonkey, and the XML has value="5" (override it as well to say what it is)
   ```
 
-  Before, `p` stayed at 5. Writing the zero as `0`, or the second case as
-  `if(a>1,c,0)`, avoids the refusal. Two rules decide:
+  Two rules decide:
 
   - Worked out from the full values of the parameters it reads, the
     expression has to give the eight digits of `value`, or miss them by no
     more than the last digit of a double does: `1-f^2-2*f*(1-f)-(1-f)^2` can
     be 0 in one and 1e-16 in the other.
   - A parameter that is refused is known to its eight digits only. One that
-    reads it, such as `p^9`, has to agree to 1 part in 10,000. An override of
-    something else it reads is worked out from those digits, so one that
-    magnifies their rounding, as `big` does in `1+(p-c/3)*big`, is off by as
-    much and is not refused (issue #270). A function that reads `p` so is off
-    without an override. Set `p` to its full value to avoid both.
+    reads it, such as `p^9`, has to agree to 1 part in 10,000. What reads it
+    is worked out from those digits, a function too, so one that magnifies
+    their rounding, such as `1+(p-c/3)*1e9`, is off by as much and is not
+    refused. Set `p` to its full value to avoid that.
 
   In 39,580 parameters from 1,589 models the first comparison is never off by
   more than the rounding of the eighth digit. Both are made at the loaded
-  values, so a difference that happens not to show there is not found:
-  `if(x && z, c, 7)` with `x 0.0` and `z 0` is 7 for both, and after
-  `set_param("z", 1)` it is `c` for BNG2 2.9.6 and 7 here.
+  values, so a difference that happens not to show there is not found.
 - **The operators are respelled in `expr` only.** In a function, an energy
   pattern or a `value` attribute, `**`, `!`, `~` and `~=` are refused with
   an error. BNG2.pl's own ODE solver and NFsim refuse them in a function

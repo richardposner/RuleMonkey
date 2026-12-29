@@ -55,8 +55,9 @@ add_test(
 )
 
 # An override that reaches a parameter whose `expr=` did not give its own
-# `value=` at load is refused (issue #258): BNG2.pl and ExprTk read it
-# differently.  It used to keep the loaded value without a word.  Any other is
+# `value=` at load is refused (issue #258).  It used to keep the loaded value
+# without a word.  A condition on a zero that BNG2.pl counts as true, which
+# ExprTk does not, is read as BNG2.pl reads it (issue #270).  Any other is
 # worked out from the full values of what it reads, as BNG2.pl does, and not
 # from the eight digits of them in the XML (issue #267).
 add_executable(param_disagreement_test cpp/param_disagreement_test.cpp)

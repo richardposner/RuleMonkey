@@ -495,25 +495,24 @@ the seeded population.
 ### `set_param` says a parameter "cannot be worked out"
 
 ```
-parameter 'p' (if(x,c,7)) depends on an overridden parameter and cannot be worked out: at the loaded parameters its expression gives 7 in RuleMonkey, and the XML has value="5" (override it as well to say what it is)
+parameter 'p' (c+2) depends on an overridden parameter and cannot be worked out: at the loaded parameters its expression gives 7 in RuleMonkey, and the XML has value="5" (override it as well to say what it is)
 ```
 
 The XML gives `p` a number that its own expression does not, so RuleMonkey
 cannot tell what `p` becomes.  The usual causes:
 
-- A zero written `0.0` used as a condition.  Write it `0`.
-- `x && y` used as a number, in XML from BNG2 2.9.5 or earlier.  Write
-  `if(x,y,0)` if you mean the value of `y`, or regenerate with 2.9.6 or later.
+- A `value=` or `expr=` edited by hand, with the `value=` of the parameter or
+  of what derives from it left as it was.  Regenerate the XML, or load the
+  original and use `set_param`.
 - An `==` that hangs on the last digit of a double, such as `x/6*6 == x`.
   Compare against a range instead.
-- A `value=` edited by hand, with the `value=` of what derives from it left
-  as it was.  Regenerate the XML, or load the original and use `set_param`.
 
 Or pass the value you want for it in the same call:
 `set_params({{"c", 4}, {"p", 4}})`.
 
 Up to 3.15.1 some parameters were refused that RuleMonkey can work out, such
-as `1-3*third` with `third 1/3` (issue #267).
+as `1-3*third` with `third 1/3` (issue #267) and `if(x,c,7)` with `x 0.0`
+(issue #270).
 
 ### "the exponent of the number '1D3' is not marked by e or E"
 

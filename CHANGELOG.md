@@ -36,6 +36,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or beyond. With no override, nothing changes. An override is still refused
   where BNG2 and RuleMonkey read the expression differently (issue #258).
 
+- **Conditions on a zero written `0.0` are now read as BNG2.pl reads them
+  (issue #270).** BNG2 counts such a zero as true, so with `x 0.0` it writes
+  5 for `p if(x,c,7)` at `c` = 5. RuleMonkey's evaluator gave 7. It knew `p`
+  only as the eight digits in the XML, and an override that magnified their
+  rounding was wrong, with no error or warning: for `p if(x,c/3,7)`,
+  `1+(p-c/3)*big` became 34.3 at `big` = 1e9, for 1. A function with such a
+  term was wrong without an override. Now both are right, also where the zero
+  comes through another parameter, and overrides that 3.15.1 refused, such as
+  one of `c`, are taken. So are those that reach `x && y` as BNG2 2.9.4 and
+  2.9.5 write it. We checked 1,478 random overrides of models full of such
+  conditions against BNG2.pl 2.9.5, 2.9.6 and 2.9.7: all are taken and right,
+  where 1,085 were refused and 28 wrong.
+
 - **A number written `1D3` in a function or an energy pattern is now
   refused.** BNG2.pl takes D, F and G for exponent markers and copies such a
   number into the XML. RuleMonkey's evaluator read `1D3` as 1 times `D3`, so
