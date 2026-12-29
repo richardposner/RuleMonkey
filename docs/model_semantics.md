@@ -713,7 +713,8 @@ The runtime severity model is two-level:
   molecule as a copy of the species as BioNetGen identifies species: it
   carries no bond, not even one between two of its own components, and
   components that share a name hold the seed's states in any order, so
-  `C(s~1,s~0)` counts toward `$C(s~0,s~1)` (issue #191).
+  `C(s~1,s~0)` counts toward `$C(s~0,s~1)` (issue #191). It costs an event
+  no more for a species of 100,000 copies than for one of ten (issue #217).
 - `add_molecules(type_name, count)` for live perturbation between
   segments of a stateful session. If the change makes a rate negative, NaN
   or infinite, the call throws and the session ends, as for the

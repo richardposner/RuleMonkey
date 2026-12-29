@@ -1,0 +1,30 @@
+# Fixture for fixed_species_cost_test: a Fixed species in a bath of L0 copies.
+# The rates over L are divided by L0, so the events of a run do not depend on
+# L0 but for chance, and neither should their cost.  L is untouched by the
+# first rule, context in the second, and bound and released by the third, where
+# the clamp adds a copy and then deletes one.
+begin model
+begin parameters
+  L0   1000
+  kon  1/L0
+  kcat 1/L0
+end parameters
+begin molecule types
+  L(r)
+  E(x~0~1,s)
+end molecule types
+begin seed species
+  $L(r)     L0
+  E(x~0,s)  500
+end seed species
+begin observables
+  Molecules Lfree L(r)
+  Molecules LE    L(r!1).E(s!1)
+  Molecules Eon   E(x~1)
+end observables
+begin reaction rules
+  E(x~0) <-> E(x~1)               1, 1
+  L(r) + E(x~1) -> L(r) + E(x~0)  kcat
+  L(r) + E(s) <-> L(r!1).E(s!1)   kon, 1
+end reaction rules
+end model

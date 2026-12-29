@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance
+
+- **A Fixed (`$`) species no longer slows every event in proportion to its
+  count (issue #217).** The clamp scanned every molecule of the species' type
+  after each event. It now keeps a list of the copies. With `$S(r) 100000`, a
+  run of 10,000 events took 8 to 11 s and now takes 0.15 to 0.23 s, close to
+  the same model without the `$`, whether no rule touches S, S is context, or
+  S binds and unbinds. Where the clamp deletes a copy (one S released from a
+  complex, say) it can draw another of the identical copies than before, so a
+  seed can give another trajectory of the same process. At one seed, the
+  output of all 332 test models is unchanged.
+
 ### Fixed
 
 - **Functions and energy patterns now read the full values of the parameters,

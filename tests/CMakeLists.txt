@@ -1125,6 +1125,22 @@ add_test(
             ${_rulemonkey_test_dir}/cpp/fixed_species_inferred_types_model.xml
 )
 
+# The clamp counted a Fixed species by scanning its molecule type after every
+# event, so $L(r) at 100,000 made a run some 50 times slower (issue #217).
+# Requires the same run to cost the same at 1,000 and 100,000 copies, and the
+# count to hold after every change a session can make to the pool.  Builds with
+# the self-check of the clamp's list scan the pool again, so they skip the
+# timing.
+add_executable(fixed_species_cost_test cpp/fixed_species_cost_test.cpp)
+target_link_libraries(fixed_species_cost_test PRIVATE rulemonkey)
+
+set(_fixed_species_cost_args ${_rulemonkey_test_dir}/cpp/fixed_species_cost_model.xml
+                             ${CMAKE_CURRENT_BINARY_DIR}/fixed_species_cost_scratch.state)
+if(RULEMONKEY_ENABLE_ASAN OR RULEMONKEY_ENABLE_TSAN OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+    list(APPEND _fixed_species_cost_args --no-timing)
+endif()
+add_test(NAME fixed_species_cost_test COMMAND fixed_species_cost_test ${_fixed_species_cost_args})
+
 # An event that deletes a molecule of one type and gives its slot to one of
 # another left the rules over the deleted type counting it, since the event's
 # update picked its rules by the type of the molecule now in the slot.  The

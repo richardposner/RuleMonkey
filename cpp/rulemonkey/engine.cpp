@@ -3908,6 +3908,46 @@ struct Engine::Impl {
   // (molecule, component), or component -1 for a new molecule.
   std::vector<std::pair<int, int>> event_wide_changes;
 
+  // The live copies of each Fixed species (issue #217), so that the clamp
+  // costs an event what the event touched and not the species' population.
+  // `mids` holds one Fixed species' copies in no particular order.  `owner`
+  // and `pos`, by molecule id, say which list a molecule is in (-1: none) and
+  // where, so that one leaves by swap-with-back.  A molecule is in one list at
+  // most: the loader refuses two Fixed species of one molecule type.
+  //
+  // `current` is false until the first event of a session, and after any
+  // change of the pool from outside the event loop.  The next event then
+  // builds the lists from the pool.
+  struct FixedCopies {
+    bool current = false;
+    std::vector<std::vector<int>> mids; // by Fixed species
+    std::vector<int> of_type;           // molecule type -> Fixed species, or -1
+    std::vector<int> owner;
+    std::vector<int> pos;
+
+    void add(int fi, int mid) {
+      if (mid >= static_cast<int>(owner.size())) {
+        std::size_t const n = std::max<std::size_t>(mid + 1, 2 * owner.size());
+        owner.resize(n, -1);
+        pos.resize(n, -1);
+      }
+      owner[mid] = fi;
+      pos[mid] = static_cast<int>(mids[fi].size());
+      mids[fi].push_back(mid);
+    }
+    int owner_of(int mid) const { return mid < static_cast<int>(owner.size()) ? owner[mid] : -1; }
+    void remove(int mid) {
+      auto& list = mids[owner[mid]];
+      int const moved = list.back();
+      list[pos[mid]] = moved;
+      pos[moved] = pos[mid];
+      list.pop_back();
+      owner[mid] = -1;
+      pos[mid] = -1;
+    }
+  };
+  FixedCopies fixed_copies_;
+
   // Event trace (issue #177); inert unless kEventTrace and RM_EVENT_TRACE.
   detail::EventTrace event_trace_;
   std::vector<uint32_t> event_trace_rule_flags_;
@@ -4528,6 +4568,7 @@ struct Engine::Impl {
   // engine must not run again (issue #256).  An edit checks its arguments
   // before it gets here: one refused for them has changed nothing.
   template <typename F> void edit_pool(F edit) {
+    fixed_copies_.current = false;
     try {
       edit();
     } catch (...) {
@@ -4898,6 +4939,7 @@ struct Engine::Impl {
 
   void read_state(std::istream& is) {
     read_state_contents(is);
+    fixed_copies_.current = false;
     rebuild_after_load();
   }
 
@@ -5087,6 +5129,7 @@ struct Engine::Impl {
   }
 
   void init_species() {
+    fixed_copies_.current = false;
     std::vector<SeedTemplate> templates;
     templates.reserve(model.initial_species.size());
     // Seed totals, for the pool's capacity hint.  `long long` because
@@ -13263,6 +13306,70 @@ struct Engine::Impl {
     return true;
   }
 
+  // Bring the lists of Fixed species' copies up to date with an event that
+  // touched `affected`: every molecule it changed, added or deleted is there.
+  void update_fixed_copies(const std::unordered_set<int>& affected) {
+    auto& fc = fixed_copies_;
+    std::vector<int> held; // scratch: the states one set of equivalent components holds
+    if (!fc.current) {
+      fc.mids.assign(model.fixed_species.size(), {});
+      fc.of_type.assign(model.molecule_types.size(), -1);
+      fc.owner.assign(pool.molecule_count(), -1);
+      fc.pos.assign(pool.molecule_count(), -1);
+      for (int fi = 0; fi < static_cast<int>(model.fixed_species.size()); ++fi) {
+        const auto& fs = model.fixed_species[fi];
+        fc.of_type[fs.mol_type_idx] = fi;
+        for (int const mid : pool.molecules_of_type(fs.mol_type_idx)) {
+          if (pool.molecule(mid).active && is_fixed_species_copy(pool.molecule(mid), fs, held))
+            fc.add(fi, mid);
+        }
+      }
+      fc.current = true;
+      return;
+    }
+    for (int const mid : affected) {
+      if (mid < 0 || mid >= pool.molecule_count())
+        continue;
+      // The slot of a deleted molecule may hold a new one, of any type.
+      const auto& mol = pool.molecule(mid);
+      int fi = mol.active ? fc.of_type[mol.type_index] : -1;
+      if (fi >= 0 && !is_fixed_species_copy(mol, model.fixed_species[fi], held))
+        fi = -1;
+      int const listed = fc.owner_of(mid);
+      if (listed == fi)
+        continue;
+      if (listed >= 0)
+        fc.remove(mid);
+      if (fi >= 0)
+        fc.add(fi, mid);
+    }
+  }
+
+  // The lists of Fixed species' copies against the pool: what they hold is
+  // what a scan of the species' molecule type finds.
+  void audit_fixed_copies() const {
+    std::vector<int> held;
+    for (int fi = 0; fi < static_cast<int>(model.fixed_species.size()); ++fi) {
+      const auto& fs = model.fixed_species[fi];
+      std::size_t found = 0;
+      bool listed = true;
+      for (int const mid : pool.molecules_of_type(fs.mol_type_idx)) {
+        if (!pool.molecule(mid).active || !is_fixed_species_copy(pool.molecule(mid), fs, held))
+          continue;
+        ++found;
+        listed = listed && fixed_copies_.owner_of(mid) == fi &&
+                 fixed_copies_.mids[fi][fixed_copies_.pos[mid]] == mid;
+      }
+      if (!listed || found != fixed_copies_.mids[fi].size()) {
+        std::fprintf(stderr,
+                     "[fixed_copies_selfcheck] Fixed species %d: the pool holds %zu copies, "
+                     "the list %zu%s\n",
+                     fi, found, fixed_copies_.mids[fi].size(), listed ? "" : ", not the same ones");
+        std::abort();
+      }
+    }
+  }
+
   // Restore each declared Fixed species' population to its target count
   // by synthesizing or deleting singleton-complex molecules of the
   // matching type+state.  Called after every fire_rule() and before
@@ -13315,21 +13422,14 @@ struct Engine::Impl {
       event_mol_change_mask[mid] = ~uint64_t{0};
     };
 
-    std::vector<int> held; // scratch: the states one set of equivalent components holds
-    for (const auto& fs : model.fixed_species) {
-      std::vector<int> matching;
-      for (int const mid : pool.molecules_of_type(fs.mol_type_idx)) {
-        if (mid < 0 || mid >= pool.molecule_count())
-          continue;
-        const auto& mol = pool.molecule(mid);
-        if (!mol.active)
-          continue;
-        if (!is_fixed_species_copy(mol, fs, held))
-          continue;
-        matching.push_back(mid);
-      }
+    update_fixed_copies(affected);
+    if constexpr (kPoolIndexSelfCheck)
+      audit_fixed_copies();
 
-      int const delta = fs.target_count - static_cast<int>(matching.size());
+    for (int fi = 0; fi < static_cast<int>(model.fixed_species.size()); ++fi) {
+      const auto& fs = model.fixed_species[fi];
+      auto& copies = fixed_copies_.mids[fi];
+      int const delta = fs.target_count - static_cast<int>(copies.size());
       if (delta > 0) {
         for (int k = 0; k < delta; ++k) {
           int const new_mid = pool.add_molecule(fs.mol_type_idx);
@@ -13344,26 +13444,17 @@ struct Engine::Impl {
           mark_mol_all_bits(new_mid);
           event_wide_changes.emplace_back(new_mid, -1);
           affected.insert(new_mid);
+          fixed_copies_.add(fi, new_mid);
         }
       } else if (delta < 0) {
-        // Delete uniform-random members of `matching` (was: tail-delete by
-        // index).  The previous tail-delete was harmless because Fixed
-        // species are scoped to singletons so all matches are interchangeable
-        // (they participate in no other rule's reactant pattern), but the
-        // intent of "remove excess copies" is "uniformly at random" — pin
-        // that down explicitly so a future Fixed-species extension that
-        // distinguishes among the matches doesn't silently pick the
-        // last-added molecule.  Partial Fisher–Yates: shuffle the first
-        // `n_delete` entries to the front, then delete those.
-        int const n_delete = std::min(-delta, static_cast<int>(matching.size()));
-        for (int k = 0; k < n_delete; ++k) {
-          std::uniform_int_distribution<int> dist(k, static_cast<int>(matching.size()) - 1);
-          int const j = dist(rng);
-          if (j != k)
-            std::swap(matching[k], matching[j]);
-        }
-        for (int k = 0; k < n_delete; ++k) {
-          int const mid = matching[k];
+        // Delete copies drawn uniformly at random.  Copies of one species are
+        // interchangeable, so which of them go makes no difference to the
+        // process; drawing them keeps it so should a later extension of Fixed
+        // species tell copies apart.
+        for (int k = 0; k < -delta; ++k) {
+          std::uniform_int_distribution<int> dist(0, static_cast<int>(copies.size()) - 1);
+          int const mid = copies[dist(rng)];
+          fixed_copies_.remove(mid);
           pool.delete_molecule(mid);
           affected.insert(mid);
           deleted.push_back({mid, fs.mol_type_idx});
