@@ -156,6 +156,16 @@ inline constexpr bool kFastMatchInvariant = false;
 // that it could have compiled.
 inline constexpr bool kSingleMatchInvariant = false;
 
+// count_multi_molecule_embeddings vs the matcher it replaced,
+// count_multi_molecule_embeddings_reference (issue #131).  On wherever the
+// recount audit is: the audit recounts an observable with the matcher itself,
+// so it cannot see a count the matcher gets wrong.
+#ifdef RULEMONKEY_RECOUNT_AUDIT
+inline constexpr bool kMultiMatchInvariant = true;
+#else
+inline constexpr bool kMultiMatchInvariant = false;
+#endif
+
 // Cycle-bond-counter product-molecularity short-circuit vs BFS.
 inline constexpr bool kProductMolInvariant = false;
 
