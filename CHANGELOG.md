@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every ExprTk symbol linked into them, and the macOS loader looked each one
   up by name before the program ran. They now export none. Linux builds and
   programs that embed the library are not affected.
+- **The phase timers run only when they are printed.** The engine read the
+  clock five times an event for the report `RM_PRINT_TIMING=1` prints, whether
+  or not it was asked for. That was 5 to 7% of a run with cheap events.
 
 ### Fixed
 

@@ -3949,7 +3949,8 @@ struct Engine::Impl {
   // cost while the loader read that tag as the clock.
   std::vector<uint64_t> rule_local_rate_evals;
 
-  // SSA loop timing instrumentation (cumulative seconds).
+  // SSA loop timing instrumentation (cumulative seconds).  All but
+  // timing_wall stay 0 unless a report will print them (see run_ssa).
   //   timing_sample : select_reactants (pick a rule's reactants)
   //   timing_select : currently unused
   //   timing_fire   : fire_rule body + pre-fire constraint checks on
@@ -14061,11 +14062,27 @@ struct Engine::Impl {
     // change mid-run.
     const double t_eps = 1e-12 * std::fabs(t_end_el);
 
+    // RM_PRINT_TIMING asks for the timing report at the end of the call.
+    // getenv is read once via a function-local static; no concurrent
+    // access surface even under multi-threaded callers.
+    static const bool print_timing = []() {
+      const char* v = std::getenv("RM_PRINT_TIMING"); // NOLINT(concurrency-mt-unsafe)
+      return v != nullptr && v[0] != '\0' && v[0] != '0';
+    }();
+    // The phase timers read the clock five times an event, 5 to 7% of a run
+    // whose events are cheap, so they run only when something prints them:
+    // that report, or the dev-profile ones.  Otherwise every phase reads 0.
+    const bool time_phases = print_timing || kDevProfilesEnabled;
+    auto phase_now = [time_phases]() {
+      return time_phases ? std::chrono::steady_clock::now()
+                         : std::chrono::steady_clock::time_point{};
+    };
+
     auto wall_t0 = std::chrono::steady_clock::now();
 
     // Record initial state if needed
     auto record_at = [&](double t) {
-      auto rec_t0 = std::chrono::steady_clock::now();
+      auto rec_t0 = phase_now();
       if constexpr (kRecordAtProfile) {
         rap_profile_.calls++;
         rap_profile_.inside_record_at = true;
@@ -14084,8 +14101,7 @@ struct Engine::Impl {
         record_time_point(t, obs_values);
       }
       record_function_point(t);
-      timing_record +=
-          std::chrono::duration<double>(std::chrono::steady_clock::now() - rec_t0).count();
+      timing_record += std::chrono::duration<double>(phase_now() - rec_t0).count();
     };
 
     // Record samples up to current time
@@ -14250,9 +14266,9 @@ struct Engine::Impl {
       }
 
       // Select reactants and fire
-      auto t0 = std::chrono::steady_clock::now();
+      auto t0 = phase_now();
       auto match = select_reactants(selected);
-      auto t1 = std::chrono::steady_clock::now();
+      auto t1 = phase_now();
       if (match.mol_ids.empty() && model.rules[selected].molecularity > 0) {
         timing_sample += std::chrono::duration<double>(t1 - t0).count();
         ++null_event_count;
@@ -14508,7 +14524,7 @@ struct Engine::Impl {
       }
 
       ++rule_fire_counts[selected];
-      auto t2 = std::chrono::steady_clock::now();
+      auto t2 = phase_now();
 
       // Update rate-dependent observables BEFORE recomputing propensities,
       // so dynamic rate laws see the post-event observable values.
@@ -14529,11 +14545,11 @@ struct Engine::Impl {
         flush_species_incr_observables(/*rate_dep_only=*/true);
       if (!rate_dep_obs_indices.empty())
         compute_rate_dependent_observables();
-      auto t3 = std::chrono::steady_clock::now();
+      auto t3 = phase_now();
 
       // Incremental update (recomputes propensities using fresh observables)
       incremental_update(affected, fire_result.deleted);
-      auto t4 = std::chrono::steady_clock::now();
+      auto t4 = phase_now();
       if constexpr (kDeletedRowSelfCheck)
         audit_deleted_rows(fire_result.deleted, selected);
 
@@ -14587,14 +14603,7 @@ struct Engine::Impl {
     // do this themselves.  RM_PRINT_TABLES is the second, separate gate,
     // below: it costs wall time and this one is read by the wall-time
     // harnesses.
-    // getenv is read once via a function-local static; no concurrent
-    // access surface even under multi-threaded callers.
-    static const bool kPrintTiming = []() {
-      const char* v = std::getenv("RM_PRINT_TIMING"); // NOLINT(concurrency-mt-unsafe)
-      return v != nullptr && v[0] != '\0' && v[0] != '0';
-    }();
-
-    if (kPrintTiming) {
+    if (print_timing) {
       // `total` sums the five per-phase buckets; `wall` is the true wall
       // clock for the SSA loop; `unaccounted` fills the gap (outer-loop
       // overhead + anything not covered by a phase timer).
