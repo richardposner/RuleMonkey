@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   event touched from one step to the next, no longer allocate memory each time.
   Over the 17 models we time, a run takes less CPU time by a factor of 1.1
   (`tlbr`) to 4.3 (`r10`), with a median of 1.5. Results do not change.
+- **`rm_driver` and `rm_scan` start 0.2 s sooner on macOS.** They exported
+  every ExprTk symbol linked into them, and the macOS loader looked each one
+  up by name before the program ran. They now export none. Linux builds and
+  programs that embed the library are not affected.
+- **The phase timers run only when they are printed.** The engine read the
+  clock five times an event for the report `RM_PRINT_TIMING=1` prints, whether
+  or not it was asked for. That was 5 to 7% of a run with cheap events.
 
 ### Fixed
 

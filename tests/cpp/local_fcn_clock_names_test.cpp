@@ -191,7 +191,7 @@ int main(int argc, char* argv[]) {
   const std::string err_path = argv[8];
 
   // Before the first run: the engine latches the gate into a function-local
-  // static the first time a run finishes.  MSVC has no `setenv`, and the
+  // static the first time a run starts.  MSVC has no `setenv`, and the
   // Windows CI leg builds and runs this suite.
 #ifdef _MSC_VER
   _putenv_s("RM_PRINT_TIMING", "1");
