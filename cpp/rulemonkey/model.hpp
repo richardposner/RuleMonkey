@@ -380,6 +380,10 @@ struct RateLaw {
   // next event, where holding it at its value at the last event would be
   // exact only for a rate that does not move between events.
   bool rate_tracks_time = false;
+  // Set when all it does with the clock is move along a line: `k*time()`, or
+  // `k*(time() - t0)*Obs(x)` (issue #222).  Two values of such a rate say what
+  // it is between them, so the engine integrates it in steps of any length.
+  bool rate_affine_in_time = false;
 
   // Largest N for which this rate law's function chain reads the
   // `reactant_N()` placeholder described on GlobalFunction, and 0 when it
@@ -1036,6 +1040,10 @@ struct Model {
   // parameters that declare no `expr` (hand-authored XML), and those keep
   // the `parameter_value_attrs` behaviour.
   std::unordered_map<std::string, std::string> parameter_expr_attrs;
+
+  // Whether the XML says it is from BNG2 2.9.4 or 2.9.5, where `a && b` in a
+  // parameter is the value of b, and not 1 (issue #270).
+  bool and_gives_last = false;
 
   std::vector<std::string> observable_names_ordered;
 

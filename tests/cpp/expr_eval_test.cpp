@@ -535,6 +535,115 @@ void test_respell_negative_bases() {
   check(refused, "respell_negative_bases refuses \"1D3*(-2^k)\"");
 }
 
+// bng2_readings and may_be_true_zero: what BNG2.pl makes of a condition, as
+// 2.9.7 and 2.9.5 have it where x and x2 may hold a zero such as `0.0`.
+void test_bng2_readings() {
+  using rulemonkey::expr::bng2_readings;
+  using rulemonkey::expr::may_be_true_zero;
+  std::unordered_map<std::string, std::string> const carriers{{"x", "X"}, {"x2", "X2"}};
+  struct Case {
+    const char* text;
+    // Each value, and after a `|` its truth, if it has one of its own.
+    std::vector<std::string> want;
+  };
+  std::vector<Case> const cases = {
+      // Nothing in it that BNG2 reads otherwise.
+      {"if(n,c,7)", {"if(n,c,7)"}},
+      {"if(0,c,7)", {"if(0,c,7)"}},
+      {"x+c*x2", {"x+c*x2"}},
+      {"if(x*1,c,7)", {"if(x*1,c,7)"}},
+      {"if(-x,c,7)", {"if(-x,c,7)"}},
+      {"if((x==0),c,7)", {"if((x==0),c,7)"}},
+      // A condition on such a zero.
+      {"if(x,c,7)", {"if(X,c,7)", "if(x,c,7)"}},
+      {"if((x2),c,7)", {"if((X2),c,7)", "if((x2),c,7)"}},
+      {"if(+x,c,7)", {"if(+X,c,7)", "if(+x,c,7)"}},
+      {"if(0.0,c,7)", {"if(1,c,7)", "if(0.0,c,7)"}},
+      {"if(0e0,c,7)", {"if(1,c,7)", "if(0e0,c,7)"}},
+      {"if(0.05,c,7)", {"if(0.05,c,7)"}},
+      {"if(if(c,x,1),2,3)", {"if(if(c,X,1),2,3)", "if(if(c,x,1),2,3)"}},
+      {"!x", {"if(X,0,1)", "if(x,0,1)"}},
+      // One that is the value, or may be.
+      {"x", {"x|X"}},
+      {"(0.0)", {"(0.0)|(1)"}},
+      {"if(n,x,c)", {"if(n,x,c)|if(n,X,c)"}},
+      {"if(x,c,0.0)", {"if(X,c,0.0)|if(X,c,1)", "if(x,c,0.0)"}},
+      // Of two that tie, `min` gives the first and `max` the last.
+      {"min(x,c)", {"min(x,c)|if((c)<min(x),c,X)"}},
+      {"max(c,x,0)", {"max(c,x,0)|if((0)>=max(c,x),0,if((x)>=max(c),X,c))"}},
+      {"max(n,c)", {"max(n,c)"}},
+      {"if(min(x,c),c,7)", {"if(if((c)<min(x),c,X),c,7)", "if(min(x,c),c,7)"}},
+      // `&&` and `||`, which BNG2 writes `(a!=0) and (b!=0)`.
+      {"(x!=0) or (n!=0)", {"(X!=0) or (n!=0)", "(x!=0) or (n!=0)"}},
+      {"(n!=0) and (c!=0)", {"(n!=0) and (c!=0)", "if((n!=0) and (c!=0),c,0)"}},
+      {"(c!=0) and (x!=0)",
+       {"(c!=0) and (X!=0)", "if((c!=0) and (X!=0),x,0)|(c!=0) and (X!=0)", "(c!=0) and (x!=0)"}},
+      // Written by the modeller, `x!=0` compares.
+      {"((x!=0)!=0) and (c!=0)", {"((x!=0)!=0) and (c!=0)", "if(((x!=0)!=0) and (c!=0),c,0)"}},
+      {"if((x!=0),c,7)", {"if((x!=0),c,7)"}},
+      // The value of an inner `&&` is what the outer one tests, and gives.
+      {"2*((c!=0) and (((n!=0) and (d!=0))!=0))",
+       {"2*((c!=0) and (((n!=0) and (d!=0))!=0))",
+        "2*(if((c!=0) and (((n!=0) and (d!=0))!=0),(if((n!=0) and (d!=0),d,0)),0))"}},
+      // Not BNG2's grammar: left to ExprTk.
+      {"if(x,2k,7)", {"if(x,2k,7)"}},
+  };
+  auto const texts = [&](const char* text, bool and_gives_last) {
+    std::vector<std::string> out;
+    for (const auto& reading : bng2_readings(text, carriers, and_gives_last))
+      out.push_back(reading.value + (reading.truth.empty() ? "" : "|" + reading.truth));
+    return out;
+  };
+  for (const auto& c : cases) {
+    auto const got = texts(c.text, false);
+    std::string all;
+    for (const auto& reading : got)
+      all += " \"" + reading + "\"";
+    check(got == c.want, std::string("bng2_readings(\"") + c.text + "\") gives" + all);
+  }
+
+  // For XML that names 2.9.4 or 2.9.5, their `&&` comes first.
+  check(texts("(n!=0) and (c!=0)", true) ==
+            std::vector<std::string>{"if((n!=0) and (c!=0),c,0)", "(n!=0) and (c!=0)"},
+        "bng2_readings with and_gives_last");
+
+  for (const char* text : {"0.0", "0.", ".0", "00", "0e0", "0E5", "(0.0)", "+0.0", "x", "(x2)",
+                           "if(c,x,1)", "min(c,x)", "(c!=0) and (x!=0)"})
+    check(may_be_true_zero(text, carriers), std::string(text) + " may be a zero that is true");
+  for (const char* text : {"0", "(0)", "n", "-0.0", "0.0*1", "x+x2", "0.05", "1e0", "if(x,c,1)",
+                           "abs(x)", "(c!=0) or (x!=0)", "2k"})
+    check(!may_be_true_zero(text, carriers), std::string(text) + " is no zero that is true");
+}
+
+// clock_shape: how a function's text moves with the clock.
+void test_clock_shape() {
+  using rulemonkey::expr::clock_shape;
+  using rulemonkey::expr::ClockShape;
+  auto const shape_of = [](const std::string& name) {
+    if (name == "now" || name == "t")
+      return ClockShape::Affine;
+    return name == "wave" ? ClockShape::Other : ClockShape::Constant;
+  };
+  for (const char* text : {"2", "k*Obs", "if(Obs>5,k,0)", "exp(-k)/Obs()", "min(a,b)^2", "wave2",
+                           "time2", "(a>1) and (b<2)", "-k", " ( 1.5e-3 ) "})
+    check(clock_shape(text, shape_of) == ClockShape::Constant,
+          std::string("clock_shape: ") + text + " is constant");
+  for (const char* text :
+       {"time()", "time( )", "t", "now", "now()", "k*time()", "time()*k*Obs", "2 + 3*time()/k",
+        "-(time()-t0)", "((kl*time())*Au)/2", "if(b>0,b*(t1-time()),0)", "if((Obs==2),t,k)",
+        "time()-time()", "+time()", "k*(time()+exp(k))"})
+    check(clock_shape(text, shape_of) == ClockShape::Affine,
+          std::string("clock_shape: ") + text + " is a line");
+  for (const char* text :
+       {"time()*time()", "time()^2", "2^time()", "k/time()", "exp(-time())", "wave", "k*wave()",
+        "if(time()>1,k,0)", "(time()>1)*k", "(time()>1) and (time()<2)", "min(time(),k)",
+        "abs(time())", "time()*now", "sin(k*t)", "k*(1+time())*now",
+        // Not read, so not vouched for.
+        "2time()", "2(time())", "k*", "(time()", "time()%2", "", "!k", "a b", "f(time(),"})
+    check(clock_shape(text, shape_of) == ClockShape::Other,
+          std::string("clock_shape: ") + text + " is neither");
+}
+
 // refuse_bng2_numbers: a number whose exponent only BNG2 reads, and nothing
 // that merely looks like one.
 void test_refuse_bng2_numbers() {
@@ -600,6 +709,8 @@ int main() {
     test_rate_law_scanners();
     test_respell_bng2_operators();
     test_respell_negative_bases();
+    test_bng2_readings();
+    test_clock_shape();
     test_refuse_bng2_numbers();
     test_scale_each_operand();
   } catch (const std::exception& e) {

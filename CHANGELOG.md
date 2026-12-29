@@ -7,7 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`set_max_clock_step(dt)`** sets the longest step in which a rate that reads
+  `time()` is integrated between events (issue #222). The default stays a
+  thousandth of each `run`, `simulate` or `step_to` call. A shorter step finds
+  narrower pulses, and a longer one makes many short calls cheaper: 1,000
+  calls of 0.01 with a rate of `0.01*exp(-0.1*time())` take 0.34 s by default
+  and 2.4 ms with a step of 0.01.
+
 ### Fixed
+
+- **A jump to a very large rate no longer hangs the run.** With a rate such as
+  `if(time()>5.3, 1e12, 0)`, the step across the jump could not be accepted at
+  about half of all jump times, and was tried again for ever. No wrong result
+  came of it: the run did not return.
+
+- **A falling rate is no longer refused for what it would be after its last
+  reactant is gone.** `k*(t0 - time())*Atot` is negative after `t0` only while
+  there is an A. If the last one went less than a thousandth of the run before
+  `t0`, the run could still be refused, for a time it looked ahead to. A rate
+  that is negative at a time the run reaches is refused as before.
+
+- **Two copies of a very symmetric complex can no longer be counted as two
+  species.** The label search stopped after 200,000 orders and kept the best so
+  far, which could depend on how the complex was built. It took a complex with
+  that many equal orders around a core whose molecules all have the same
+  neighbors without being equivalent, such as 8 A in a cage of three bonds each
+  with 3 ligands on every A. Such a complex now takes a few orders (issue #219).
 
 - **Functions and energy patterns now read the full values of the parameters,
   as BNG2.pl's simulators do (issue #269).** BNG2 writes `third 1/3` into the
@@ -36,6 +63,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or beyond. With no override, nothing changes. An override is still refused
   where BNG2 and RuleMonkey read the expression differently (issue #258).
 
+- **Conditions on a zero written `0.0` are now read as BNG2.pl reads them
+  (issue #270).** BNG2 counts such a zero as true, so with `x 0.0` it writes
+  5 for `p if(x,c,7)` at `c` = 5. RuleMonkey's evaluator gave 7. It knew `p`
+  only as the eight digits in the XML, and an override that magnified their
+  rounding was wrong, with no error or warning: for `p if(x,c/3,7)`,
+  `1+(p-c/3)*big` became 34.3 at `big` = 1e9, for 1. A function with such a
+  term was wrong without an override. Now both are right, also where the zero
+  comes through another parameter, and overrides that 3.15.1 refused, such as
+  one of `c`, are taken. So are those that reach `x && y` as BNG2 2.9.4 and
+  2.9.5 write it. We checked 1,478 random overrides of models full of such
+  conditions against BNG2.pl 2.9.5, 2.9.6 and 2.9.7: all are taken and right,
+  where 1,085 were refused and 28 wrong.
+
 - **A number written `1D3` in a function or an energy pattern is now
   refused.** BNG2.pl takes D, F and G for exponent markers and copies such a
   number into the XML. RuleMonkey's evaluator read `1D3` as 1 times `D3`, so
@@ -44,6 +84,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the number and the function. The same goes for a parameter's `value=` and
   for `evaluate_expression`. Write `1E3`. No model in the repository uses such
   a number.
+
+### Performance
+
+- **A Fixed (`$`) species no longer slows every event in proportion to its
+  count (issue #217).** The clamp scanned every molecule of the species' type
+  after each event. It now keeps a list of the copies. With `$S(r) 100000`, a
+  run of 10,000 events took 8 to 11 s and now takes 0.15 to 0.23 s, close to
+  the same model without the `$`, whether no rule touches S, S is context, or
+  S binds and unbinds. Where the clamp deletes a copy (one S released from a
+  complex, say) it can draw another of the identical copies than before, so a
+  seed can give another trajectory of the same process. At one seed, the
+  output of all 332 test models is unchanged.
+
+- **Short calls no longer cost a thousand integration steps where the rates
+  that read `time()` move along a line (issue #222).** `k*time()` and
+  `k*time()*Obs(x)` are such rates. A `simulate` of 0.01 went from 237 to
+  2.4 microseconds for the one, and one of 0.1 from 26 ms to 38 microseconds
+  for the other, at 100 molecules. Other rates keep the limit on the step, for
+  the pulses it finds, unless `set_max_clock_step` sets another.
+
+- **Species output no longer slows down with the symmetry of a complex (issue
+  #219).** The search for a complex's canonical label tried every order of a
+  molecule's equal arms, k! of them for k arms. It now passes over the orders
+  that a symmetry of the complex makes equal. Writing 100 copies of a molecule
+  with 8 equal ligands went from 15 s to 0.08 s. The labels are the same.
 
 ### Changed
 

@@ -1,0 +1,38 @@
+# Fixture for clock_step_test: a pulse of width w at tp, a ramp beside it, and
+# a rate that jumps to kj at tj, or falls from kf*tf and is negative from tf on.
+begin model
+begin parameters
+  a    0
+  p    50000
+  tp   6
+  w    0.002
+  kj   0
+  tj   5
+  kf   0
+  tf   0
+end parameters
+begin molecule types
+  B()
+  C()
+  J()
+end molecule types
+begin seed species
+  C() 0
+  J() 20
+end seed species
+begin observables
+  Molecules Btot B()
+  Molecules Ctot C()
+  Molecules Jtot J()
+end observables
+begin functions
+  ramp()  = a*time()
+  pulse() = if(time() > tp && time() < tp + w, p, 0)
+  jump()  = if(time() > tj, kj, 0) + kf*(tf - time())*Jtot
+end functions
+begin reaction rules
+  0 -> B()  ramp()
+  0 -> C()  pulse()
+  J() -> 0  jump()  DeleteMolecules
+end reaction rules
+end model

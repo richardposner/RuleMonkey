@@ -55,8 +55,9 @@ add_test(
 )
 
 # An override that reaches a parameter whose `expr=` did not give its own
-# `value=` at load is refused (issue #258): BNG2.pl and ExprTk read it
-# differently.  It used to keep the loaded value without a word.  Any other is
+# `value=` at load is refused (issue #258).  It used to keep the loaded value
+# without a word.  A condition on a zero that BNG2.pl counts as true, which
+# ExprTk does not, is read as BNG2.pl reads it (issue #270).  Any other is
 # worked out from the full values of what it reads, as BNG2.pl does, and not
 # from the eight digits of them in the XML (issue #267).
 add_executable(param_disagreement_test cpp/param_disagreement_test.cpp)
@@ -626,7 +627,8 @@ add_test(NAME table_function_test COMMAND table_function_test)
 # property-based test that applies random graph isomorphisms (molecule
 # + interchangeable-component permutations) and asserts the canonical
 # label is invariant — the test that catches refinement / render /
-# bond-labeling bugs.  Needs PRIVATE access to cpp/rulemonkey/canonical.hpp
+# bond-labeling bugs.  Also that a complex of equal arms, or a ring, takes one
+# search leaf and not one per symmetry (issue #219).  Needs PRIVATE access to cpp/rulemonkey/canonical.hpp
 # (the labeler is engine-internal, not part of the public API).
 add_executable(canonical_test cpp/canonical_test.cpp)
 target_link_libraries(canonical_test PRIVATE rulemonkey)
@@ -833,6 +835,24 @@ add_test(
         ${_rulemonkey_test_dir}/cpp/local_time_rate_model.xml
         ${_rulemonkey_test_dir}/cpp/tfun_clock_rate_model.xml
 )
+
+# The steps in which a rate that reads time() is integrated (issue #222).  Each
+# call took a thousand, so a session cut into many calls paid that many times
+# over.  A rate that moves along a line has no such limit now, and
+# set_max_clock_step sets it for the others.  Checks the cost of 1,000 calls
+# against that of one step each, the means in one call and in many against
+# closed forms, that a rate which would be negative only after its last reactant
+# is gone is not refused, and that a pulse is found or missed as the step set
+# has it.  The jump to a rate of 1e12 used to hang, hence the timeout.
+add_executable(clock_step_test cpp/clock_step_test.cpp)
+target_link_libraries(clock_step_test PRIVATE rulemonkey)
+
+add_test(
+    NAME clock_step_test
+    COMMAND clock_step_test ${_rulemonkey_test_dir}/cpp/clock_step_affine_model.xml
+            ${_rulemonkey_test_dir}/cpp/clock_step_pulse_model.xml
+)
+set_tests_properties(clock_step_test PROPERTIES TIMEOUT 300)
 
 # The loader reads numbers the way BNG2 writes them under a decimal-comma
 # locale, set by setlocale or as the C++ global locale (issue #122), and
@@ -1123,6 +1143,22 @@ add_test(
             ${_rulemonkey_test_dir}/cpp/fixed_species_identity_model.xml
             ${_rulemonkey_test_dir}/cpp/fixed_species_inferred_types_model.xml
 )
+
+# The clamp counted a Fixed species by scanning its molecule type after every
+# event, so $L(r) at 100,000 made a run some 50 times slower (issue #217).
+# Requires the same run to cost the same at 1,000 and 100,000 copies, and the
+# count to hold after every change a session can make to the pool.  Builds with
+# the self-check of the clamp's list scan the pool again, so they skip the
+# timing.
+add_executable(fixed_species_cost_test cpp/fixed_species_cost_test.cpp)
+target_link_libraries(fixed_species_cost_test PRIVATE rulemonkey)
+
+set(_fixed_species_cost_args ${_rulemonkey_test_dir}/cpp/fixed_species_cost_model.xml
+                             ${CMAKE_CURRENT_BINARY_DIR}/fixed_species_cost_scratch.state)
+if(RULEMONKEY_ENABLE_ASAN OR RULEMONKEY_ENABLE_TSAN OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+    list(APPEND _fixed_species_cost_args --no-timing)
+endif()
+add_test(NAME fixed_species_cost_test COMMAND fixed_species_cost_test ${_fixed_species_cost_args})
 
 # An event that deletes a molecule of one type and gives its slot to one of
 # another left the rules over the deleted type counting it, since the event's

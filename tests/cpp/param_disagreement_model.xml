@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created by BioNetGen 2.9.7  -->
 <sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
-  <model id="param_disagreement_model">
+  <model id="run">
     <ListOfParameters>
       <Parameter id="x" type="Constant" value="0" expr="0.0"/>
       <Parameter id="y" type="Constant" value="0" expr="0"/>
@@ -34,7 +34,7 @@
       <Parameter id="tenth" type="Constant" value="1" expr="(10*rest)+1"/>
       <Parameter id="off" type="Constant" value="3.3333333e-6" expr="third-0.33333"/>
       <Parameter id="j" type="Constant" value="5" expr="5"/>
-      <Parameter id="v" type="Constant" value="1.6666667" expr="if(x,(j/3),7)"/>
+      <Parameter id="v" type="Constant" value="1.6666667" expr="j/3"/>
       <Parameter id="ninth" type="Constant" value="99.22903" expr="v^9"/>
       <Parameter id="vu" type="Constant" value="5" expr="v*u"/>
       <Parameter id="f" type="Constant" value="0.06" expr="0.06"/>
@@ -42,7 +42,25 @@
       <Parameter id="cube" type="Constant" value="-2.7105054e-20" expr="(f^3)-((f*f)*f2)"/>
       <Parameter id="three" type="Constant" value="-8.1315163e-20" expr="3*cube"/>
       <Parameter id="g2" type="Constant" value="5" expr="5"/>
-      <Parameter id="guard" type="Constant" value="5" expr="if((b==2),if(x,g2,7),1e30)"/>
+      <Parameter id="b2" type="Constant" value="2" expr="2"/>
+      <Parameter id="guard" type="Constant" value="5" expr="if((b2==2),g2,1e30)"/>
+      <Parameter id="k" type="Constant" value="5" expr="5"/>
+      <Parameter id="m" type="Constant" value="5" expr="k"/>
+      <Parameter id="mm" type="Constant" value="10" expr="2*m"/>
+      <Parameter id="x2" type="Constant" value="0" expr="x"/>
+      <Parameter id="one" type="Constant" value="1" expr="1"/>
+      <Parameter id="r1" type="Constant" value="1" expr="((a&gt;1)!=0) and (one!=0)"/>
+      <Parameter id="i" type="Constant" value="5" expr="5"/>
+      <Parameter id="both" type="Constant" value="5" expr="if(((x2!=0) and ((i&gt;4)!=0)),i,7)"/>
+      <Parameter id="nope" type="Constant" value="5" expr="if((!x),7,i)"/>
+      <Parameter id="p3" type="Constant" value="1.6666667" expr="if(x,(i/3),7)"/>
+      <Parameter id="over" type="Constant" value="1" expr="1+((p3-(i/3))*big)"/>
+      <Parameter id="z_if" type="Constant" value="0" expr="if((a==2),x,1)"/>
+      <Parameter id="by_if" type="Constant" value="5" expr="if(z_if,i,7)"/>
+      <Parameter id="z_min" type="Constant" value="0" expr="min(i,x)"/>
+      <Parameter id="by_min" type="Constant" value="5" expr="if(z_min,i,7)"/>
+      <Parameter id="z_c" type="Constant" value="0" expr="if((c&gt;4),x,0)"/>
+      <Parameter id="by_c" type="Constant" value="2" expr="if(z_c,2,3)"/>
       <Parameter id="_InitialConc1" type="Constant" value="30" expr="5*w"/>
       <Parameter id="_rateLaw1" type="Constant" value="0.6" expr="0.1*w"/>
     </ListOfParameters>

@@ -3678,6 +3678,7 @@ struct Engine::Impl {
   bool arrhenius_bound_warned_ = false;
   RecountAuditCadence<kRecountAudit> recount_audit_cadence_;
   int molecule_limit;
+  double max_clock_step; // 0 for a thousandth of each call
   std::mt19937_64 rng;
   bool initialized = false;
 
@@ -3750,7 +3751,8 @@ struct Engine::Impl {
   // rules' propensity over time (next_clocked_event_time).
   std::vector<int> clock_rules;
   std::vector<char> is_clock_rule;   // [rule] -> 1 if in clock_rules
-  double clock_hmax = 0.0;           // longest panel: a thousandth of the run
+  bool clock_rules_affine = true;    // every one of them moves along a line
+  double clock_hmax = 0.0;           // longest panel (see run_ssa)
   double clock_h = 0.0;              // the step the last accepted panel proposed
   std::vector<char> rule_needed_buf; // pre-allocated, reused each update
   int max_pattern_depth = 0;         // max pattern diameter across all rules
@@ -3907,6 +3909,46 @@ struct Engine::Impl {
   // The same record for molecules with more components than the mask has bits:
   // (molecule, component), or component -1 for a new molecule.
   std::vector<std::pair<int, int>> event_wide_changes;
+
+  // The live copies of each Fixed species (issue #217), so that the clamp
+  // costs an event what the event touched and not the species' population.
+  // `mids` holds one Fixed species' copies in no particular order.  `owner`
+  // and `pos`, by molecule id, say which list a molecule is in (-1: none) and
+  // where, so that one leaves by swap-with-back.  A molecule is in one list at
+  // most: the loader refuses two Fixed species of one molecule type.
+  //
+  // `current` is false until the first event of a session, and after any
+  // change of the pool from outside the event loop.  The next event then
+  // builds the lists from the pool.
+  struct FixedCopies {
+    bool current = false;
+    std::vector<std::vector<int>> mids; // by Fixed species
+    std::vector<int> of_type;           // molecule type -> Fixed species, or -1
+    std::vector<int> owner;
+    std::vector<int> pos;
+
+    void add(int fi, int mid) {
+      if (mid >= static_cast<int>(owner.size())) {
+        std::size_t const n = std::max<std::size_t>(mid + 1, 2 * owner.size());
+        owner.resize(n, -1);
+        pos.resize(n, -1);
+      }
+      owner[mid] = fi;
+      pos[mid] = static_cast<int>(mids[fi].size());
+      mids[fi].push_back(mid);
+    }
+    int owner_of(int mid) const { return mid < static_cast<int>(owner.size()) ? owner[mid] : -1; }
+    void remove(int mid) {
+      auto& list = mids[owner[mid]];
+      int const moved = list.back();
+      list[pos[mid]] = moved;
+      pos[moved] = pos[mid];
+      list.pop_back();
+      owner[mid] = -1;
+      pos[mid] = -1;
+    }
+  };
+  FixedCopies fixed_copies_;
 
   // Event trace (issue #177); inert unless kEventTrace and RM_EVENT_TRACE.
   detail::EventTrace event_trace_;
@@ -4232,8 +4274,9 @@ struct Engine::Impl {
   // from `m` — declaration order guarantees `model` is constructed
   // before `pool`, so AgentPool::model_ references the engine's own
   // copy and outlives the input reference.
-  Impl(Model m, uint64_t seed, int mol_limit)
-      : model(std::move(m)), pool(model), molecule_limit(mol_limit), rng(seed) {
+  Impl(Model m, uint64_t seed, int mol_limit, double clock_step)
+      : model(std::move(m)), pool(model), molecule_limit(mol_limit), max_clock_step(clock_step),
+        rng(seed) {
     init_eval_layout();
   }
 
@@ -4528,6 +4571,7 @@ struct Engine::Impl {
   // engine must not run again (issue #256).  An edit checks its arguments
   // before it gets here: one refused for them has changed nothing.
   template <typename F> void edit_pool(F edit) {
+    fixed_copies_.current = false;
     try {
       edit();
     } catch (...) {
@@ -4735,6 +4779,7 @@ struct Engine::Impl {
     double h = std::min(clock_h, clock_hmax);
     int floor_steps = 0;
     long tiny_panels = 0;
+    std::exception_ptr bad_rate; // the first one met past the clock
     double av[kN];
     double c[kN];
     while (t < t_lim) {
@@ -4743,6 +4788,12 @@ struct Engine::Impl {
       // never moves, and a jump in a rate is crossed by a step this long.
       double const hmin =
           64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::fabs(t));
+      // With no cap the panel could reach far past the event, whose place in
+      // it would then be rounded.  Four times the wait at the present rate is
+      // near enough, and nearly always one panel.
+      double const a_now = a_static + a0;
+      if (clock_rules_affine && a_now > 0)
+        h = std::min(h, 4.0 * (E - hazard) / a_now);
       h = std::max(h, hmin);
       // One error-controlled panel [t, s1], hh = s1 - t long.
       av[0] = a0;
@@ -4753,9 +4804,28 @@ struct Engine::Impl {
         bool const to_stop = h >= t_lim - t;
         s1 = to_stop ? t_lim : t + h;
         hh = s1 - t;
-        for (int q = 1; q < kN - 1; ++q)
-          av[q] = clock_propensity_at(t + (hp.node[q] * hh));
-        av[kN - 1] = clock_propensity_at(s1);
+        // hh is rounded, and can be an ulp over an h that is the shortest.
+        bool const shortest = h <= hmin || hh <= hmin;
+        try {
+          for (int q = 1; q < kN - 1; ++q)
+            av[q] = clock_propensity_at(t + (hp.node[q] * hh));
+          av[kN - 1] = clock_propensity_at(s1);
+        } catch (const std::runtime_error&) {
+          if (!refused)
+            throw;
+          // A rate that is negative or not finite ahead.  An event before it
+          // may put that right, as the last A does for `k*(t0-time())*Atot`,
+          // so come closer, and refuse only what the clock has to cross.  No
+          // event is half applied, and the next node evaluates these rules
+          // afresh.
+          if (!bad_rate)
+            bad_rate = std::current_exception();
+          if (shortest)
+            std::rethrow_exception(bad_rate);
+          refused = false;
+          h = std::max(0.2 * hh, hmin);
+          continue;
+        }
         double const lob = HazardPanel::lobatto(av, hh);
         double err = std::fabs(lob - HazardPanel::simpson(av, hh)) / 16.0 /
                      (kAtol + (kRtol * std::fabs(lob)));
@@ -4763,13 +4833,13 @@ struct Engine::Impl {
         if (!finite)
           err = 1e10; // shrink
         double const fac = err > 0.0 ? std::clamp(0.9 * std::pow(err, -0.2), 0.2, 5.0) : 5.0;
-        bool const at_floor = hh <= hmin && finite;
+        bool const at_floor = shortest && finite;
         if (err <= 1.0 || (at_floor && floor_steps < kMaxFloorSteps)) {
           floor_steps = err <= 1.0 ? 0 : floor_steps + 1;
           h_next = std::min(clock_hmax, to_stop ? std::max(h, hh * fac) : hh * fac);
           break;
         }
-        if (hh <= hmin) {
+        if (shortest) {
           std::ostringstream msg;
           msg << std::setprecision(17)
               << "a rate law that reads time() cannot be integrated past t=" << (clock_origin + t)
@@ -4898,6 +4968,7 @@ struct Engine::Impl {
 
   void read_state(std::istream& is) {
     read_state_contents(is);
+    fixed_copies_.current = false;
     rebuild_after_load();
   }
 
@@ -5087,6 +5158,7 @@ struct Engine::Impl {
   }
 
   void init_species() {
+    fixed_copies_.current = false;
     std::vector<SeedTemplate> templates;
     templates.reserve(model.initial_species.size());
     // Seed totals, for the pool's capacity hint.  `long long` because
@@ -5691,11 +5763,13 @@ struct Engine::Impl {
     dynamic_rate_rules.clear();
     global_dep_local_rules.clear();
     clock_rules.clear();
+    clock_rules_affine = true;
     is_clock_rule.assign(n_rules, 0);
     for (int ri = 0; ri < n_rules; ++ri) {
       auto& rule = model.rules[ri];
       if (rule.rate_law.rate_tracks_time) {
         clock_rules.push_back(ri);
+        clock_rules_affine = clock_rules_affine && rule.rate_law.rate_affine_in_time;
         is_clock_rule[ri] = 1;
       }
       if (rule.molecularity == 0) {
@@ -13263,6 +13337,70 @@ struct Engine::Impl {
     return true;
   }
 
+  // Bring the lists of Fixed species' copies up to date with an event that
+  // touched `affected`: every molecule it changed, added or deleted is there.
+  void update_fixed_copies(const std::unordered_set<int>& affected) {
+    auto& fc = fixed_copies_;
+    std::vector<int> held; // scratch: the states one set of equivalent components holds
+    if (!fc.current) {
+      fc.mids.assign(model.fixed_species.size(), {});
+      fc.of_type.assign(model.molecule_types.size(), -1);
+      fc.owner.assign(pool.molecule_count(), -1);
+      fc.pos.assign(pool.molecule_count(), -1);
+      for (int fi = 0; fi < static_cast<int>(model.fixed_species.size()); ++fi) {
+        const auto& fs = model.fixed_species[fi];
+        fc.of_type[fs.mol_type_idx] = fi;
+        for (int const mid : pool.molecules_of_type(fs.mol_type_idx)) {
+          if (pool.molecule(mid).active && is_fixed_species_copy(pool.molecule(mid), fs, held))
+            fc.add(fi, mid);
+        }
+      }
+      fc.current = true;
+      return;
+    }
+    for (int const mid : affected) {
+      if (mid < 0 || mid >= pool.molecule_count())
+        continue;
+      // The slot of a deleted molecule may hold a new one, of any type.
+      const auto& mol = pool.molecule(mid);
+      int fi = mol.active ? fc.of_type[mol.type_index] : -1;
+      if (fi >= 0 && !is_fixed_species_copy(mol, model.fixed_species[fi], held))
+        fi = -1;
+      int const listed = fc.owner_of(mid);
+      if (listed == fi)
+        continue;
+      if (listed >= 0)
+        fc.remove(mid);
+      if (fi >= 0)
+        fc.add(fi, mid);
+    }
+  }
+
+  // The lists of Fixed species' copies against the pool: what they hold is
+  // what a scan of the species' molecule type finds.
+  void audit_fixed_copies() const {
+    std::vector<int> held;
+    for (int fi = 0; fi < static_cast<int>(model.fixed_species.size()); ++fi) {
+      const auto& fs = model.fixed_species[fi];
+      std::size_t found = 0;
+      bool listed = true;
+      for (int const mid : pool.molecules_of_type(fs.mol_type_idx)) {
+        if (!pool.molecule(mid).active || !is_fixed_species_copy(pool.molecule(mid), fs, held))
+          continue;
+        ++found;
+        listed = listed && fixed_copies_.owner_of(mid) == fi &&
+                 fixed_copies_.mids[fi][fixed_copies_.pos[mid]] == mid;
+      }
+      if (!listed || found != fixed_copies_.mids[fi].size()) {
+        std::fprintf(stderr,
+                     "[fixed_copies_selfcheck] Fixed species %d: the pool holds %zu copies, "
+                     "the list %zu%s\n",
+                     fi, found, fixed_copies_.mids[fi].size(), listed ? "" : ", not the same ones");
+        std::abort();
+      }
+    }
+  }
+
   // Restore each declared Fixed species' population to its target count
   // by synthesizing or deleting singleton-complex molecules of the
   // matching type+state.  Called after every fire_rule() and before
@@ -13315,21 +13453,14 @@ struct Engine::Impl {
       event_mol_change_mask[mid] = ~uint64_t{0};
     };
 
-    std::vector<int> held; // scratch: the states one set of equivalent components holds
-    for (const auto& fs : model.fixed_species) {
-      std::vector<int> matching;
-      for (int const mid : pool.molecules_of_type(fs.mol_type_idx)) {
-        if (mid < 0 || mid >= pool.molecule_count())
-          continue;
-        const auto& mol = pool.molecule(mid);
-        if (!mol.active)
-          continue;
-        if (!is_fixed_species_copy(mol, fs, held))
-          continue;
-        matching.push_back(mid);
-      }
+    update_fixed_copies(affected);
+    if constexpr (kPoolIndexSelfCheck)
+      audit_fixed_copies();
 
-      int const delta = fs.target_count - static_cast<int>(matching.size());
+    for (int fi = 0; fi < static_cast<int>(model.fixed_species.size()); ++fi) {
+      const auto& fs = model.fixed_species[fi];
+      auto& copies = fixed_copies_.mids[fi];
+      int const delta = fs.target_count - static_cast<int>(copies.size());
       if (delta > 0) {
         for (int k = 0; k < delta; ++k) {
           int const new_mid = pool.add_molecule(fs.mol_type_idx);
@@ -13344,26 +13475,17 @@ struct Engine::Impl {
           mark_mol_all_bits(new_mid);
           event_wide_changes.emplace_back(new_mid, -1);
           affected.insert(new_mid);
+          fixed_copies_.add(fi, new_mid);
         }
       } else if (delta < 0) {
-        // Delete uniform-random members of `matching` (was: tail-delete by
-        // index).  The previous tail-delete was harmless because Fixed
-        // species are scoped to singletons so all matches are interchangeable
-        // (they participate in no other rule's reactant pattern), but the
-        // intent of "remove excess copies" is "uniformly at random" — pin
-        // that down explicitly so a future Fixed-species extension that
-        // distinguishes among the matches doesn't silently pick the
-        // last-added molecule.  Partial Fisher–Yates: shuffle the first
-        // `n_delete` entries to the front, then delete those.
-        int const n_delete = std::min(-delta, static_cast<int>(matching.size()));
-        for (int k = 0; k < n_delete; ++k) {
-          std::uniform_int_distribution<int> dist(k, static_cast<int>(matching.size()) - 1);
-          int const j = dist(rng);
-          if (j != k)
-            std::swap(matching[k], matching[j]);
-        }
-        for (int k = 0; k < n_delete; ++k) {
-          int const mid = matching[k];
+        // Delete copies drawn uniformly at random.  Copies of one species are
+        // interchangeable, so which of them go makes no difference to the
+        // process; drawing them keeps it so should a later extension of Fixed
+        // species tell copies apart.
+        for (int k = 0; k < -delta; ++k) {
+          std::uniform_int_distribution<int> dist(0, static_cast<int>(copies.size()) - 1);
+          int const mid = copies[dist(rng)];
+          fixed_copies_.remove(mid);
           pool.delete_molecule(mid);
           affected.insert(mid);
           deleted.push_back({mid, fs.mol_type_idx});
@@ -13734,8 +13856,19 @@ struct Engine::Impl {
     // bounds that rather than removing it: a pulse narrower than the widest
     // node gap, about a third of a panel, can still fall between nodes.
     // bngsim caps its panels the same way.
+    //
+    // It also makes a call cost some thousand panels however short it is, so
+    // a session cut into many calls paid that many times over (issue #222).
+    // Shortening a call is how a caller resolves a narrow pulse, so the cap
+    // stays by default.  It goes where every one of these rates moves along a
+    // line, which has nothing between two nodes: a panel integrates it exactly
+    // at any length, and one that crosses into negative rates ends at one.
+    // And max_clock_step, if set, takes its place.
     if (!clock_rules.empty()) {
-      clock_hmax = t_end_el / 1000.0;
+      if (clock_rules_affine)
+        clock_hmax = t_end_el;
+      else
+        clock_hmax = max_clock_step > 0 ? max_clock_step : t_end_el / 1000.0;
       clock_h = clock_hmax;
     }
 
@@ -14367,8 +14500,8 @@ struct Engine::Impl {
 // Engine public interface
 // ===========================================================================
 
-Engine::Engine(const Model& model, uint64_t seed, int molecule_limit)
-    : impl_(std::make_unique<Impl>(model, seed, molecule_limit)) {}
+Engine::Engine(const Model& model, uint64_t seed, int molecule_limit, double max_clock_step)
+    : impl_(std::make_unique<Impl>(model, seed, molecule_limit, max_clock_step)) {}
 
 Engine::~Engine() = default;
 

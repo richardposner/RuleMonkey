@@ -485,7 +485,13 @@ are recounted once (`ObsSpan`, `recount_deferred_observables`). The other
 observables take the depth-limited set. A molecule the
 event deleted stays in the affected set through every expansion, so the
 per-molecule pass of `incremental_update` takes its counts out of each
-rule's totals. Its slot can go to a new molecule in the same event: the
+rule's totals. `update_fixed_copies` goes by the same set: it keeps the list
+of each Fixed species' copies (`FixedCopies`, issue #217) from the molecules
+the event touched, and the clamp adds or deletes by the length of that list.
+Debug and ASan builds check it against the pool after each event
+(`audit_fixed_copies`). A change of the pool from outside the event loop
+drops the lists, and the next event builds them again. A deleted molecule's
+slot can go to a new molecule in the same event: the
 Fixed-species clamp adds after the rule has deleted, and an XML can list a
 `Delete` before an `Add`. The new molecule can be of another type, so
 `FireResult::deleted` keeps the type of each deleted molecule, and
