@@ -1,0 +1,69 @@
+# Fixture for slot_product_test: reactant patterns of two pieces that no bond
+# of the pattern joins, which are counted as a product of the two pieces'
+# matches (issue #174).
+#
+# The first group takes the product:
+#   Close     one molecule each, both with repeated sites
+#   Spare     the seed's match has a choice that its center does not see
+#   Long      a two-molecule piece on the seed's side
+#   Reach     a two-molecule piece on the far side, seeded away from its start
+#   Both      a state on each piece, so a change anywhere in the complex counts
+#   Eat       the far piece is only deleted
+#   Second    the pattern is the second reactant
+# The second group must not, and is counted by the walk over the complex:
+#   Same      one molecule type in both pieces, so that an L could be taken twice
+#   Context   the far piece is not changed by the rule
+#   Three     three pieces
+begin model
+begin parameters
+  kb   0.01
+  ku   0.4
+  kc   0.02
+  kf   0.5
+  ke   0.01
+  ks   1
+end parameters
+begin molecule types
+  L(r,r,r,s~U~P)
+  R(l,l,m,s~U~P)
+  M(r,s~U~P)
+  E(q~U~P)
+end molecule types
+begin seed species
+  L(r,r,r,s~U)  60
+  R(l,l,m,s~U)  90
+  M(r,s~U)      60
+  E(q~U)        20
+end seed species
+begin observables
+  Molecules Bonds  L(r!1).R(l!1)
+  Molecules RM     R(m!1).M(r!1)
+  Molecules L_P    L(s~P)
+  Molecules R_P    R(s~P)
+  Molecules M_P    M(s~P)
+  Molecules E_P    E(q~P)
+  Molecules M_all  M()
+end observables
+begin reaction rules
+  L(r) + R(l) <-> L(r!1).R(l!1)                         kb, ku
+  R(m) + M(r) <-> R(m!1).M(r!1)                         kb, ku
+  Close:   L(r).R(l) -> L(r!1).R(l!1)                   kc
+  Spare:   L(r,r!+,s~P).R(l,l!+) -> L(r!1,r!+,s~P).R(l!1,l!+)          kc
+  Long:    M(r!1,s~P).R(m!1,l).L(r) -> M(r!1,s~P).R(m!1,l!2).L(r!2)    kc
+  Reach:   L(r,s~U).M(r!1).R(m!1,l) -> L(r!2,s~U).M(r!1).R(m!1,l!2)    kc
+  Both:    L(s~U).M(s~U) -> L(s~P).M(s~P)               ke
+  Eat:     R(s~P).M(r!+) -> R(s~U)                      ke DeleteMolecules
+  Second:  E(q~U) + L(s~P).R(s~U) -> E(q~P) + L(s~U).R(s~P)            ke
+  Same:    L(r,s~P).L(r) -> L(r!1,s~P).L(r!1)           ke
+  Context: L(s~P).R(l) -> L(s~U).R(l)                   ke
+  Three:   L(s~U).R(s~P).M(s~P) -> L(s~P).R(s~U).M(s~U) ke
+  L(s~U) <-> L(s~P)                                     kf, kf
+  R(s~U) <-> R(s~P)                                     kf, kf
+  M(s~U) <-> M(s~P)                                     kf, kf
+  E(q~P) -> E(q~U)                                      kf
+  0 -> M(r,s~U)                                         ks
+end reaction rules
+end model
+begin actions
+  writeXML()
+end actions

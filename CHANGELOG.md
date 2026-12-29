@@ -87,6 +87,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- **Ring closure in large complexes is counted in time proportional to the
+  complex, not to its square (issue #174).** For a reactant such as
+  `L(r).R(l)`, whose molecules no bond in the pattern joins, every ligand of a
+  complex searched the whole complex after each binding or release. The free
+  sites of the complex are now counted once for all its ligands.
+  `rm_tlbr_rings`, with rings in aggregates of a few hundred molecules, runs
+  12 times faster (21.3 s to 1.8 s). The output is unchanged.
+
+- **Rules with a local rate no longer match every molecule of a complex again
+  after each event (issue #175).** The rates still have to be worked out
+  again, but the matches are now kept where the event changed nothing they
+  read. `AN` runs 3.4 times faster (6.4 s to 1.9 s). The output is unchanged.
+
+- **Binding and release in large complexes cost what the smaller piece does
+  (issue #132).** Breaking a bond searched all of the complex that held it,
+  and a molecule joining a large complex could move the large one's members
+  over to its own. `tlbr`, whose aggregates reach thousands of molecules,
+  runs 8 to 13 times faster, depending on the length of the run (3.4 s to
+  0.44 s in the benchmark's). For a rule with a reactant such as
+  `L(r).R(l)`, whose molecules no bond in the pattern joins, a seed can give
+  another trajectory of the same process, since the equally likely matches in
+  a complex are listed in another order. That is so for 3 of the 337 test
+  models. The other 334 gave the same output as before at two seeds.
+
 - **A Fixed (`$`) species no longer slows every event in proportion to its
   count (issue #217).** The clamp scanned every molecule of the species' type
   after each event. It now keeps a list of the copies. With `$S(r) 100000`, a

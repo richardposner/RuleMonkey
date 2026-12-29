@@ -492,10 +492,14 @@ add_test(
 # The site index on rules whose reactants are molecules joined by bonds
 # (issue #135): chains, rings, repeated component names, a molecule deleted
 # from the middle of a chain, two bonds broken at once, and a molecule type
-# with more than 64 components.  What checks the rules is the recount audit,
-# after every event, so this has teeth in the Debug and ASan builds; a
-# Release build has no audit and compares the observables only.
-foreach(_model site_index site_index_wide)
+# with more than 64 components.  slot_product is the same for reactants of two
+# pieces no bond joins, counted as a product (issue #174), and local_counts
+# for rules with a local rate, whose counts the index looks after and whose
+# rates it does not (issue #175).  What checks the rules is the recount audit,
+# after every event, and for the product the walk it replaced, so this has
+# teeth in the Debug and ASan builds; a Release build has neither and compares
+# the observables only.
+foreach(_model site_index site_index_wide slot_product local_counts)
     add_test(
         NAME ${_model}_test
         COMMAND observable_dot_test ${_rulemonkey_test_dir}/cpp/${_model}_model.xml

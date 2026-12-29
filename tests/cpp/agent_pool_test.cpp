@@ -19,7 +19,10 @@
 //     edits the run goes on from the pool that was read back, since a free
 //     list or an id counter restored wrong shows only in later edits.
 //
-// The last check is on the test itself: the sequence must have closed and
+// A second test, on a chain of 5,000 molecules, is that joining or parting two
+// pieces costs what the smaller one does (issue #132).
+//
+// The last check of the first test is on the test itself: the sequence must have closed and
 // broken rings, split complexes that hold rings, and deleted molecules
 // holding several bonds, each many times.
 
@@ -473,6 +476,82 @@ int run() {
   return failures == 0 ? 0 : 1;
 }
 
+// Joining or parting two pieces of a long chain has to cost what the smaller
+// piece does, whichever end of the bond it is on: only its molecules change
+// complex, and the search looks at no more than twice as many components as it
+// holds, and two.
+int run_chain() {
+  constexpr int kLength = 5000;
+  constexpr int kComponents = 3; // of a B: b, and the two c's the chain runs through
+  Model const model = make_model();
+  int const type_b = model.molecule_type_index.at("B");
+  AgentPool pool(model);
+  std::vector<int> mols;
+  mols.reserve(kLength);
+  std::vector<int> scratch;
+  auto moved = [&] {
+    scratch.clear();
+    pool.consume_cx_moves(scratch);
+    return static_cast<int>(scratch.size());
+  };
+  auto fail = [](const std::string& what, long long got, long long want) {
+    std::fprintf(stderr, "FAIL: chain, %s: %lld, where %lld is the most allowed\n", what.c_str(),
+                 got, want);
+    return 1;
+  };
+  auto left = [&](int i) { return pool.molecule(mols[i]).comp_ids[1]; };
+  auto right = [&](int i) { return pool.molecule(mols[i]).comp_ids[2]; };
+
+  for (int i = 0; i < kLength; ++i)
+    mols.push_back(pool.add_molecule(type_b));
+  moved();
+  for (int i = 1; i < kLength; ++i) {
+    // The new molecule is on either side of add_bond in turn.
+    if (i % 2 == 0)
+      pool.add_bond(right(i - 1), left(i));
+    else
+      pool.add_bond(left(i), right(i - 1));
+    int const n = moved();
+    if (n > 1)
+      return fail("molecules moved to join one more", n, 1);
+  }
+
+  for (int const small : {1, 2, 7, 100}) {
+    for (bool const at_front : {true, false}) {
+      for (bool const from_left : {true, false}) {
+        std::string const what = std::to_string(small) + " molecules at the " +
+                                 (at_front ? "front" : "back") + ", bond named from the " +
+                                 (from_left ? "left" : "right");
+        int const cut = at_front ? small : kLength - small; // bond (cut - 1, cut)
+        int const kept = mols[kLength / 2];
+        int const cx = pool.complex_of(kept);
+        pool.remove_bond(from_left ? right(cut - 1) : left(cut));
+        int const parted = moved();
+        if (parted > small)
+          return fail("molecules moved to part " + what, parted, small);
+        int64_t const most = (2LL * small * kComponents) + 2;
+        if (pool.last_search_steps() > most)
+          return fail("components searched to part " + what, pool.last_search_steps(), most);
+        if (pool.complex_of(kept) != cx || pool.complex_of(mols[at_front ? 0 : kLength - 1]) == cx)
+          return fail("complexes after parting " + what, 0, 0);
+        pool.add_bond(from_left ? right(cut - 1) : left(cut),
+                      from_left ? left(cut) : right(cut - 1));
+        int const joined = moved();
+        if (joined > small)
+          return fail("molecules moved to join " + what, joined, small);
+        if (static_cast<int>(pool.molecules_in_complex(cx).size()) != kLength)
+          return fail("molecules in the chain joined again", 0, 0);
+      }
+    }
+  }
+  std::printf("a chain of %d parted and joined, at the cost of the smaller piece\n", kLength);
+  return 0;
+}
+
 } // namespace
 
-int main() { return run(); }
+int main() {
+  int const edits = run();
+  int const chain = run_chain();
+  return edits != 0 || chain != 0 ? 1 : 0;
+}
