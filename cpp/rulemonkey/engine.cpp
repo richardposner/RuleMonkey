@@ -3777,6 +3777,100 @@ BindInfo find_bind_info(const Rule& rule) {
   return bi;
 }
 
+// Ways from the image of a pattern molecule back to the seed the pattern is
+// counted from, over the bonds of the pattern (issue #135): the steps of
+// `parent`, then `last`.  Patterns that agree on a route share it, whatever
+// else they ask for, and so do the first steps of two routes that part later.
+class SeedRoutes {
+public:
+  struct Step {
+    std::vector<int> near; // the components the bond can leave by
+    int type = -1;         // the molecule type it has to lead to
+    std::vector<int> far;  // the components it can arrive at; empty for any
+    bool operator==(const Step& o) const {
+      return type == o.type && near == o.near && far == o.far;
+    }
+  };
+
+  void clear() {
+    routes_.clear();
+    visit_ = 0;
+  }
+
+  // The route of `steps` from a molecule of `from_type`, made if there is none.
+  int route_for(int from_type, const std::vector<Step>& steps) {
+    int route = -1;
+    for (const auto& step : steps) {
+      int next = route + 1;
+      while (next < static_cast<int>(routes_.size()) &&
+             (routes_[next].from_type != from_type || routes_[next].parent != route ||
+              !(routes_[next].last == step)))
+        ++next;
+      if (next == static_cast<int>(routes_.size())) {
+        Route r;
+        r.from_type = from_type;
+        r.parent = route;
+        r.last = step;
+        routes_.push_back(std::move(r));
+      }
+      route = next;
+    }
+    return route;
+  }
+
+  // To be called for each molecule before its routes are looked up.
+  void next_molecule() { ++visit_; }
+
+  // The molecules `route` leads to from `mid`, over the bonds there are now.
+  // Worked out once per molecule and route.
+  const std::vector<int>& seeds_from(const AgentPool& pool, int route, int mid) {
+    Route& r = routes_[route];
+    if (r.visit == visit_)
+      return r.seeds;
+    r.visit = visit_;
+    r.seeds.clear();
+    if (r.parent < 0)
+      add_step(pool, r.last, mid, r.seeds);
+    else
+      for (int const m : seeds_from(pool, r.parent, mid))
+        add_step(pool, r.last, m, r.seeds);
+    return r.seeds;
+  }
+
+private:
+  struct Route {
+    int from_type = -1;
+    int parent = -1; // always an earlier one; -1 for none
+    Step last;
+    // The seeds found for the molecule of visit `visit` (seeds_from).
+    uint64_t visit = 0;
+    std::vector<int> seeds;
+  };
+
+  // Add to `out` the molecules one step of a route leads to from `mid`.
+  static void add_step(const AgentPool& pool, const Step& step, int mid, std::vector<int>& out) {
+    const auto& comps = pool.molecule(mid).comp_ids;
+    for (int const ci : step.near) {
+      int const partner = pool.component(comps[ci]).bond_partner;
+      if (partner < 0)
+        continue;
+      int const far = pool.mol_of_comp(partner);
+      const auto& far_mol = pool.molecule(far);
+      if (far_mol.type_index != step.type)
+        continue;
+      if (!step.far.empty() && std::none_of(step.far.begin(), step.far.end(), [&](int fc) {
+            return far_mol.comp_ids[fc] == partner;
+          }))
+        continue;
+      if (std::find(out.begin(), out.end(), far) == out.end())
+        out.push_back(far);
+    }
+  }
+
+  std::vector<Route> routes_;
+  uint64_t visit_ = 0;
+};
+
 // Match info for a fired reaction
 struct ReactionMatch {
   std::vector<int> mol_ids;  // pattern mol idx -> actual mol_id
@@ -4016,28 +4110,7 @@ struct Engine::Impl {
   std::vector<char> rule_needed_buf; // pre-allocated, reused each update
   int max_pattern_depth = 0;         // max pattern diameter across all rules
 
-  // The way from the image of a slot's pattern molecule back to the slot's
-  // seed, over the bonds of the pattern (issue #135): the steps of `parent`,
-  // then `last`.  Slots that agree on a route share it, whatever else their
-  // patterns ask for, and so do the first steps of two routes that part later.
-  struct SeedRoute {
-    struct Step {
-      std::vector<int> near; // the components the bond can leave by
-      int type = -1;         // the molecule type it has to lead to
-      std::vector<int> far;  // the components it can arrive at; empty for any
-      bool operator==(const Step& o) const {
-        return type == o.type && near == o.near && far == o.far;
-      }
-    };
-    int from_type = -1;
-    int parent = -1; // into seed_routes, always an earlier one; -1 for none
-    Step last;
-    // The seeds found for the molecule of visit `visit` (seeds_from).
-    uint64_t visit = 0;
-    std::vector<int> seeds;
-  };
-  std::vector<SeedRoute> seed_routes;
-  uint64_t seed_route_visit = 0;
+  SeedRoutes seed_routes; // of the rules' slots, for site_index
 
   // Site index (issues #134 and #135): for one molecule type, the indexed
   // rules (RuleState::site_indexed) with a pattern molecule of it, by the
@@ -10148,7 +10221,7 @@ struct Engine::Impl {
     struct Mol {
       int type = -1;
       std::vector<int> sites;
-      std::vector<SeedRoute::Step> steps; // empty for the seed
+      std::vector<SeedRoutes::Step> steps; // empty for the seed
     };
     std::vector<Mol> mols;
   };
@@ -10156,16 +10229,21 @@ struct Engine::Impl {
   // False if the slot cannot be indexed: it has no seed, names a component
   // its type lacks, or has a molecule no bond path joins to the seed.
   bool index_slot(const Rule& rule, const RuleState& rs, int slot, IndexedSlot& out) const {
+    return index_pattern(rule.reactant_pattern, slot_begin(rule, slot), slot_end(rule, slot),
+                         slot == 0 ? rs.seed_pat_a : rs.seed_pat_b,
+                         slot == 0 ? rs.pat_adj_a : rs.pat_adj_b, out);
+  }
+
+  // The same for the molecules [begin, end) of any pattern, counted from
+  // `seed`.  `adj` is read only if there is more than one.
+  bool index_pattern(const Pattern& pat, int begin, int end, int seed, const PatternAdj& adj,
+                     IndexedSlot& out) const {
     out.mols.clear();
-    const auto& pat = rule.reactant_pattern;
-    int const begin = slot_begin(rule, slot);
-    int const end = slot_end(rule, slot);
-    int const seed = slot == 0 ? rs.seed_pat_a : rs.seed_pat_b;
     if (begin < 0 || seed < begin || seed >= end || end > static_cast<int>(pat.molecules.size()))
       return false;
 
     // Breadth first from the seed, so that each route is a shortest one.
-    std::vector<std::vector<SeedRoute::Step>> steps(end);
+    std::vector<std::vector<SeedRoutes::Step>> steps(end);
     std::vector<char> reached(end, 0);
     std::vector<int> order{seed};
     reached[seed] = 1;
@@ -10179,7 +10257,6 @@ struct Engine::Impl {
       out.mols.push_back(std::move(m));
       if (end - begin == 1)
         break; // the adjacency is built for multi-molecule slots only
-      const PatternAdj& adj = slot == 0 ? rs.pat_adj_a : rs.pat_adj_b;
       for (const auto& e : adj.adj[p]) {
         int const q = e.other_mol;
         if (reached[q] != 0)
@@ -10187,7 +10264,7 @@ struct Engine::Impl {
         reached[q] = 1;
         order.push_back(q);
         // The way back from q crosses this bond first, then goes on as from p.
-        SeedRoute::Step step;
+        SeedRoutes::Step step;
         step.near = component_sites(pat.molecules[q], e.other_local);
         step.type = pat.molecules[p].type_index;
         step.far = component_sites(pat.molecules[p], e.my_local);
@@ -10198,27 +10275,6 @@ struct Engine::Impl {
       }
     }
     return static_cast<int>(order.size()) == end - begin;
-  }
-
-  // The route of `steps` from a molecule of `from_type`, made if there is none.
-  int seed_route_for(int from_type, const std::vector<SeedRoute::Step>& steps) {
-    int route = -1;
-    for (const auto& step : steps) {
-      int next = route + 1;
-      while (next < static_cast<int>(seed_routes.size()) &&
-             (seed_routes[next].from_type != from_type || seed_routes[next].parent != route ||
-              !(seed_routes[next].last == step)))
-        ++next;
-      if (next == static_cast<int>(seed_routes.size())) {
-        SeedRoute r;
-        r.from_type = from_type;
-        r.parent = route;
-        r.last = step;
-        seed_routes.push_back(std::move(r));
-      }
-      route = next;
-    }
-    return route;
   }
 
   // Sort the rules into the site index.  Run by init_rule_states once every
@@ -10232,7 +10288,6 @@ struct Engine::Impl {
       site_index[t].far_by_site.resize(model.molecule_types[t].components.size());
     }
     seed_routes.clear();
-    seed_route_visit = 0;
     rows_to_refresh.assign(n_rules, {});
     rules_with_rows.clear();
     // Entries of one rule follow each other, so a repeat is near the end.
@@ -10272,50 +10327,13 @@ struct Engine::Impl {
             for (int const ci : m.sites)
               add(idx.by_site[ci], ri);
           } else {
-            TypeSiteIndex::Far const f{ri, seed_route_for(m.type, m.steps)};
+            TypeSiteIndex::Far const f{ri, seed_routes.route_for(m.type, m.steps)};
             add_far(idx.far_all, f);
             for (int const ci : m.sites)
               add_far(idx.far_by_site[ci], f);
           }
         }
       }
-    }
-  }
-
-  // The molecules `route` leads to from `mid`, over the bonds there are now.
-  // Worked out once per molecule and route: the caller moves
-  // seed_route_visit on for each molecule it looks up.
-  const std::vector<int>& seeds_from(int route, int mid) {
-    SeedRoute& r = seed_routes[route];
-    if (r.visit == seed_route_visit)
-      return r.seeds;
-    r.visit = seed_route_visit;
-    r.seeds.clear();
-    if (r.parent < 0)
-      add_step(r.last, mid, r.seeds);
-    else
-      for (int const m : seeds_from(r.parent, mid))
-        add_step(r.last, m, r.seeds);
-    return r.seeds;
-  }
-
-  // Add to `out` the molecules one step of a route leads to from `mid`.
-  void add_step(const SeedRoute::Step& step, int mid, std::vector<int>& out) const {
-    const auto& comps = pool.molecule(mid).comp_ids;
-    for (int const ci : step.near) {
-      int const partner = pool.component(comps[ci]).bond_partner;
-      if (partner < 0)
-        continue;
-      int const far = pool.mol_of_comp(partner);
-      const auto& far_mol = pool.molecule(far);
-      if (far_mol.type_index != step.type)
-        continue;
-      if (!step.far.empty() && std::none_of(step.far.begin(), step.far.end(), [&](int fc) {
-            return far_mol.comp_ids[fc] == partner;
-          }))
-        continue;
-      if (std::find(out.begin(), out.end(), far) == out.end())
-        out.push_back(far);
     }
   }
 
@@ -10357,7 +10375,7 @@ struct Engine::Impl {
     };
     auto add_far = [&](const std::vector<TypeSiteIndex::Far>& list, int mid) {
       for (const auto& f : list)
-        for (int const seed : seeds_from(f.route, mid))
+        for (int const seed : seed_routes.seeds_from(pool, f.route, mid))
           add_row(f.rule, seed);
     };
     auto add_site = [&](const TypeSiteIndex& idx, int ci, int mid) {
@@ -10392,7 +10410,7 @@ struct Engine::Impl {
       if (mid >= static_cast<int>(event_mol_change_epoch.size()) ||
           event_mol_change_epoch[mid] != event_epoch)
         continue;
-      ++seed_route_visit;
+      seed_routes.next_molecule();
       uint64_t const changed = event_mol_change_mask[mid];
       if (idx.by_site.size() > 64) {
         // More components than the mask has bits.  A record can also be of a
