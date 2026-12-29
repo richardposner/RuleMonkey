@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`rm_driver` and `rm_scan` start 0.2 s sooner on macOS.** They exported
+  every ExprTk symbol linked into them, and the macOS loader looked each one
+  up by name before the program ran. They now export none. Linux builds and
+  programs that embed the library are not affected.
+
 ### Fixed
 
 - **`set_param("x", 0)` makes a zero written `0.0` false** (issue #275).
