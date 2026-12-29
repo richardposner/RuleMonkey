@@ -7,17 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Performance
-
-- **A Fixed (`$`) species no longer slows every event in proportion to its
-  count (issue #217).** The clamp scanned every molecule of the species' type
-  after each event. It now keeps a list of the copies. With `$S(r) 100000`, a
-  run of 10,000 events took 8 to 11 s and now takes 0.15 to 0.23 s, close to
-  the same model without the `$`, whether no rule touches S, S is context, or
-  S binds and unbinds. Where the clamp deletes a copy (one S released from a
-  complex, say) it can draw another of the identical copies than before, so a
-  seed can give another trajectory of the same process. At one seed, the
-  output of all 332 test models is unchanged.
 ### Added
 
 - **`set_max_clock_step(dt)`** sets the longest step in which a rate that reads
@@ -26,15 +15,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   narrower pulses, and a longer one makes many short calls cheaper: 1,000
   calls of 0.01 with a rate of `0.01*exp(-0.1*time())` take 0.34 s by default
   and 2.4 ms with a step of 0.01.
-
-### Performance
-
-- **Short calls no longer cost a thousand integration steps where the rates
-  that read `time()` move along a line (issue #222).** `k*time()` and
-  `k*time()*Obs(x)` are such rates. A `simulate` of 0.01 went from 237 to
-  2.4 microseconds for the one, and one of 0.1 from 26 ms to 38 microseconds
-  for the other, at 100 molecules. Other rates keep the limit on the step, for
-  the pulses it finds, unless `set_max_clock_step` sets another.
 
 ### Fixed
 
@@ -48,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   there is an A. If the last one went less than a thousandth of the run before
   `t0`, the run could still be refused, for a time it looked ahead to. A rate
   that is negative at a time the run reaches is refused as before.
+
+- **Two copies of a very symmetric complex can no longer be counted as two
+  species.** The label search stopped after 200,000 orders and kept the best so
+  far, which could depend on how the complex was built. It took a complex with
+  that many equal orders around a core whose molecules all have the same
+  neighbors without being equivalent, such as 8 A in a cage of three bonds each
+  with 3 ligands on every A. Such a complex now takes a few orders (issue #219).
 
 - **Functions and energy patterns now read the full values of the parameters,
   as BNG2.pl's simulators do (issue #269).** BNG2 writes `third 1/3` into the
@@ -97,6 +84,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the number and the function. The same goes for a parameter's `value=` and
   for `evaluate_expression`. Write `1E3`. No model in the repository uses such
   a number.
+
+### Performance
+
+- **A Fixed (`$`) species no longer slows every event in proportion to its
+  count (issue #217).** The clamp scanned every molecule of the species' type
+  after each event. It now keeps a list of the copies. With `$S(r) 100000`, a
+  run of 10,000 events took 8 to 11 s and now takes 0.15 to 0.23 s, close to
+  the same model without the `$`, whether no rule touches S, S is context, or
+  S binds and unbinds. Where the clamp deletes a copy (one S released from a
+  complex, say) it can draw another of the identical copies than before, so a
+  seed can give another trajectory of the same process. At one seed, the
+  output of all 332 test models is unchanged.
+
+- **Short calls no longer cost a thousand integration steps where the rates
+  that read `time()` move along a line (issue #222).** `k*time()` and
+  `k*time()*Obs(x)` are such rates. A `simulate` of 0.01 went from 237 to
+  2.4 microseconds for the one, and one of 0.1 from 26 ms to 38 microseconds
+  for the other, at 100 molecules. Other rates keep the limit on the step, for
+  the pulses it finds, unless `set_max_clock_step` sets another.
+
+- **Species output no longer slows down with the symmetry of a complex (issue
+  #219).** The search for a complex's canonical label tried every order of a
+  molecule's equal arms, k! of them for k arms. It now passes over the orders
+  that a symmetry of the complex makes equal. Writing 100 copies of a molecule
+  with 8 equal ligands went from 15 s to 0.08 s. The labels are the same.
 
 ### Changed
 

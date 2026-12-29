@@ -627,7 +627,8 @@ add_test(NAME table_function_test COMMAND table_function_test)
 # property-based test that applies random graph isomorphisms (molecule
 # + interchangeable-component permutations) and asserts the canonical
 # label is invariant — the test that catches refinement / render /
-# bond-labeling bugs.  Needs PRIVATE access to cpp/rulemonkey/canonical.hpp
+# bond-labeling bugs.  Also that a complex of equal arms, or a ring, takes one
+# search leaf and not one per symmetry (issue #219).  Needs PRIVATE access to cpp/rulemonkey/canonical.hpp
 # (the labeler is engine-internal, not part of the public API).
 add_executable(canonical_test cpp/canonical_test.cpp)
 target_link_libraries(canonical_test PRIVATE rulemonkey)

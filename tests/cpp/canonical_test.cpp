@@ -954,6 +954,163 @@ void test_property_based() {
   check(ranked_declined == 74, "…and declines as often as before");
 }
 
+// ===========================================================================
+// Symmetric complexes in few leaves (GH #219)
+// ===========================================================================
+
+// `g` with its molecules, and each one's components, in random order.  Every
+// molecule here has components of one name only.
+ComplexGraph shuffled(const ComplexGraph& g, std::mt19937& rng) {
+  int const n = g.molecule_count();
+  std::vector<int> from(n); // new molecule k is old molecule from[k]
+  for (int m = 0; m < n; ++m)
+    from[m] = m;
+  shuffle_v(from, rng);
+  std::vector<std::pair<int, int>> to(g.component_count()); // old component -> new (molecule, slot)
+  ComplexGraph out;
+  for (int k = 0; k < n; ++k) {
+    const auto& mol = g.molecules[from[k]];
+    std::vector<int> slots(mol.n_comp);
+    for (int i = 0; i < mol.n_comp; ++i)
+      slots[i] = i;
+    shuffle_v(slots, rng);
+    std::vector<C> cs;
+    cs.reserve(slots.size());
+    for (int i = 0; i < mol.n_comp; ++i) {
+      const auto& c = g.components[mol.first_comp + slots[i]];
+      cs.emplace_back(c.name, c.state);
+      to[mol.first_comp + slots[i]] = {k, i};
+    }
+    out.add_molecule(mol.type_name, cs);
+  }
+  for (int c = 0; c < g.component_count(); ++c) {
+    int const p = g.components[c].partner;
+    if (c < p)
+      out.add_bond(to[c].first, to[c].second, to[p].first, to[p].second);
+  }
+  return out;
+}
+
+// R with `k` sites, each holding an M that holds `arms` L.
+ComplexGraph star(int k, int arms) {
+  ComplexGraph g;
+  g.add_molecule("R", std::vector<C>(k, {"s", ""}));
+  for (int i = 0; i < k; ++i) {
+    int const m = g.add_molecule("M", std::vector<C>(arms + 1, {"m", ""}));
+    g.add_bond(0, i, m, 0);
+    for (int j = 0; j < arms; ++j)
+      g.add_bond(m, j + 1, g.add_molecule("L", comps({{"r", ""}})), 0);
+  }
+  return g;
+}
+
+// `n` A in a ring, each holding `arms` L.
+ComplexGraph ring(int n, int arms) {
+  ComplexGraph g;
+  for (int i = 0; i < n; ++i)
+    g.add_molecule("A", std::vector<C>(arms + 2, {"s", ""}));
+  for (int i = 0; i < n; ++i) {
+    g.add_bond(i, 0, (i + 1) % n, 1);
+    for (int j = 0; j < arms; ++j)
+      g.add_bond(i, j + 2, g.add_molecule("L", comps({{"r", ""}})), 0);
+  }
+  return g;
+}
+
+// Every leaf below a cell of vertices that a symmetry takes into each other
+// renders the same strings, so one will do.  A star of k arms had k! of them,
+// and from k = 9 on the search stopped at its budget of 200,000: k = 40 is
+// far past any count that could be got through.
+void test_symmetric_in_one_leaf() {
+  std::mt19937 rng(219);
+  struct Shape {
+    const char* name = "";
+    ComplexGraph graph;
+  };
+  for (const auto& [name, g] :
+       {Shape{"star 8", star(8, 0)}, Shape{"star 40", star(40, 0)}, Shape{"star 6x5", star(6, 5)},
+        Shape{"ring 60", ring(60, 0)}, Shape{"ring 12x3", ring(12, 3)}}) {
+    auto const cf = canonicalize(g);
+    check(!cf.fast_path && cf.leaves == 1,
+          std::string(name) + " takes one leaf, not " + std::to_string(cf.leaves));
+    for (int trial = 0; trial < 10; ++trial) {
+      auto const again = canonicalize(shuffled(g, rng));
+      check_eq(again.label, cf.label, std::string(name) + " labels alike in any order");
+      check(again.leaves == 1, std::string(name) + " takes one leaf in any order");
+    }
+  }
+  check_eq(canonical_label(star(4, 0)), "M(m!1).M(m!2).M(m!3).M(m!4).R(s!1,s!2,s!3,s!4)", "star 4");
+  ComplexGraph one;
+  one.add_molecule("A", comps({{"a", ""}}));
+  check(canonicalize(one).leaves == 0, "no search, no leaves");
+
+  // The cube and the Wagner graph: eight A of three bonds each, every A alike,
+  // which refinement alone cannot tell from each other.
+  auto const cubic = [](const std::vector<std::pair<int, int>>& bonds, int arms) {
+    ComplexGraph g;
+    std::vector<int> used(8, 0);
+    for (int i = 0; i < 8; ++i)
+      g.add_molecule("A", std::vector<C>(3 + arms, {"s", ""}));
+    for (const auto& [a, b] : bonds)
+      g.add_bond(a, used[a]++, b, used[b]++);
+    for (int i = 0; i < 8; ++i)
+      for (int j = 0; j < arms; ++j)
+        g.add_bond(i, 3 + j, g.add_molecule("L", comps({{"r", ""}})), 0);
+    return g;
+  };
+  ComplexGraph const cube = cubic({{0, 1},
+                                   {1, 2},
+                                   {2, 3},
+                                   {3, 0},
+                                   {4, 5},
+                                   {5, 6},
+                                   {6, 7},
+                                   {7, 4},
+                                   {0, 4},
+                                   {1, 5},
+                                   {2, 6},
+                                   {3, 7}},
+                                  0);
+  ComplexGraph const wagner = cubic({{0, 1},
+                                     {1, 2},
+                                     {2, 3},
+                                     {3, 4},
+                                     {4, 5},
+                                     {5, 6},
+                                     {6, 7},
+                                     {7, 0},
+                                     {0, 4},
+                                     {1, 5},
+                                     {2, 6},
+                                     {3, 7}},
+                                    0);
+  check(canonical_label(cube) != canonical_label(wagner), "the cube is not the Wagner graph");
+
+  // Here refinement still cannot tell A 0 from A 2, and no symmetry takes one to
+  // the other, so both have to be tried.  With three L on each A there are
+  // 6^8 orders of the L besides, and the search used to stop among them, at a
+  // label that depended on the order it was given.
+  ComplexGraph const cage = cubic({{0, 1},
+                                   {0, 2},
+                                   {0, 3},
+                                   {1, 2},
+                                   {1, 3},
+                                   {4, 5},
+                                   {4, 6},
+                                   {4, 7},
+                                   {5, 6},
+                                   {5, 7},
+                                   {2, 6},
+                                   {3, 7}},
+                                  3);
+  long const leaves = canonicalize(cage).leaves;
+  check(leaves > 1 && leaves < 100, "the cage takes " + std::to_string(leaves) + " leaves");
+
+  for (const auto& g : {cube, wagner, cage})
+    for (int trial = 0; trial < 10; ++trial)
+      check_eq(canonical_label(shuffled(g, rng)), canonical_label(g), "a cubic graph in any order");
+}
+
 } // namespace
 
 int main() {
@@ -974,6 +1131,7 @@ int main() {
     test_homopoly_trimer_chain();
     test_homopoly_ring_3();
     test_tlbr_ring();
+    test_symmetric_in_one_leaf();
     test_property_based();
   } catch (const std::exception& e) {
     std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
