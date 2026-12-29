@@ -266,6 +266,17 @@ inline constexpr bool kRecountAudit = true;
 inline constexpr bool kRecountAudit = false;
 #endif
 
+// Slot product self-check (issue #174).  A slot of two unjoined pieces, such
+// as a ring closure's `L(r).R(l)`, is counted as a product, and the recount
+// audit would work the same product out again.  So with this on, every such
+// count is also made by the walk it replaced, over the whole complex for each
+// seed, and std::abort()s if they differ.  On wherever the audit is.
+#ifdef RULEMONKEY_RECOUNT_AUDIT
+inline constexpr bool kSlotProductInvariant = true;
+#else
+inline constexpr bool kSlotProductInvariant = false;
+#endif
+
 // ===========================================================================
 // Profile struct definitions
 // ---------------------------------------------------------------------------

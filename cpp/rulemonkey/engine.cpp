@@ -2751,6 +2751,122 @@ bool nary_slot_connected(const Pattern& pat, int start, int end) {
   return true;
 }
 
+// One bonded piece of a reactant slot, as a pattern of its own, and the part of
+// the slot's reaction center that lies in it.
+struct SlotPiece {
+  Pattern pat;
+  PatternAdj adj;
+  SlotCenter center;
+  int seed = 0;              // the molecule its matches are counted from
+  std::vector<int> reacting; // the seed's components in the center
+};
+
+// The molecules of slot [start, end) marked in `in_piece`, as a SlotPiece
+// seeded at slot molecule `seed`.
+SlotPiece make_slot_piece(const Pattern& pat, const std::vector<char>& in_piece, int seed,
+                          const SlotCenter& center) {
+  SlotPiece piece;
+  std::vector<int> moved(pat.molecules.size(), -1);
+  for (int mi = 0; mi < static_cast<int>(pat.molecules.size()); ++mi) {
+    if (in_piece[mi] == 0)
+      continue;
+    moved[mi] = static_cast<int>(piece.pat.molecules.size());
+    piece.pat.molecules.push_back(pat.molecules[mi]);
+  }
+  for (const auto& bond : pat.bonds) {
+    int const ma = pat.mol_of_flat(bond.comp_flat_a);
+    int const mb = pat.mol_of_flat(bond.comp_flat_b);
+    if (ma < 0 || mb < 0 || moved[ma] < 0 || moved[mb] < 0)
+      continue;
+    PatternBond b;
+    b.comp_flat_a = piece.pat.flat_index(moved[ma], bond.comp_flat_a - pat.flat_index(ma, 0));
+    b.comp_flat_b = piece.pat.flat_index(moved[mb], bond.comp_flat_b - pat.flat_index(mb, 0));
+    piece.pat.bonds.push_back(b);
+  }
+  int const n = static_cast<int>(piece.pat.molecules.size());
+  piece.adj = build_pattern_adjacency(piece.pat, 0, n);
+  piece.seed = moved[seed];
+  for (const auto& [mi, local] : center.comps) {
+    if (moved[mi] < 0)
+      continue;
+    piece.center.comps.emplace_back(moved[mi], local);
+    if (mi == seed)
+      piece.reacting.push_back(local);
+  }
+  std::sort(piece.reacting.begin(), piece.reacting.end());
+  for (int const mi : center.mols)
+    if (moved[mi] >= 0)
+      piece.center.mols.push_back(moved[mi]);
+  return piece;
+}
+
+// A slot whose molecules form two pieces that no bond of the pattern joins,
+// such as the `L(r).R(l)` of a ring closure, counted as a product (issue #174).
+//
+// Its matches at one seed are the matches of the seed's own piece there, each
+// with every match of the other piece in the seed's complex.  Nothing links the
+// two choices: the pieces share no bond and no molecule type, so no molecule can
+// serve both.  A center image of the slot is an image of each piece, so the
+// distinct images multiply as well.  The second factor is the same for every
+// seed of a complex and is worked out once (Engine::Impl::rest_in_complex),
+// where the walk went over the whole complex again for each of them.
+struct SlotProduct {
+  bool enabled = false;
+  SlotPiece own;  // holds the slot's seed
+  SlotPiece rest; // seeded in its center, so that its images name the seed
+};
+
+// The product for slot [start, end) of `rule`, not enabled where it does not
+// apply: a slot of another shape, one with a piece that is pure context (which
+// has no image to count), or a rule priced one instance at a time.
+SlotProduct build_slot_product(const Rule& rule, int start, int end, int seed,
+                               const SlotCenter& center) {
+  SlotProduct sp;
+  const Pattern& pat = rule.reactant_pattern;
+  if (end - start <= 1 || rule.molecularity > 2 || rule.reactant_pattern_starts.size() > 2 ||
+      rule.rate_law.is_local || rule.rate_law.type == RateLawType::FunctionProduct ||
+      !center.has_mol(seed))
+    return sp;
+
+  std::vector<char> const own = slot_bonded_to(pat, start, end, seed);
+  int other = start;
+  while (other < end && own[other] != 0)
+    ++other;
+  if (other == end)
+    return sp;
+  std::vector<char> const rest = slot_bonded_to(pat, start, end, other);
+  int rest_seed = -1;
+  for (int mi = start; mi < end; ++mi) {
+    if (own[mi] == 0 && rest[mi] == 0)
+      return sp; // a third piece
+    if (rest[mi] == 0)
+      continue;
+    for (int mj = start; mj < end; ++mj)
+      if (own[mj] != 0 && pat.molecules[mi].type_index == pat.molecules[mj].type_index)
+        return sp;
+    if (rest_seed < 0 && center.has_mol(mi))
+      rest_seed = mi;
+  }
+  if (rest_seed < 0)
+    return sp;
+
+  sp.own = make_slot_piece(pat, own, seed, center);
+  sp.rest = make_slot_piece(pat, rest, rest_seed, center);
+  sp.enabled = true;
+  return sp;
+}
+
+// The distinct center images of `piece` over its matches seeded at `mol_id`.
+int count_slot_piece(const AgentPool& pool, int mol_id, const SlotPiece& piece,
+                     const Model& model) {
+  int const n = static_cast<int>(piece.pat.molecules.size());
+  if (n == 1)
+    return count_embeddings_single(pool, mol_id, piece.pat.molecules[0], model, nullptr,
+                                   &piece.reacting);
+  return count_slot_instances(pool, mol_id, piece.pat, model, 0, n, piece.seed, piece.adj,
+                              piece.center);
+}
+
 // Can the bond by which a match reaches some molecule of the slot
 // [start, end), other than its seed, leave open where another of that
 // molecule's pattern bonds goes?  `B(a!1,c!2)` on a B(a,c,c) reached through
@@ -2983,6 +3099,9 @@ struct RuleState {
   //     slot_has_partner_choice).
   bool ctx_walk_a = false;
   bool ctx_walk_b = false;
+  // Slot A / B is two unjoined pieces, counted as a product (issue #174).
+  SlotProduct product_a;
+  SlotProduct product_b;
   // Local (within-seed-molecule) indices of pattern components that are
   // operated on by the rule.  Used to deduplicate injective embeddings that
   // differ only in which non-reacting pattern components target which
@@ -3893,6 +4012,16 @@ struct Engine::Impl {
   // complex id.  Kept separate from local_rate_cache because the A- and
   // B-side factors are distinct functions over the same complex ids.
   std::unordered_map<int, double> local_rate_cache_b;
+
+  // How many matches of a SlotProduct's `rest` each complex holds, by slot and
+  // by the first molecule the pool lists for the complex.  An entry stands
+  // while its `epoch` is rest_epoch_: for one rule, over an unchanged pool.
+  struct RestCount {
+    uint64_t epoch = 0;
+    int count = 0;
+  };
+  std::vector<RestCount> rest_counts_[2];
+  uint64_t rest_epoch_ = 1;
 
   // Per-event record of which components of which molecules were mutated by
   // the current firing.  Populated by fire_rule for each StateChange /
@@ -5562,6 +5691,13 @@ struct Engine::Impl {
             two_slot && rule.molecularity == 2 && rule.reactant_pattern_starts.size() == 2 &&
             walks(rs.center_b, rule.reactant_pattern_starts[1], n_rp_mols, rs.seed_pat_b);
       }
+      rs.product_a = SlotProduct{};
+      rs.product_b = SlotProduct{};
+      if (rule.molecularity >= 1)
+        rs.product_a = build_slot_product(rule, start_a, end_a, rs.seed_pat_a, rs.center_a);
+      if (rule.molecularity == 2 && rule.reactant_pattern_starts.size() == 2)
+        rs.product_b = build_slot_product(rule, rule.reactant_pattern_starts[1], n_rp_mols,
+                                          rs.seed_pat_b, rs.center_b);
 
       // Collect reacting-component LOCAL indices within the seed molecules of
       // each reactant pattern.  These drive embedding deduplication in
@@ -6948,10 +7084,12 @@ struct Engine::Impl {
   // A two-slot rule's count of its multi-molecule slot `slot` (0 = A,
   // 1 = B) at molecule `mid`.  A pure-context slot that a breadth-first walk
   // could miss a match of (see ctx_walk_a) is counted by the walk its sampler
-  // draws from (count_ctx_walk, issues #216 and #236); every other
-  // slot by count_multi_mol_fast.
+  // draws from (count_ctx_walk, issues #216 and #236); one of two unjoined
+  // pieces as a product (issue #174); every other slot by count_multi_mol_fast.
   int count_multi_slot(const Rule& rule, const RuleState& rs, int slot, int mid) {
     bool const b = slot != 0;
+    if ((b ? rs.product_b : rs.product_a).enabled)
+      return count_slot_product(rule, rs, slot, mid);
     int const seed = b ? rs.seed_pat_b : rs.seed_pat_a;
     const PatternAdj& adj = b ? rs.pat_adj_b : rs.pat_adj_a;
     if (b ? rs.ctx_walk_b : rs.ctx_walk_a)
@@ -6961,6 +7099,45 @@ struct Engine::Impl {
     return count_multi_mol_fast(pool, mid, rule.reactant_pattern, model, slot_begin(rule, slot),
                                 slot_end(rule, slot), seed, adj, &cm_profile_, &cmm_fc_profile_,
                                 b ? &rs.fm_b : &rs.fm_a, b ? &rs.center_b : &rs.center_a);
+  }
+
+  // The count of a slot that is a SlotProduct, at molecule `mid`.
+  int count_slot_product(const Rule& rule, const RuleState& rs, int slot, int mid) {
+    const SlotProduct& sp = slot != 0 ? rs.product_b : rs.product_a;
+    int const own = count_slot_piece(pool, mid, sp.own, model);
+    int const count = own == 0 ? 0 : own * rest_in_complex(sp.rest, slot, mid);
+    if constexpr (kSlotProductInvariant) {
+      int const walked = count_slot_instances(
+          pool, mid, rule.reactant_pattern, model, slot_begin(rule, slot), slot_end(rule, slot),
+          slot != 0 ? rs.seed_pat_b : rs.seed_pat_a, slot != 0 ? rs.pat_adj_b : rs.pat_adj_a,
+          slot != 0 ? rs.center_b : rs.center_a);
+      if (walked != count) {
+        std::fprintf(stderr,
+                     "[SlotProduct mismatch] rule=%s slot=%d seed_mol=%d product=%d walked=%d\n",
+                     rule.name.c_str(), slot, mid, count, walked);
+        std::abort();
+      }
+    }
+    return count;
+  }
+
+  // The matches of `rest` in the complex of molecule `mid`, counted once per
+  // complex until rest_epoch_ moves on.
+  int rest_in_complex(const SlotPiece& rest, int slot, int mid) {
+    const auto& members = pool.molecules_in_complex(pool.complex_of(mid));
+    auto& counts = rest_counts_[slot];
+    if (static_cast<int>(counts.size()) < pool.molecule_count())
+      counts.resize(pool.molecule_count());
+    RestCount& c = counts[members.front()];
+    if (c.epoch != rest_epoch_) {
+      c.epoch = rest_epoch_;
+      c.count = 0;
+      int const type = rest.pat.molecules[rest.seed].type_index;
+      for (int const m : members)
+        if (pool.molecule(m).type_index == type)
+          c.count += count_slot_piece(pool, m, rest, model);
+    }
+    return c.count;
   }
 
   // Effective reactant counts for compute_propensity: the complex count for a
@@ -7071,6 +7248,7 @@ struct Engine::Impl {
       return;
     }
 
+    ++rest_epoch_;
     rs.a_total = 0;
     rs.b_total = 0;
     rs.a_only_total = 0;
@@ -9420,7 +9598,8 @@ struct Engine::Impl {
   // does add to `rule_local_rate_evals`, and it reads and fills
   // `local_rate_cache` and `local_rate_cache_b`.  Those hold one rule's rates
   // by complex, so the caller clears them when it moves to another rule, or
-  // when the pool or anything else the rate depends on has changed.
+  // when the pool or anything else the rate depends on has changed.  It moves
+  // rest_epoch_ on at the same points, for the counts of rest_in_complex.
   RM_ALWAYS_INLINE void compute_mol_row(const RowRule& rr, int mid, PerMolRuleData& nd,
                                         PerMolRuleAux& ndx) {
     int const ri = rr.ri;
@@ -10284,6 +10463,7 @@ struct Engine::Impl {
       // wrong (it made AN/ANx fail the corpus tier; issue #10).
       local_rate_cache.clear();
       local_rate_cache_b.clear();
+      ++rest_epoch_;
       if constexpr (kIncrUpdateProfile)
         incr_profile_.rule_local_rate_cache_clears++;
 
@@ -12668,6 +12848,7 @@ struct Engine::Impl {
     bool const priced_a = (rs.has_local_rates || priced_b) && !audit_unpriceable(ri);
     local_rate_cache.clear();
     local_rate_cache_b.clear();
+    ++rest_epoch_;
 
     double a = 0, b = 0, a_only = 0, b_only = 0, ab_both = 0, self_pair = 0;
     double local_a = 0, local_b = 0;

@@ -87,6 +87,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- **Ring closure in large complexes is counted in time proportional to the
+  complex, not to its square (issue #174).** For a reactant such as
+  `L(r).R(l)`, whose molecules no bond in the pattern joins, every ligand of a
+  complex searched the whole complex after each binding or release. The free
+  sites of the complex are now counted once for all its ligands.
+  `rm_tlbr_rings`, with rings in aggregates of a few hundred molecules, runs
+  12 times faster (21.3 s to 1.8 s). The output is unchanged.
+
 - **A Fixed (`$`) species no longer slows every event in proportion to its
   count (issue #217).** The clamp scanned every molecule of the species' type
   after each event. It now keeps a list of the copies. With `$S(r) 100000`, a

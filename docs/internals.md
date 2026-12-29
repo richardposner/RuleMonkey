@@ -250,6 +250,15 @@ bond constraints. Three layers:
   on a per-molecule tag — and is generally not the slot's first molecule;
   `RuleState::seed_pat_a/_b` and `NaryState::slot_seed` hold it, and
   `slot_begin`/`slot_end` bound the slot.
+- `count_slot_product` — patterns of two pieces that no pattern bond joins,
+  such as the `L(r).R(l)` of a ring closure (issue #174). The count at a seed
+  is the matches of the seed's own piece times the matches of the other piece
+  in the seed's complex. The second number is the same for every seed of the
+  complex, so `rest_in_complex` counts it once per rule and event, where
+  `count_slot_instances` goes over the whole complex again for each seed.
+  `build_slot_product` takes a slot if the pieces share no molecule type and
+  each has a part of the reaction center, in a rule with one or two reactants
+  and no local rate. Draws still go through `collect_slot_instances`.
 - `count_ctx_walk` — pure-context multi-molecule patterns that the generic
   body below could miss a match of: those the pattern's own bonds do not
   join (issue #216), and those they join through a molecule with two or more
@@ -279,7 +288,8 @@ refactoring either path, off before benchmarking.
 `kSingleMatchInvariant` does the same for `count_embeddings_single`
 against `count_embeddings_single_reference`: the count and the list of
 assignments must agree, in order, since the samplers index that list with
-a random draw.
+a random draw. `kSlotProductInvariant` checks `count_slot_product` against
+`count_slot_instances`, and is on wherever the recount audit is.
 
 ## Complex tracking
 
