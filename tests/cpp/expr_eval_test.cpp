@@ -20,6 +20,8 @@
 //        - `^` is right-associative: `2^3^2 = 2^9 = 512`
 //        - `==` / `!=` are bit-exact (NFsim/muParser parity), NOT
 //          epsilon-based
+//        - arithmetic is computed in the order it is written: `a/3/7` is
+//          not regrouped into `a/21` (issue #279)
 //        - 3-arg `if(c,a,b)` lazily evaluates only the taken branch
 //        - the `ln` alias is natural log
 //        - ExprTk's own statements (`k := 5`, `a; b`, a `~` block, ...),
@@ -191,6 +193,34 @@ void test_double_equality_exact() {
   check(eval("1.0 < 2.0") == 1.0, "1 < 2");
   check(eval("2.0 <= 2.0") == 1.0, "2 <= 2");
   check(eval("3.0 >= 3.0") == 1.0, "3 >= 3");
+}
+
+// ExprTk regroups arithmetic when it parses, `a/3/7` into `a/21`, which moves
+// the last bit of some results and can keep finite what overflows as written.
+// The vendored layer turns that off (lanl/bngsim#2554, issue #279).  Each value
+// here is one at which the two orders differ.
+void test_arithmetic_as_written() {
+  auto const at = [](const std::string& src, double a) {
+    bngsim::ExprTkEvaluator ev;
+    ev.define_variable("a", &a);
+    return ev.evaluate(ev.compile(src));
+  };
+  struct Case {
+    const char* src;
+    double a;
+    double written;
+    double regrouped;
+  };
+  for (const Case& c : {
+           Case{"a/3/7", 5.0, (5.0 / 3.0) / 7.0, 5.0 / 21.0},
+           Case{"(a/3)/7", 5.0, (5.0 / 3.0) / 7.0, 5.0 / 21.0},
+           Case{"(0.1*a)*0.7", 0.1, (0.1 * 0.1) * 0.7, (0.1 * 0.7) * 0.1},
+           Case{"(a-0.1)-0.2", 0.4, (0.4 - 0.1) - 0.2, 0.4 - (0.1 + 0.2)},
+       }) {
+    check(c.written != c.regrouped, std::string(c.src) + " tells the two orders apart");
+    check(at(c.src, c.a) == c.written, std::string(c.src) + " is computed as written");
+  }
+  check(std::isinf(at("(a/1e-10)/1e10", 1e300)), "(a/1e-10)/1e10 overflows as written");
 }
 
 // ---------------------------------------------------------------------------
@@ -703,6 +733,7 @@ int main() {
     test_strip_and_reads_clock();
     test_unary_minus_and_power();
     test_double_equality_exact();
+    test_arithmetic_as_written();
     test_if_lazy_ternary();
     test_builtins_and_variables();
     test_exprtk_statements_refused();
@@ -722,9 +753,8 @@ int main() {
     std::fprintf(stderr, "\n%d assertion(s) failed\n", g_failures);
     return 1;
   }
-  std::fprintf(stderr,
-               "OK: expr layer (collect_variables, strip_slot_call_args, reads_clock, "
-               "unary -, ^ assoc, bit-exact ==, lazy if, builtins, var binding, rate-law scanners, "
-               "BNG2 operators) all pass\n");
+  std::fprintf(stderr, "OK: expr layer (collect_variables, strip_slot_call_args, reads_clock, "
+                       "unary -, ^ assoc, bit-exact ==, arithmetic as written, lazy if, builtins, "
+                       "var binding, rate-law scanners, BNG2 operators) all pass\n");
   return 0;
 }

@@ -5,11 +5,11 @@
     "name": "BNGsim",
     "repo_remote": "git@github.com:lanl/bngsim.git",
     "repo_subdir": ".",
-    "branch_or_ref": "006ce230b57e58e3c670f9a8e473748232d52a52",
+    "branch_or_ref": "af65a60a9f33eb7acae6d321c6bbba133b4accb8",
     "current_branch": "HEAD",
-    "commit": "006ce230b57e58e3c670f9a8e473748232d52a52"
+    "commit": "af65a60a9f33eb7acae6d321c6bbba133b4accb8"
   },
-  "imported_at_utc": "2026-12-26T14:31:32+00:00",
+  "imported_at_utc": "2027-01-01T16:34:15+00:00",
   "files": {
     "exprtk_header": {
       "path": "third_party/exprtk/exprtk.hpp",
@@ -32,11 +32,18 @@
       "bytes": 9966,
       "description": "BNGsim BNG<->ExprTk compatibility primitives (GH #49)"
     },
+    "exprtk_as_written_header": {
+      "path": "third_party/bngsim_expr/include/bngsim/exprtk_as_written.hpp",
+      "source_path": "include/bngsim/exprtk_as_written.hpp",
+      "sha256": "384b1c0ae2383b5e6a9d532f2164b8257311583a19b36edfdb5d51c09656c26c",
+      "bytes": 5082,
+      "description": "ExprTk with its regrouping of arithmetic turned off (lanl/bngsim#2169)"
+    },
     "dual_header": {
       "path": "third_party/bngsim_expr/include/bngsim/dual.hpp",
       "source_path": "include/bngsim/dual.hpp",
-      "sha256": "bbb0a5851d81ff66e7c2e0adcbbe47781724f8d7c04d44ef5a633e5c58d509b2",
-      "bytes": 45108,
+      "sha256": "18ca53b80402fcad3a0a76472b69a3cef6398b1aa1b1e401435e16fbe5e5ac66",
+      "bytes": 46516,
       "description": "BNGsim forward-mode dual number type (lanl/bngsim#1330)"
     },
     "c_locale_numbers_header": {
@@ -56,15 +63,15 @@
     "exprtk_dual_header": {
       "path": "third_party/bngsim_expr/src/exprtk_dual.hpp",
       "source_path": "src/exprtk_dual.hpp",
-      "sha256": "dc322e8faee1889ae2873bdf76890dffc61cbad66615f64b7ae07244ad090aee",
-      "bytes": 14314,
+      "sha256": "988d9240de8b7126bdf03ed758ed97bd90c756de7f634c1eca851364931f46b1",
+      "bytes": 14300,
       "description": "ExprTk-on-Dual numeric overloads (lanl/bngsim#1330)"
     },
     "expression_source": {
       "path": "third_party/bngsim_expr/src/expression.cpp",
       "source_path": "src/expression.cpp",
-      "sha256": "7ab27a66fda83f2560ac6cb6bf3cd02a3e0dd347f9e5a871d4f08cc0b3af1e70",
-      "bytes": 162169,
+      "sha256": "11fcee9395afccd14f36134b1853a2fa17cdcd597bdbf938f72f47d485879efa",
+      "bytes": 175234,
       "description": "BNGsim ExprTkEvaluator implementation"
     }
   },

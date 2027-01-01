@@ -23,6 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The phase timers run only when they are printed.** The engine read the
   clock five times an event for the report `RM_PRINT_TIMING=1` prints, whether
   or not it was asked for. That was 5 to 7% of a run with cheap events.
+- **A standalone build computes arithmetic in the order it is written** (issue
+  #279). ExprTk regroups it when it parses, so `(a/3)/7` was computed as `a/21`.
+  The two can differ in the last bit, and by more at the ends of the range:
+  `(a/1e-10)/1e10` with `a` = 1e300 gave 1e300, where the text as written
+  overflows. A rate law or function that chains multiplications and divisions,
+  or additions and subtractions, can change so, and a run that reads one can
+  then take another path from the same seed. None of our test models changes.
+  The change comes with the vendored BNGsim expression layer, which moves from
+  lanl/bngsim `006ce23` to `af65a60` (lanl/bngsim#2554) and gains a header,
+  `exprtk_as_written.hpp`. ExprTk itself does not change. Inside a BNGsim build
+  RuleMonkey links BNGsim's own layer, so the change reaches it from there.
 
 ### Fixed
 

@@ -59,6 +59,11 @@ FILES = {
         "source_path": "include/bngsim/expr_compat.hpp",
         "description": "BNGsim BNG<->ExprTk compatibility primitives (GH #49)",
     },
+    "exprtk_as_written_header": {
+        "path": "third_party/bngsim_expr/include/bngsim/exprtk_as_written.hpp",
+        "source_path": "include/bngsim/exprtk_as_written.hpp",
+        "description": "ExprTk with its regrouping of arithmetic turned off (lanl/bngsim#2169)",
+    },
     "dual_header": {
         "path": "third_party/bngsim_expr/include/bngsim/dual.hpp",
         "source_path": "include/bngsim/dual.hpp",

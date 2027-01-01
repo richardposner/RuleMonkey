@@ -9,13 +9,14 @@ target instead.
 
 Source repo  : git@github.com:lanl/bngsim.git
 Source subdir: .
-Pinned commit: 006ce230b57e58e3c670f9a8e473748232d52a52
+Pinned commit: af65a60a9f33eb7acae6d321c6bbba133b4accb8
 Metadata     : third_party/bngsim_expr/VENDOR.json
 
 Vendored files (copied verbatim, no edits):
   third_party/exprtk/exprtk.hpp <- bngsim third_party/exprtk/exprtk.hpp
   third_party/bngsim_expr/include/bngsim/expression.hpp <- bngsim include/bngsim/expression.hpp
   third_party/bngsim_expr/include/bngsim/expr_compat.hpp <- bngsim include/bngsim/expr_compat.hpp
+  third_party/bngsim_expr/include/bngsim/exprtk_as_written.hpp <- bngsim include/bngsim/exprtk_as_written.hpp
   third_party/bngsim_expr/include/bngsim/dual.hpp <- bngsim include/bngsim/dual.hpp
   third_party/bngsim_expr/include/bngsim/c_locale_numbers.hpp <- bngsim include/bngsim/c_locale_numbers.hpp
   third_party/bngsim_expr/src/exprtk_dual_pre.hpp <- bngsim src/exprtk_dual_pre.hpp
