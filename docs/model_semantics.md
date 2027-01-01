@@ -846,15 +846,15 @@ Two things follow for the sampler, and both are enforced:
   on the D extends to `A(d!1).D(d!1)`. Treating the dead end as a null event
   instead would fire the rule slow by exactly the fraction that dead-ends —
   a factor of 2 in that example.
-- **The whole assignment must be injective.** Rejecting same-molecule
-  *seeds* is not enough: a molecule pulled in through one pattern's bonds
-  can be another pattern's match as well (`A(s,d!1).A(s,d!1) + A(s)` can
-  draw the dimer's second A for the second slot), and firing on that
-  consumes one molecule twice — under `DeleteMolecules`, deleting it twice.
-  Such a draw is rejected as a null event. The propensity counts it, so the
-  rejection makes the realized rate the injective count exactly rather than
-  approximately. Two patterns can share a molecule only when their seeds
-  share a complex, so the check that applies the `+` is what rejects them.
+- **The reactants must come from different complexes.** That is BNGL's
+  `+`, and rejecting same-molecule *seeds* is not enough for it. The
+  propensity also counts the pairs whose seeds share a complex. Such a draw
+  is rejected as a null event, so the realized rate is exactly the count
+  over different complexes, as in BNG2's network. The same check keeps one
+  molecule from being consumed twice: a molecule pulled in through one
+  pattern's bonds can be another pattern's match as well
+  (`A(s,d!1).A(s,d!1) + A(s)` can draw the dimer's second A for the second
+  slot), but the two seeds are then in one complex.
 
 ## MatchOnce
 
@@ -997,21 +997,23 @@ Within a slot, the embedding is drawn from the seed embeddings that actually
 extend to a whole match — the ones `c_i(m)` counted, as described under
 "Multi-molecule reactant patterns" above.
 
-A multi-molecule pattern needs one more step. Seed distinctness does not
-prevent a molecule pulled into one slot's complex from also being another
-slot's seed, or from sitting inside another slot's complex — firing on such
-a draw would consume one molecule twice. Those draws are counted by the
-propensity above and rejected by the sampler as null events, so the realized
-rate is the injective count `D_inj` exactly:
+The `+` needs one more step: the seeds must sit in `n` different complexes,
+not only be `n` different molecules. Draws in which two seeds share a complex
+are counted by the propensity above and rejected by the sampler as null
+events. They include every draw that would consume one molecule twice, since
+the molecules a pattern pulls in are in its seed's complex. So where `D` is
+the sum above, and `D_cx` the same sum over seeds in different complexes, the
+realized rate is `D_cx` exactly, as in BNG2's network:
 
 ```
-D · k · sf · (D_inj / D)  =  D_inj · k · sf
+D · k · sf · (D_cx / D)  =  D_cx · k · sf
 ```
 
 This is the same inflated-propensity/null-event trick the bimolecular
 sampler uses for same-molecule and same-complex draws; the cost is wasted
-SSA cycles in proportion to how often two seeds share a complex, which is
-rare.
+SSA cycles in proportion to how often two seeds share a complex. That is
+rare in a population of small complexes, and can be most draws when the
+matches sit in a few large ones.
 
 ### What is and is not covered
 

@@ -2610,25 +2610,22 @@ struct PerMolRuleAux {
 // measure `D` integrates.  For a rule of single-molecule slots that is the
 // whole story: no null events are spent on coincidence and the SSA is exact.
 //
-// Distinctness with multi-molecule slots (issue #26).  Seed distinctness is
-// no longer enough — a molecule pulled into slot i's complex may be the seed
-// of slot j, or sit inside slot j's complex too, and firing on such a draw
-// would consume one molecule twice.  `D` counts those tuples, so it is an
-// upper bound on the true count `D_inj` (the same sum restricted to draws
-// whose *whole* pattern-molecule assignment is injective).  The draw is
-// therefore rejected as a null event unless the full assignment is
-// injective, which realizes
+// The `+` (issues #26, #139).  Distinct seeds are not enough: BNGL takes the
+// reactants from different complexes, and `D` also counts the tuples in which
+// two seeds share one.  (Those include every tuple that would consume one
+// molecule twice, through a molecule pulled into one slot that another slot
+// matches too: a slot's molecules are all in its seed's complex.)  So `D` is
+// an upper bound on the true count `D_cx`, the same sum restricted to seeds
+// in n different complexes.  The sampler rejects any other draw as a null
+// event, which realizes
 //
-//     D · k · sf · (D_inj / D)  =  D_inj · k · sf
+//     D · k · sf · (D_cx / D)  =  D_cx · k · sf
 //
 // exactly — the standard inflated-propensity/null-event trick the
 // bimolecular sampler already uses for same-molecule and same-complex
-// draws.  The sampler rejects any draw whose seeds share a complex, and two
-// slots can share a molecule only there.  The cost is wasted SSA cycles in
-// proportion to how often that happens, which is rare.
-// Deflating `D` to `D_inj` exactly would mean expanding over which
-// *pattern molecules* coincide rather than which slots — combinatorially
-// far worse, for a correction that changes nothing statistically.
+// draws.  The cost is wasted SSA cycles in proportion to how often two seeds
+// share a complex: rare in a population of small complexes, and most draws
+// when the matches sit in a few large ones.
 // ---------------------------------------------------------------------------
 
 constexpr int kMaxNarySlots = 6;
@@ -2759,11 +2756,10 @@ struct NaryState {
   // Then Σ_m c_j(m) is the number of matching complexes, which is the count
   // BNG's network expansion gives that slot, while D stays a molecule-level
   // sum and the partition-lattice expansion, the seed-distinctness retry, the
-  // full-assignment injectivity check and the per-slot sampler all keep
-  // working unchanged.  The sampler in particular needs no per-complex case
-  // at all: drawing ∝ c_j(m) already draws a matching complex uniformly and
-  // fires its representative, which is exactly the count/draw agreement
-  // issue #33 had to add by hand on the two-slot path.
+  // same-complex check and the per-slot sampler all keep working unchanged.  The sampler in
+  // particular needs no per-complex case at all: drawing ∝ c_j(m) already draws a matching complex
+  // uniformly and fires its representative, which is exactly the count/draw agreement issue #33 had
+  // to add by hand on the two-slot path.
   //
   // `raw` is what the tally is built from — the slot's actual embedding count
   // per molecule, which decides membership — and `counts` holds the indicator
@@ -9661,8 +9657,8 @@ struct Engine::Impl {
   // Whether a drawn firing of an Arrhenius rule on the exact path fires
   // (issue #109): with probability its own rate, counted on the complexes it
   // joins or parts, over the weights it was drawn against.  A binding rule
-  // joins two complexes, as BNG2 applies a rule with two reactant patterns,
-  // so a pair already in one complex never fires.
+  // has two reactant patterns, so select_reactants has already rejected a
+  // pair in one complex.
   bool arrhenius_accepts(int ri, const ReactionMatch& match) {
     const Rule& rule = model.rules[ri];
     const ArrheniusExact& ax = *rule.rate_law.arrhenius;
@@ -9671,8 +9667,6 @@ struct Engine::Impl {
     int const d = match.comp_ids[ax.flat[1]];
     int const x = pool.mol_of_comp(c);
     int const y = pool.mol_of_comp(d);
-    if (ax.binding && pool.complex_of(x) == pool.complex_of(y))
-      return false;
     PoolView const view(pool, model.arrhenius.slot_names);
     // A rule split by class takes only the pairs whose end-1 site is in its
     // class (ArrheniusExact::split); a molecule with sites in several
@@ -10892,13 +10886,12 @@ struct Engine::Impl {
       }
 
       // BNGL's `+`: the reactants come from different complexes.  Applied
-      // pairwise, as a null event, matching the two-slot behaviour.  This is
+      // pairwise, as a null event, matching the two-slot behaviour.  The
+      // propensity counts these draws, so rejecting them realizes the count
+      // over different complexes exactly (see the NaryState comment).  This is
       // also what keeps a firing from consuming one molecule twice (issue
-      // #26): the distinctness above is over the n seeds only, and a slot
-      // that spans several molecules may hold one that another slot can
-      // match, but both slots' molecules are then in one complex.  The
-      // propensity counts those draws, so rejecting them here realizes the
-      // injective count exactly (see the NaryState comment).
+      // #26): a slot that spans several molecules may hold one that another
+      // slot matches, but both slots' seeds are then in one complex.
       for (int i = 0; i < ns.n_slots; ++i)
         for (int j = i + 1; j < ns.n_slots; ++j)
           if (pool.complex_of(chosen[i]) == pool.complex_of(chosen[j])) {
@@ -11233,8 +11226,8 @@ struct Engine::Impl {
       // twice: a molecule pulled in through one pattern's bonds can be the
       // other pattern's match as well (`A(s,d!1).A(s,d!1) + A(s)` can draw
       // the dimer's second A for slot B), but then both are in one complex.
-      // The propensity counts those draws, so rejecting them here as null
-      // events realizes the injective count exactly.
+      // The propensity counts same-complex pairs, so rejecting them here as
+      // null events realizes the count over different complexes exactly.
       if (pool.complex_of(mol_a) == pool.complex_of(mol_b)) {
         if constexpr (kSelectReactantsProfile)
           sr_profile_.bimol_same_cx_rejects++;

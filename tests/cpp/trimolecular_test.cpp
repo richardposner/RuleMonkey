@@ -35,15 +35,17 @@
 //   4. Overlapping patterns (a slot whose complex holds a molecule another
 //      slot can also match) neither double-consume a molecule nor skew the
 //      rate: the propensity counts those draws and the sampler rejects them
-//      as null events, so the realized rate is the injective count exactly.
-//      Two slots can share a molecule only when their seeds share a complex,
-//      so the same-complex check is what rejects them.
+//      as null events.  Two slots can share a molecule only when their seeds
+//      share a complex, so the same-complex check is what rejects them.
 //   5. A multi-molecule slot draws among the seed embeddings that actually
 //      extend to a match, not among all of them: a seed molecule can offer
 //      an embedding that dead-ends, and treating that as a null event would
 //      halve the rate.
 //   6. An n-ary shape the path does *not* implement is still refused at
 //      load, rather than going back to silently never firing.
+//   7. The reactants come from different complexes, not merely from
+//      different molecules: on A.A dimers, `A + A + A` never takes both A of
+//      one dimer.
 
 #include "rulemonkey/simulator.hpp"
 
@@ -320,14 +322,36 @@ void test_unsupported_shape_still_refused(const std::string& xml,
   }
 }
 
+// (8) BNGL's `+` takes the reactants from different complexes.  Each rule
+//     takes three identical one-molecule reactants, so no draw can overlap and
+//     only the complexes tell a good draw from a bad one.  rA has two A.A
+//     dimers: four molecules to choose from but two complexes, so it never
+//     fires.  Testing the molecules alone, it would fire at 4·3·2/6 = 4 per
+//     unit time.  rB has three B.B dimers and fires exactly twice, one B of
+//     each dimer at a time, which shows that the check lets a good draw
+//     through.  BNG2's network, run by SSA, makes the same 0 and 2.
+void test_reactants_from_different_complexes(const std::string& xml) {
+  for (int seed = 1; seed <= 20; ++seed) {
+    rulemonkey::RuleMonkeySimulator sim(xml);
+    auto r = sim.run({0.0, 100.0, 2}, static_cast<std::uint64_t>(seed));
+    std::string const at = " (seed " + std::to_string(seed) + ")";
+    check(final_value(r, "PA_made") == 0.0,
+          "three reactants taken from two complexes: PA_made must be 0, got " +
+              std::to_string(final_value(r, "PA_made")) + at);
+    check(final_value(r, "PB_made") == 2.0,
+          "three reactants on three dimers must react twice: PB_made must be 2, got " +
+              std::to_string(final_value(r, "PB_made")) + at);
+  }
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
-  if (argc < 10) {
+  if (argc < 11) {
     std::fprintf(stderr, "Usage: trimolecular_test <reproducer_xml> <rate_xml> "
                          "<multimol_xml> <overlap_xml> <deadend_xml> "
                          "<overlap_delete_xml> <disjoint_xml> <toomany_xml> "
-                         "<ratelaw_xml>\n");
+                         "<ratelaw_xml> <complexes_xml>\n");
     return 2;
   }
 
@@ -343,6 +367,7 @@ int main(int argc, char* argv[]) {
     test_unsupported_shape_still_refused(argv[7], "disconnected complex");
     test_unsupported_shape_still_refused(argv[8], "n-ary limit");
     test_unsupported_shape_still_refused(argv[9], "rate law");
+    test_reactants_from_different_complexes(argv[10]);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "FAIL: exception: %s\n", e.what());
     ++g_failures;

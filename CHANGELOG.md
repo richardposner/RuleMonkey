@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - **`set_block_same_complex_binding` and the `-no-bscb` flag** (issue #139),
-  deprecated since 3.13.0. RuleMonkey now always applies BNGL's `+`: the
+  deprecated since 3.13.0. The warning they printed said 4.0; they go now
+  instead. RuleMonkey now always applies BNGL's `+`: the
   reactants of a rule come from different complexes, and its products end in
   different complexes. That was the default, so runs that did not turn it off
   give the same output as before. A program that calls the method no longer

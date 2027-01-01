@@ -1254,8 +1254,9 @@ add_test(
 # closed-form k·sf·N(N-1)(N-2) on a constant-population fixture (the check a
 # wrong symmetry factor fails), that a `.`-joined reactant complex is
 # accepted and its overlapping matches neither double-consume a molecule nor
-# skew the rate (#26), and that shapes outside the implemented path are still
-# refused rather than going quietly inert again.
+# skew the rate (#26), that the reactants come from different complexes (#139),
+# and that shapes outside the implemented path are still refused rather than
+# going quietly inert again.
 add_executable(trimolecular_test cpp/trimolecular_test.cpp)
 target_link_libraries(trimolecular_test PRIVATE rulemonkey)
 
@@ -1271,6 +1272,7 @@ add_test(
         ${_rulemonkey_test_dir}/cpp/trimolecular_disjoint_model.xml
         ${_rulemonkey_test_dir}/cpp/trimolecular_toomany_model.xml
         ${_rulemonkey_test_dir}/cpp/trimolecular_ratelaw_model.xml
+        ${_rulemonkey_test_dir}/cpp/trimolecular_complexes_model.xml
 )
 
 # Bimolecular multi-molecule reactant rate parity: the sampler weights the
@@ -1530,9 +1532,9 @@ if(TARGET rm_driver)
     set_tests_properties(rm_driver_reps_sd_out_unwritable PROPERTIES
         PASS_REGULAR_EXPRESSION "cannot open --sd-out path")
 
-    # -bscb names what every run does, so it is accepted and changes nothing;
-    # -no-bscb, which turned it off, is refused by name (issue #139).  A PASS
-    # regex ignores the exit code, so the exit code has a test of its own.
+    # -bscb names what every run does, so it is still accepted; -no-bscb,
+    # which turned it off, is refused by name (issue #139).  A PASS regex
+    # ignores the exit code, so the exit code has a test of its own.
     add_test(
         NAME rm_driver_bscb_accepted
         COMMAND rm_driver ${_rulemonkey_test_dir}/reference/nfsim/xml/A_plus_A.xml 1 2 7 -bscb
