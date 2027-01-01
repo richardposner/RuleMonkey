@@ -404,9 +404,9 @@ struct SrProfile {
   uint64_t uni_mm_gen_null = 0;
   uint64_t bimol_embs_a_sum = 0;
   uint64_t bimol_embs_b_sum = 0;
-  // same_mol_rejects counts both the seed-vs-seed rejection and the wider
-  // injectivity rejection a multi-molecule pattern needs (a molecule reached
-  // through one pattern's bonds also matching the other slot).
+  // same_mol_rejects counts draws of one molecule as both seeds;
+  // same_cx_rejects, two seeds in one complex, which covers a molecule
+  // reached through one pattern's bonds also matching the other slot.
   uint64_t bimol_same_mol_rejects = 0;
   uint64_t bimol_same_cx_rejects = 0;
   uint64_t bimol_embs_empty = 0;

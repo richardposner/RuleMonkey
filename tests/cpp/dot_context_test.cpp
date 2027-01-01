@@ -9,10 +9,7 @@
 // 154 null events and no firing by t = 10, S(x~p) held at 500 against BNG2's
 // 370.4.  The unimolecular sampler placed the `.`-joined piece only after
 // committing to one bond, so `Ag(b!1).Bg(a!1).Bg(x~p)` on an A bonded to a
-// B(x~u) and a B(x~p) dead-ended on half its draws.  And under -no-bscb,
-// with both reactants in one complex, it drew one embedding of the context
-// pattern at random and rejected it if it ran through the other reactant,
-// firing the pair at a fraction of its rate.
+// B(x~u) and a B(x~p) dead-ended on half its draws.
 //
 // The fixtures are tests/bng_oracle/models/context_dot_joined.bngl and
 // context_dot_joined_b.bngl, where the bng_oracle suite scores every
@@ -25,7 +22,7 @@
 // first.  A count left stale by an event elsewhere in the complex shows up
 // here too: the complex stays in the matching set after its last match is
 // gone, and every draw of it is a null event.  Then the issue's rule on its
-// own, and the same-complex pair under -no-bscb, against their closed forms.
+// own against its closed form, and a pair in one complex, which never fires.
 //
 // context_site_choice.bngl (issue #236) holds the same requirement on context
 // patterns their bonds do join, through a molecule with two sites the next
@@ -172,35 +169,27 @@ void test_issue_model(const std::string& xml, const std::string& err_path) {
                         " null events over the runs, expected none");
 }
 
-// Under -no-bscb, the two reactants of `E(s~1).E(s~0) + E(t~p)` in one
-// linear trimer E(s~1,t~u)-E(s~0,t~u)-E(s~0,t~p): one reaction at k = 0.1,
-// since one of slot A's two embeddings avoids the E(t~p).  E(t~p) survives
-// to t = 10 with probability exp(-1) = 0.368; over 600 runs the SE is 0.020,
-// so 5 SE is 0.098.  Rejecting a random embedding that overlaps gave
-// exp(-0.5) = 0.607.
+// The two reactants of `E(s~1).E(s~0) + E(t~p)` in one linear trimer
+// E(s~1,t~u)-E(s~0,t~u)-E(s~0,t~p).  The `+` takes them from two complexes, so
+// the rule never fires and E(t~p) stays, although one of slot A's two
+// embeddings avoids it.  The pair is drawn about once a run (k = 0.1 to
+// t = 10), always as a null event, so a rule that fired would show within a
+// few of the 40 runs.
 void test_same_complex(const std::string& xml, const std::string& err_path) {
-  constexpr int kReps = 600;
-  double const p = std::exp(-1.0);
-  double const tol = 5.0 * std::sqrt(p * (1.0 - p) / kReps);
-  double sum = 0.0;
+  constexpr int kReps = 40;
   long long nulls = 0;
   for (int rep = 0; rep < kReps; ++rep) {
     rulemonkey::RuleMonkeySimulator sim(xml);
-    sim.set_block_same_complex_binding(false);
     rulemonkey::Result const res = sim.run({0.0, 10.0, 2}, 700 + static_cast<std::uint64_t>(rep));
     std::fflush(stderr);
     std::ifstream const ef(err_path);
     std::stringstream ss;
     ss << ef.rdbuf();
     nulls += parse_report(ss.str()).null_events;
-    sum += final_value(res, "Tp");
+    check(final_value(res, "Tp") == 1.0,
+          "dot_context_samecx: a pair in one complex fired, rep " + std::to_string(rep));
   }
-  double const mean = sum / kReps;
-  check(std::abs(mean - p) < tol, "dot_context_samecx: Tp(10) mean " + std::to_string(mean) +
-                                      ", expected " + std::to_string(p) + " +- " +
-                                      std::to_string(tol));
-  check(nulls == 0, "dot_context_samecx: " + std::to_string(nulls) +
-                        " null events over the runs, expected none");
+  check(nulls > 0, "dot_context_samecx: the pair was never drawn, so the test shows nothing");
 }
 
 } // namespace

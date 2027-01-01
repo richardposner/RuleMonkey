@@ -82,10 +82,10 @@ public:
   // run(ts, base_seed + i), so any one replicate can be reproduced alone.
   // Statistics are accumulated in replicate order whatever order the
   // workers finish in, so the result is bit-identical for every
-  // `n_threads`.  Parameter overrides, initial-amount overrides, the
-  // molecule limit and the bscb setting apply to every replicate, as they
-  // would to run().  Like run(), it may be called while a session is
-  // active and leaves the session untouched.
+  // `n_threads`.  Parameter overrides, initial-amount overrides and the
+  // molecule limit apply to every replicate, as they would to run().  Like
+  // run(), it may be called while a session is active and leaves the
+  // session untouched.
   //
   // This is the supported way to run replicates of one simulator in
   // parallel: run() itself must not be called concurrently on the same
@@ -530,22 +530,6 @@ public:
   // Throws std::runtime_error if `dt` is negative or not finite, or if a
   // session is currently active.
   void set_max_clock_step(double dt);
-
-  // DEPRECATED (issue #139): passing `false` is deprecated, and the method
-  // itself is removed in RuleMonkey 4.0, after which RuleMonkey always runs
-  // the default.  A call with `true` sets the default and can be deleted.
-  //
-  // `true`, the default, applies BNGL's `+` as BNG2.pl's network does: the
-  // reactant patterns of a bimolecular rule come from different complexes,
-  // and the molecules a rule writes into different product patterns end in
-  // different complexes.  `false` drops both checks for nearly every rule
-  // (docs/model_semantics.md lists the exceptions), which is NFsim's loose
-  // mode without complex bookkeeping (NFsim run without `-cb` or `-bscb`).
-  // It is not a BNGL semantics: a ring closes through a `+` rule, and a
-  // `+` rule opens it without the products coming apart.  The first call
-  // with `false` in a process prints a deprecation warning to stderr.
-  // Throws std::runtime_error if a session is currently active.
-  void set_block_same_complex_binding(bool value);
 
   // Returns observable names in XML declaration order captured at
   // construction. The returned vector is a copy.

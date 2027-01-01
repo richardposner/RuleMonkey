@@ -384,9 +384,9 @@ dirty.
 
 - Unimolecular: `(a_total / ca) · rate · symmetry`.
 - Bimolecular heterodimer: `a_eff · b_eff · rate · symmetry`.
-- Bimolecular homodimer same-components: `(ao·b_eff + ab·bo +
-  (ab² − ab_sq) / 2) · rate` — the `ab_sq` deflation removes self-pair
-  null events, which is what the homodimer rate test pins down.
+- Bimolecular homodimer same-components: `(a_eff·b_eff −
+  Σ_m count_a(m)·count_b(m)) · rate · symmetry` — the sum takes off the
+  self-pairs, so they cost no null events (issue #215).
 - Michaelis–Menten quasi-steady-state: lines 2284–2298.
 
 `incremental_update` (lines 4488–4870+) is the hot path. After
@@ -660,9 +660,8 @@ A change meant to leave results alone is checked against RuleMonkey
 itself, built at the branch's merge-base with `main`, by
 `harness/refactor_equivalence.py` (#124, #125). Rebase onto current
 `main` first, so that the reference is `main` as it stands. The script
-runs five suites: the corpus, basicmodels, feature_coverage, bng_oracle,
-and `no_bscb`, which is the corpus and feature_coverage again under
-`-no-bscb`. Both drivers get identical arguments, taken from the code
+runs four suites: the corpus, basicmodels, feature_coverage and
+bng_oracle. Both drivers get identical arguments, taken from the code
 the other harnesses already use.
 
 ```bash

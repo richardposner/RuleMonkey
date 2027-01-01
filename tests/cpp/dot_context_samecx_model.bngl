@@ -1,11 +1,8 @@
-# Both reactants of a rule with a `.`-joined context pattern in one complex,
-# which only -no-bscb lets react (issue #216).  One linear trimer
-# E(s~1,t~u)-E(s~0,t~u)-E(s~0,t~p): slot A, `E(s~1).E(s~0)`, matches the
-# trimer once, as one complex, and slot B is the E(t~p) at its end.  Of the
-# two embeddings of slot A, one runs through that E(t~p) and one does not,
-# so the pair is one reaction at rate k and E(t~p) survives to t = 10 with
-# probability exp(-k*10) = exp(-1).  Drawing one embedding at random and
-# rejecting it on overlap fired it at half that rate: exp(-0.5).
+# Both reactants of a rule with a `.`-joined context pattern in one complex
+# (issue #216).  One linear trimer E(s~1,t~u)-E(s~0,t~u)-E(s~0,t~p): slot A,
+# `E(s~1).E(s~0)`, matches the trimer once, as one complex, and slot B is the
+# E(t~p) at its end.  The `+` takes the two from different complexes, so with
+# one trimer the rule never fires and E(t~p) stays.
 begin model
 begin parameters
   k 0.1

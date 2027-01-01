@@ -9,8 +9,6 @@
 //   parameter_names / observable_names — XML-declaration ordering
 //   xml_path / method                  — constructor metadata getters
 //   unsupported_features               — diagnostic accessor on a clean model
-//   set_block_same_complex_binding     — behavioral effect on a model where
-//                                         BSCB toggle changes equilibrium
 //   set_molecule_limit                 — caps add_molecules
 
 #include "rulemonkey/simulator.hpp"
@@ -149,38 +147,6 @@ void test_get_observable_values(const std::string& xml) {
   sim.destroy_session();
 }
 
-// set_block_same_complex_binding default is true (strict BNGL).  Toggling to
-// false on a self-bond model (A+A<->AA) should NOT change the equilibrium
-// (A_plus_A has no intra-complex pairs that differ between BSCB on/off — both
-// reactants are free monomers).  This pins down the toggle as a behaviorally
-// meaningful but here-no-op flag rather than a noop in all cases.  Negative
-// path: calling during a session must throw.
-void test_set_block_same_complex_binding(const std::string& xml) {
-  rulemonkey::RuleMonkeySimulator sim_strict(xml);
-  sim_strict.set_block_same_complex_binding(true);
-  auto r_strict = sim_strict.run({0.0, 1.0, 2}, /*seed=*/42);
-
-  rulemonkey::RuleMonkeySimulator sim_loose(xml);
-  sim_loose.set_block_same_complex_binding(false);
-  auto r_loose = sim_loose.run({0.0, 1.0, 2}, /*seed=*/42);
-
-  check(r_strict.observable_names == r_loose.observable_names,
-        "BSCB toggle should not change observable schema");
-  check(r_strict.n_times() == r_loose.n_times(), "BSCB toggle should not change time-grid shape");
-
-  // Throws during active session.
-  rulemonkey::RuleMonkeySimulator sim_active(xml);
-  sim_active.initialize(/*seed=*/1);
-  bool threw = false;
-  try {
-    sim_active.set_block_same_complex_binding(false);
-  } catch (const std::runtime_error&) {
-    threw = true;
-  }
-  check(threw, "set_block_same_complex_binding should throw during active session");
-  sim_active.destroy_session();
-}
-
 // set_molecule_limit caps the SSA loop: once the pool exceeds `limit`,
 // the run terminates.  The contract is enforced inside the SSA loop, not
 // at add_molecules, so an over-cap add succeeds but the next run halts
@@ -234,7 +200,6 @@ int main(int argc, char* argv[]) {
     test_has_session_lifecycle(xml);
     test_step_to(xml);
     test_get_observable_values(xml);
-    test_set_block_same_complex_binding(xml);
     test_set_molecule_limit(xml);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "EXCEPTION: %s\n", e.what());

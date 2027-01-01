@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **`set_block_same_complex_binding` and the `-no-bscb` flag** (issue #139),
+  deprecated since 3.13.0. The warning they printed said 4.0; they go now
+  instead. RuleMonkey now always applies BNGL's `+`: the reactants of a rule
+  come from different complexes, and its products end in different complexes.
+  That was the default, so runs that did not turn it off give the same output
+  as before. A program that calls the method no longer compiles: delete a call
+  with `true`. `false` and `-no-bscb` ran NFsim's loose mode, without complex
+  bookkeeping, which BNGL does not define; to reproduce such a run, run NFsim.
+  `rm_driver` and `rm_scan` refuse `-no-bscb` with an error that says so, and
+  still accept `-bscb`, which has no effect.
+
 ### Changed
 
 - **Faster events** (issues #131, #133 and #173). An observable of molecules

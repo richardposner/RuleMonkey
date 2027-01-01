@@ -6,8 +6,7 @@
 //   2. Constructor with malformed XML on disk.
 //   3. set_param with an undeclared parameter name.
 //   4. Mutators called while a session is active:
-//        set_param, clear_param_overrides, set_molecule_limit,
-//        set_block_same_complex_binding.
+//        set_param, clear_param_overrides, set_molecule_limit.
 //
 // These paths exist in simulator.cpp/engine.cpp but were previously
 // only exercised indirectly by the corpus parity tests.  A regression
@@ -98,10 +97,6 @@ void test_mutators_during_session(const std::string& xml) {
   check(throws_runtime_error([&]() { sim.set_molecule_limit(100); }, "set_molecule_limit_active"),
         "set_molecule_limit must throw while a session is active");
 
-  check(throws_runtime_error([&]() { sim.set_block_same_complex_binding(false); },
-                             "set_block_same_complex_binding_active"),
-        "set_block_same_complex_binding must throw while a session is active");
-
   // After destroy_session, the same calls should succeed.
   sim.destroy_session();
   check(!sim.has_session(), "session should be inactive after destroy_session()");
@@ -109,7 +104,6 @@ void test_mutators_during_session(const std::string& xml) {
     sim.set_param("kp", 1.0);
     sim.clear_param_overrides();
     sim.set_molecule_limit(1000);
-    sim.set_block_same_complex_binding(true);
   } catch (const std::exception& e) {
     check(false, std::string("post-destroy mutators must not throw: ") + e.what());
   }

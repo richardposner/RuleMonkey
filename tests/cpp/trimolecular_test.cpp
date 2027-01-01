@@ -16,7 +16,7 @@
 // engine.cpp), whose propensity is the distinct-tuple sum expanded over the
 // partition lattice.  A reactant pattern may be a single molecule or a
 // `.`-joined complex, as it may on a bimolecular rule (#26).  This test pins
-// down six things:
+// down seven things:
 //
 //   1. The reproducer fires at all, and conserves mass exactly.
 //   2. The realized *rate* matches the closed-form propensity — the check
@@ -35,16 +35,17 @@
 //   4. Overlapping patterns (a slot whose complex holds a molecule another
 //      slot can also match) neither double-consume a molecule nor skew the
 //      rate: the propensity counts those draws and the sampler rejects them
-//      as null events, so the realized rate is the injective count exactly.
-//      Checked with `-bscb` off, where that rejection is the only thing
-//      standing between the two — under `-bscb` the same-complex check
-//      already covers it.
+//      as null events.  Two slots can share a molecule only when their seeds
+//      share a complex, so the same-complex check is what rejects them.
 //   5. A multi-molecule slot draws among the seed embeddings that actually
 //      extend to a match, not among all of them: a seed molecule can offer
 //      an embedding that dead-ends, and treating that as a null event would
 //      halve the rate.
 //   6. An n-ary shape the path does *not* implement is still refused at
 //      load, rather than going back to silently never firing.
+//   7. The reactants come from different complexes, not merely from
+//      different molecules: on A.A dimers, `A + A + A` never takes both A of
+//      one dimer.
 
 #include "rulemonkey/simulator.hpp"
 
@@ -197,25 +198,22 @@ void test_multimol_reactant_fires(const std::string& xml) {
 //     and drags in the A bonded to it — an A that slots 1 and 2 can draw
 //     as well.  With c ≡ 1 everywhere:
 //
-//       seed-distinct sum (the propensity)  D     = 5 · 10 · 9 = 450
-//       fully injective sum (what may fire) D_inj = 5 ·  9 · 8 = 360
+//       distinct seeds (the propensity)           D    = 5 · 10 · 9 = 450
+//       in different complexes (what may fire)    D_cx = 5 ·  9 · 8 = 360
 //
-//     so the realized rate is k·sf·D_inj = 0.05 · 0.5 · 360 = 9 per unit
-//     time, and dropping the injectivity rejection would run 25% hot at
-//     11.25.  Run with `-bscb` off: on, the same-complex check rejects the
-//     same draws first and the injectivity check never gets to prove
-//     itself.  (Both settings are exercised; they coincide here because no
-//     complex in this model holds more than one A.)
-void test_overlap_rate_matches_closed_form(const std::string& xml, bool bscb) {
+//     so the realized rate is k·sf·D_cx = 0.05 · 0.5 · 360 = 9 per unit
+//     time, and letting an overlapping draw fire would run 25% hot at
+//     11.25.  The same-complex check rejects those draws, and no others: no
+//     complex in this model holds more than one A.
+void test_overlap_rate_matches_closed_form(const std::string& xml) {
   constexpr double kTEnd = 100.0;
   constexpr int kReps = 40;
-  constexpr double kExpectedRate = 0.05 * 0.5 * 360.0; // k · sf · D_inj
+  constexpr double kExpectedRate = 0.05 * 0.5 * 360.0; // k · sf · D_cx
   double const expected = kExpectedRate * kTEnd;
 
   double sum = 0.0;
   for (int rep = 0; rep < kReps; ++rep) {
     rulemonkey::RuleMonkeySimulator sim(xml);
-    sim.set_block_same_complex_binding(bscb);
     auto r =
         sim.run({0.0, kTEnd, 2}, /*seed=*/std::uint64_t{900} + static_cast<std::uint64_t>(rep));
 
@@ -227,12 +225,11 @@ void test_overlap_rate_matches_closed_form(const std::string& xml, bool bscb) {
 
   // Poisson(expected) per replicate → the mean's standard error is
   // √(expected/kReps) ≈ 4.7, so a 5σ band is ~2.6% wide.  The failure it
-  // exists to catch — no injectivity rejection — is 25% off.
+  // exists to catch — an overlapping draw that fires — is 25% off.
   double const tol = 5.0 * std::sqrt(expected / kReps);
   check(std::abs(mean - expected) < tol,
-        std::string("overlapping n-ary rate must match k·sf·D_inj with bscb ") +
-            (bscb ? "on" : "off") + ": expected " + std::to_string(expected) + " +- " +
-            std::to_string(tol) + ", observed " + std::to_string(mean));
+        "overlapping n-ary rate must match k·sf·D_cx: expected " + std::to_string(expected) +
+            " +- " + std::to_string(tol) + ", observed " + std::to_string(mean));
 }
 
 // (5) A multi-molecule slot whose seed offers embeddings that go nowhere.
@@ -278,12 +275,9 @@ void test_deadend_seed_embeddings(const std::string& xml) {
 //     the A bonded to it, and the two A drawn for slots 1 and 2.  If a draw
 //     that put the bonded A in slot 1 or 2 were allowed through, the rule
 //     would delete one molecule twice and the books would not balance.
-//     Run with `-bscb` off — with it on, the same-complex check would mask
-//     the overlap before the injectivity check saw it.
 void test_overlap_delete_conserves_mass(const std::string& xml) {
   for (int seed = 1; seed <= 8; ++seed) {
     rulemonkey::RuleMonkeySimulator sim(xml);
-    sim.set_block_same_complex_binding(false);
     auto r = sim.run({0.0, 5000.0, 2}, static_cast<std::uint64_t>(seed));
 
     double const a_tot = final_value(r, "A_tot");
@@ -328,14 +322,36 @@ void test_unsupported_shape_still_refused(const std::string& xml,
   }
 }
 
+// (8) BNGL's `+` takes the reactants from different complexes.  Each rule
+//     takes three identical one-molecule reactants, so no draw can overlap and
+//     only the complexes tell a good draw from a bad one.  rA has two A.A
+//     dimers: four molecules to choose from but two complexes, so it never
+//     fires.  Testing the molecules alone, it would fire at 4·3·2/6 = 4 per
+//     unit time.  rB has three B.B dimers and fires exactly twice, one B of
+//     each dimer at a time, which shows that the check lets a good draw
+//     through.  BNG2's network, run by SSA, makes the same 0 and 2.
+void test_reactants_from_different_complexes(const std::string& xml) {
+  for (int seed = 1; seed <= 20; ++seed) {
+    rulemonkey::RuleMonkeySimulator sim(xml);
+    auto r = sim.run({0.0, 100.0, 2}, static_cast<std::uint64_t>(seed));
+    std::string const at = " (seed " + std::to_string(seed) + ")";
+    check(final_value(r, "PA_made") == 0.0,
+          "three reactants taken from two complexes: PA_made must be 0, got " +
+              std::to_string(final_value(r, "PA_made")) + at);
+    check(final_value(r, "PB_made") == 2.0,
+          "three reactants on three dimers must react twice: PB_made must be 2, got " +
+              std::to_string(final_value(r, "PB_made")) + at);
+  }
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
-  if (argc < 10) {
+  if (argc < 11) {
     std::fprintf(stderr, "Usage: trimolecular_test <reproducer_xml> <rate_xml> "
                          "<multimol_xml> <overlap_xml> <deadend_xml> "
                          "<overlap_delete_xml> <disjoint_xml> <toomany_xml> "
-                         "<ratelaw_xml>\n");
+                         "<ratelaw_xml> <complexes_xml>\n");
     return 2;
   }
 
@@ -343,8 +359,7 @@ int main(int argc, char* argv[]) {
     test_reproducer_fires(argv[1]);
     test_rate_matches_closed_form(argv[2]);
     test_multimol_reactant_fires(argv[3]);
-    test_overlap_rate_matches_closed_form(argv[4], /*bscb=*/false);
-    test_overlap_rate_matches_closed_form(argv[4], /*bscb=*/true);
+    test_overlap_rate_matches_closed_form(argv[4]);
     test_deadend_seed_embeddings(argv[5]);
     test_overlap_delete_conserves_mass(argv[6]);
     // The three exclusions reachable from BNG2-written XML.  (MM is not
@@ -352,6 +367,7 @@ int main(int argc, char* argv[]) {
     test_unsupported_shape_still_refused(argv[7], "disconnected complex");
     test_unsupported_shape_still_refused(argv[8], "n-ary limit");
     test_unsupported_shape_still_refused(argv[9], "rate law");
+    test_reactants_from_different_complexes(argv[10]);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "FAIL: exception: %s\n", e.what());
     ++g_failures;

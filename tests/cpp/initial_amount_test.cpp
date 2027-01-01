@@ -97,7 +97,6 @@ void test_amount_tracks_param_override(const std::string& xml) {
 
 void test_set_initial_amount_reaches_engine(const std::string& xml) {
   rulemonkey::RuleMonkeySimulator sim(xml);
-  sim.set_block_same_complex_binding(true);
   sim.set_initial_amount("A(a)", 37.0);
   check(sim.get_initial_amount("A(a)") == 37.0, "set_initial_amount should be readable back");
   check(sim.initial_species().at(0).overridden, "a pinned species should report overridden=true");
@@ -128,7 +127,6 @@ void test_set_initial_amount_reaches_engine(const std::string& xml) {
 // afterwards.  Clearing the pin hands control back to the expression.
 void test_pin_outranks_param_and_clears(const std::string& xml) {
   rulemonkey::RuleMonkeySimulator sim(xml);
-  sim.set_block_same_complex_binding(true);
 
   sim.set_initial_amount("A(a)", 60.0);
   sim.set_param("A_tot", 900.0);
@@ -158,7 +156,6 @@ void test_pin_outranks_param_and_clears(const std::string& xml) {
 // A dose scan on one loaded model: the whole point of the API.
 void test_repeated_scan_points(const std::string& xml) {
   rulemonkey::RuleMonkeySimulator sim(xml);
-  sim.set_block_same_complex_binding(true);
   for (const double dose : {10.0, 250.0, 0.0, 777.0}) {
     sim.set_initial_amount("A(a)", dose);
     auto r = sim.run({0.0, 1.0, 2}, /*seed=*/1);

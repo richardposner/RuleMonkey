@@ -1,7 +1,7 @@
 # A binding rule on the exact path (issue #109) whose only pair sits in one
 # complex: A and B both held on one scaffold.  A rule with two reactant
 # patterns joins two complexes, as BNG2 applies it, so the A-B bond never
-# forms, with or without -no-bscb.
+# forms.
 begin model
 begin parameters
   Ea0 0
