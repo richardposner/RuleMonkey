@@ -133,8 +133,8 @@ The runtime severity model is two-level:
     When both reactant patterns are structurally identical
     (`A(b)%x + A(b) -> ...`), BNG2 emits `symmetry_factor="0.5"` and RM
     applies it, like it does on every other rate law. The propensity the
-    local paths build from `Σ w·f(mol)` is the *ordered* distinct-pair
-    sum, and the 0.5 converts it to unordered.
+    local paths build from `Σ w·f(mol)` counts *ordered* pairs, and the
+    0.5 converts it to unordered.
     Note that the **pinned NFsim release disagrees here, and is wrong**:
     it constructs every rate law except the `setBaseRate()` ones with
     `baseRate = 1` and never recovers the symmetry factor, so a symmetric

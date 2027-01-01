@@ -384,9 +384,9 @@ dirty.
 
 - Unimolecular: `(a_total / ca) · rate · symmetry`.
 - Bimolecular heterodimer: `a_eff · b_eff · rate · symmetry`.
-- Bimolecular homodimer same-components: `(ao·b_eff + ab·bo +
-  (ab² − ab_sq) / 2) · rate` — the `ab_sq` deflation removes self-pair
-  null events, which is what the homodimer rate test pins down.
+- Bimolecular homodimer same-components: `(a_eff·b_eff −
+  Σ_m count_a(m)·count_b(m)) · rate · symmetry` — the sum takes off the
+  self-pairs, so they cost no null events (issue #215).
 - Michaelis–Menten quasi-steady-state: lines 2284–2298.
 
 `incremental_update` (lines 4488–4870+) is the hot path. After

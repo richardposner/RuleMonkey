@@ -3433,8 +3433,8 @@ double nary_distinct_sum(const NaryState& ns) {
 //
 // The same-site branch of compute_propensity applies it the same way, to
 // an ordered count of pairs of distinct molecules (issue #215), and so do
-// the local paths: for a DOR pair the propensity is the *ordered*
-// distinct-pair sum, and 0.5 converts it to unordered.  The MM branch
+// the local paths: for a DOR pair the propensity counts *ordered* pairs,
+// and 0.5 converts it to unordered.  The MM branch
 // differs: it applies the factor to the count of the reactant the rule
 // transforms, inside the law rather than to the finished propensity,
 // because the law is not linear in that count (see there).
@@ -3594,9 +3594,10 @@ double compute_propensity(const RuleState& rs, const Rule& rule, double rate, do
     // component names, or a bond made inside one reactant pattern (which
     // the loader keeps off the same-site branch below; issue #215).  The
     // factor is BNG2's: 0.5, for one, on a symmetric pattern whose bond is
-    // made inside it, as `A(a).A(a) + C()`.  After the sampler rejects
-    // mol_a==mol_b cases (no-op for true heterodimer; ~1/N for same-type
-    // asymmetric self-binding), effective rate = N(N-1)*k.
+    // made inside it, as `A(a).A(a) + C()`.  The sampler rejects a pair
+    // with mol_a == mol_b, and a pair in one complex, as a null event, so
+    // the realized rate is the one over pairs in different complexes:
+    // N(N-1)*k for A(a) + A(b) on N free A(a,b).
     return (a_eff * b_eff) * rate * rule.symmetry_factor;
   } // Same type, same bond-target component (A+A on one site).  The sampler
   // draws reactant 1 by count_a and reactant 2 by count_b, takes one of each
@@ -11153,14 +11154,14 @@ struct Engine::Impl {
       // factor (issue #215).  The same-complex check below then takes the
       // realized rate down to the pairs in different complexes.  That
       // requires the (mol_a, mol_b) distribution the check is given to be
-      // conditional on `mol_a != mol_b` —
-      // equivalently, retry the full pair draw until distinct.  A retry cap
-      // bounds the cost when one molecule carries nearly all the weight.  A
-      // draw that hits it is a null event, so the realized rate falls short
-      // of the propensity by the factor 1 − P(same)^64, P(same) being the
-      // chance that one pair draw picks one molecule twice.  That is nothing
-      // in practice but not in the extreme: under `P(a) + P(a)`, one P with
-      // 100 free sites and one with 1 realize 72% of the rate.
+      // conditional on `mol_a != mol_b` — equivalently, retry the full pair
+      // draw until distinct.  A retry cap bounds the cost when one molecule
+      // carries nearly all the weight.  A draw that hits it is a null event,
+      // which lowers the realized rate by a further factor 1 − P(same)^64,
+      // P(same) being the chance that one pair draw picks one molecule
+      // twice.  That is nothing in practice but not in the extreme: under
+      // `P(a) + P(a)`, one P with 100 free sites and one with 1 realize 72%
+      // of the rate.
       //
       // For non-same_components rules the historical `mol_a == mol_b` null
       // event stays — its propensity is the inflated form and rejection rate

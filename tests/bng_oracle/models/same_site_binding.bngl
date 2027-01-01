@@ -1,6 +1,6 @@
 # Two reactant patterns of one molecule type binding one site name (issue #215).
 #
-# A pair of matches on two different molecules is one reaction when the rule
+# A pair of matches in two different complexes is one reaction when the rule
 # is symmetric under swapping its reactants, and two otherwise, since either
 # molecule can be reactant 1.  BNG2 writes symmetry_factor 0.5 for the first
 # and 1 for the second.  RuleMonkey 3.14.3 priced such a rule from per-
