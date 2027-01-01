@@ -2607,8 +2607,8 @@ struct PerMolRuleAux {
 // Sampling.  Each slot is drawn independently ∝ c_i(·) and the tuple is
 // rejected unless all n *seed* molecules are distinct — which yields exactly
 // the distribution ∝ Π c_i(m_i) conditioned on seed distinctness, the same
-// measure `D` integrates.  For a rule of single-molecule slots that is the
-// whole story: no null events are spent on coincidence and the SSA is exact.
+// measure `D` integrates.  So no null event is spent on drawing one molecule
+// as two seeds.
 //
 // The `+` (issues #26, #139).  Distinct seeds are not enough: BNGL takes the
 // reactants from different complexes, and `D` also counts the tuples in which
@@ -2756,9 +2756,10 @@ struct NaryState {
   // Then Σ_m c_j(m) is the number of matching complexes, which is the count
   // BNG's network expansion gives that slot, while D stays a molecule-level
   // sum and the partition-lattice expansion, the seed-distinctness retry, the
-  // same-complex check and the per-slot sampler all keep working unchanged.  The sampler in
-  // particular needs no per-complex case at all: drawing ∝ c_j(m) already draws a matching complex
-  // uniformly and fires its representative, which is exactly the count/draw agreement issue #33 had
+  // same-complex check and the per-slot sampler all keep working unchanged.
+  // The sampler in particular needs no per-complex case at all: drawing
+  // ∝ c_j(m) already draws a matching complex uniformly and fires its
+  // representative, which is exactly the count/draw agreement issue #33 had
   // to add by hand on the two-slot path.
   //
   // `raw` is what the tally is built from — the slot's actual embedding count
@@ -3599,9 +3600,10 @@ double compute_propensity(const RuleState& rs, const Rule& rule, double rate, do
     return (a_eff * b_eff) * rate * rule.symmetry_factor;
   } // Same type, same bond-target component (A+A on one site).  The sampler
   // draws reactant 1 by count_a and reactant 2 by count_b, takes one of each
-  // molecule's matches, and redraws until the two molecules differ: it fires
+  // molecule's matches, and redraws until the two molecules differ: it draws
   // every ordered pair of matches on two distinct molecules with equal
-  // weight.  The propensity counts the same pairs, `a·b − Σ count_a(m)·
+  // weight, and fires those in different complexes; a pair in one complex is
+  // a null event.  The propensity counts the pairs drawn, `a·b − Σ count_a(m)·
   // count_b(m)`, times BNG2's symmetry_factor, which is 0.5 when the rule
   // is symmetric under swapping its reactants (the two orders of a pair are
   // one reaction) and 1 otherwise (they are two).  The old form priced the
@@ -11146,10 +11148,12 @@ struct Engine::Impl {
 
       // For `same_components` rules (one type binding one site name), the
       // propensity takes off Σ count_a(m)·count_b(m), the pairs in which one
-      // molecule would be both reactants, so the realized rate is the rate
-      // over ordered pairs of matches on two different molecules, times the
-      // symmetry factor (issue #215).  That requires the sampler's accepted
-      // (mol_a, mol_b) distribution to be conditional on `mol_a != mol_b` —
+      // molecule would be both reactants, so it is the rate over ordered
+      // pairs of matches on two different molecules, times the symmetry
+      // factor (issue #215).  The same-complex check below then takes the
+      // realized rate down to the pairs in different complexes.  That
+      // requires the (mol_a, mol_b) distribution the check is given to be
+      // conditional on `mol_a != mol_b` —
       // equivalently, retry the full pair draw until distinct.  A retry cap
       // bounds the cost when one molecule carries nearly all the weight.  A
       // draw that hits it is a null event, so the realized rate falls short

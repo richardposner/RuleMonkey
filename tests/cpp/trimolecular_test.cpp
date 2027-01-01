@@ -16,7 +16,7 @@
 // engine.cpp), whose propensity is the distinct-tuple sum expanded over the
 // partition lattice.  A reactant pattern may be a single molecule or a
 // `.`-joined complex, as it may on a bimolecular rule (#26).  This test pins
-// down six things:
+// down seven things:
 //
 //   1. The reproducer fires at all, and conserves mass exactly.
 //   2. The realized *rate* matches the closed-form propensity — the check
@@ -198,17 +198,17 @@ void test_multimol_reactant_fires(const std::string& xml) {
 //     and drags in the A bonded to it — an A that slots 1 and 2 can draw
 //     as well.  With c ≡ 1 everywhere:
 //
-//       seed-distinct sum (the propensity)  D     = 5 · 10 · 9 = 450
-//       fully injective sum (what may fire) D_inj = 5 ·  9 · 8 = 360
+//       distinct seeds (the propensity)           D    = 5 · 10 · 9 = 450
+//       in different complexes (what may fire)    D_cx = 5 ·  9 · 8 = 360
 //
-//     so the realized rate is k·sf·D_inj = 0.05 · 0.5 · 360 = 9 per unit
+//     so the realized rate is k·sf·D_cx = 0.05 · 0.5 · 360 = 9 per unit
 //     time, and letting an overlapping draw fire would run 25% hot at
 //     11.25.  The same-complex check rejects those draws, and no others: no
 //     complex in this model holds more than one A.
 void test_overlap_rate_matches_closed_form(const std::string& xml) {
   constexpr double kTEnd = 100.0;
   constexpr int kReps = 40;
-  constexpr double kExpectedRate = 0.05 * 0.5 * 360.0; // k · sf · D_inj
+  constexpr double kExpectedRate = 0.05 * 0.5 * 360.0; // k · sf · D_cx
   double const expected = kExpectedRate * kTEnd;
 
   double sum = 0.0;
@@ -228,7 +228,7 @@ void test_overlap_rate_matches_closed_form(const std::string& xml) {
   // exists to catch — an overlapping draw that fires — is 25% off.
   double const tol = 5.0 * std::sqrt(expected / kReps);
   check(std::abs(mean - expected) < tol,
-        "overlapping n-ary rate must match k·sf·D_inj: expected " + std::to_string(expected) +
+        "overlapping n-ary rate must match k·sf·D_cx: expected " + std::to_string(expected) +
             " +- " + std::to_string(tol) + ", observed " + std::to_string(mean));
 }
 

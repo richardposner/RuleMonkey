@@ -990,8 +990,8 @@ per molecule, `A + A + A` gives `k·N(N−1)(N−2)/6` and `A + B + C` gives
 
 Reactants are drawn one slot at a time, weighted by embedding count, and
 retried until the `n` seeds are distinct — which reproduces exactly the
-distribution the propensity integrates, so for a rule of single-molecule
-patterns no null events are spent on coincidences.
+distribution the propensity integrates, so no null event is spent on drawing
+one molecule as two seeds.
 
 Within a slot, the embedding is drawn from the seed embeddings that actually
 extend to a whole match — the ones `c_i(m)` counted, as described under
