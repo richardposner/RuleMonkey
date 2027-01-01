@@ -1,6 +1,5 @@
 # Edge case: bond break in a multi-bond complex with strict product `+`
-# Tests:  the strict-product-side `+` semantics RM enforces by default
-#         (model.bool block_same_complex_binding=true).  The L-shaped
+# Tests:  the strict-product-side `+` semantics RM enforces.  The L-shaped
 #         complex A(l!1,r!2).A(l!2,r!3).A(l!3,r!4).A(l!4,r) is a
 #         linear 4-mer.  A rule "A(l!1,r!+) + A(l!+,r!1) -> ..." that
 #         tries to break the central l-r bond would, by `+` strictness,

@@ -8,9 +8,9 @@
 //           [--bifurcate] [--reset-conc 0|1]
 //           [--print-functions] [--ignore-unsupported]
 //
-// -no-bscb, which runs NFsim's loose mode without complex bookkeeping
-// instead of BNGL's `+`, is deprecated and goes in 4.0 (issue #139); the
-// library prints the deprecation warning.
+// -bscb, NFsim's flag for what RuleMonkey always does, is accepted and has no
+// effect.  -no-bscb, which ran NFsim's loose mode without complex bookkeeping
+// instead of BNGL's `+`, is refused (issue #139).
 //
 // Output: tab-separated `.scan` to stdout (see docs/scan_format.md).  CPU
 // time in seconds to stderr.
@@ -120,7 +120,6 @@ int main(int argc, char* argv[]) {
     std::uint64_t seed = 42;
     bool bifurcate = false;
     bool reset_conc = true;
-    bool bscb = true;
     bool ignore_unsupported = false;
     bool print_functions = false;
 
@@ -163,10 +162,13 @@ int main(int argc, char* argv[]) {
         reset_conc = (rc == 1);
       } else if (std::strcmp(argv[i], "--print-functions") == 0) {
         print_functions = true;
-      } else if (std::strcmp(argv[i], "-no-bscb") == 0) { // deprecated (issue #139)
-        bscb = false;
+      } else if (std::strcmp(argv[i], "-no-bscb") == 0) {
+        std::cerr << "rm_scan: -no-bscb was removed in RuleMonkey 3.17.0 (issue #139).  It ran\n"
+                     "       NFsim's loose mode, which BNGL does not define; to reproduce such a\n"
+                     "       run, run NFsim.\n";
+        return 1;
       } else if (std::strcmp(argv[i], "-bscb") == 0) {
-        bscb = true;
+        // What every run does.
       } else if (std::strcmp(argv[i], "--ignore-unsupported") == 0) {
         ignore_unsupported = true;
       } else {
@@ -210,7 +212,6 @@ int main(int argc, char* argv[]) {
     spec.per_point = rulemonkey::TimeSpec{t_start, t_end, n_steps, {}};
 
     rulemonkey::RuleMonkeySimulator sim(xml_path);
-    sim.set_block_same_complex_binding(bscb);
 
     bool has_errors = false;
     for (const auto& w : sim.unsupported_features()) {

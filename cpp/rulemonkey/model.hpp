@@ -492,11 +492,10 @@ struct Rule {
   // Number of separate ProductPatterns in the XML.  A DeleteBond whose two
   // molecules the map sends into different product patterns
   // (RuleOp::separates_products) must actually separate them: the `+`
-  // between product patterns requires distinct products.  When
-  // `model.block_same_complex_binding` is set, the engine checks this at
-  // fire time, whatever the rule's molecularity, and rejects an event that
-  // leaves the molecules still connected (e.g., breaking one bond in a
-  // ring).  Shapes that bond-by-bond check cannot decide are listed under
+  // between product patterns requires distinct products.  The engine checks
+  // this at fire time, whatever the rule's molecularity, and rejects an
+  // event that leaves the molecules still connected (e.g., breaking one bond
+  // in a ring).  Shapes that bond-by-bond check cannot decide are listed under
   // checks_product_split below.
   int n_product_patterns = 0;
   std::vector<int> product_pattern_starts; // analogous to reactant_pattern_starts
@@ -527,8 +526,7 @@ struct Rule {
   // Molecules the rule writes into different product patterns that start
   // in one complex, where the rule deletes no bond and no molecule that
   // could part them (`A(s~0).B(t~0) -> A(s~1) + B(t~1)`).  BNG2 generates
-  // no reaction for it; RM never fires it while block_same_complex_binding,
-  // which enforces the `+`, is on.
+  // no reaction for it, and the rule never fires.
   bool products_never_split = false;
   // The checks made bond by bond (RuleOp::separates_products and
   // ensure_connected) cannot decide this rule's `+` and `.`, so the engine
@@ -1103,23 +1101,6 @@ struct Model {
   std::vector<MatchOnceSlot> match_once_slots;
 
   std::string xml_path;
-
-  // When true (the default), the engine applies BNGL's `+` as BNG2.pl's
-  // network does, on both sides of a rule.  Reactant side: `A + B` takes
-  // its reactants from two distinct complexes, so binding inside a complex
-  // needs a ring-closure rule written with a `.` (`A(x).B(y) ->
-  // A(x!1).B(y!1)`).  Product side: molecules the rule writes into
-  // different product patterns must end in different complexes, so
-  // breaking one bond of a ring is a null event (products_stay_apart in
-  // run_ssa, products_split_as_written, and products_never_split).
-  //
-  // False is NFsim's loose mode without complex bookkeeping (NFsim run
-  // without -cb or -bscb): it drops both checks, except for a delete without
-  // DeleteMolecules (products_split_as_written) and a binding on the
-  // Arrhenius exact path, which test the `+` whatever its value.  It is not
-  // a BNGL semantics, and setting it is deprecated; the member goes in 4.0
-  // (issue #139).
-  bool block_same_complex_binding = true;
 
   int mol_type_index(const std::string& name) const {
     auto it = molecule_type_index.find(name);

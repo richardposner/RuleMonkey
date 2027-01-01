@@ -25,7 +25,6 @@
 #include <limits>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -2241,7 +2240,7 @@ int product_pattern_of(const Rule& rule, int reactant_flat) {
 // holding none of the molecules the rule names is allowed only under
 // DeleteMolecules.
 //
-// Under -bscb each reactant pattern starts in a complex of its own, and only
+// Each reactant pattern starts in a complex of its own, and only
 // a bond the rule adds joins two of them.  So the reactant patterns, and the
 // molecules the rule adds, fall into groups joined by the added bonds, and
 // each group ends up in one complex unless the rule deletes a bond or a
@@ -4573,10 +4572,8 @@ Model load_model(const std::string& xml_path,
              "Rule '" + rule.id + "' (" + rule.name +
                  ") writes molecules that start in one complex into different product "
                  "patterns, and deletes no bond or molecule that could part them. "
-                 "BioNetGen generates no reaction for such a rule, and RM never fires it "
-                 "while block_same_complex_binding (the default) enforces the + between "
-                 "product patterns. Delete the bond that holds them together, or write a "
-                 ". between them."});
+                 "BioNetGen generates no reaction for such a rule, and RM never fires it. "
+                 "Delete the bond that holds them together, or write a . between them."});
     }
 
     // The `TotalRate` keyword.  BNG2.pl does not implement it for network
@@ -6212,26 +6209,6 @@ void RuleMonkeySimulator::set_max_clock_step(double dt) {
     throw std::runtime_error(msg.str());
   }
   impl_->max_clock_step = dt;
-}
-
-void RuleMonkeySimulator::set_block_same_complex_binding(bool value) {
-  if (impl_->session)
-    throw std::runtime_error("Cannot set_block_same_complex_binding during active session");
-  // `false` is deprecated, and the method goes in 4.0 (issue #139).  Say so
-  // once per process: a host that builds many simulators, such as a fitting
-  // loop, would otherwise repeat the line for every one.
-  if (!value) {
-    static std::once_flag warned;
-    std::call_once(warned, [] {
-      std::fprintf(stderr,
-                   "Warning: set_block_same_complex_binding(false) (-no-bscb) is deprecated and "
-                   "will be removed in RuleMonkey 4.0. It runs NFsim's loose mode without "
-                   "complex bookkeeping, which is not a BNGL semantics: a bimolecular rule may "
-                   "take both reactants from one complex, and a rule's products need not come "
-                   "apart. See issue #139.\n");
-    });
-  }
-  impl_->model.block_same_complex_binding = value;
 }
 
 // ---------------------------------------------------------------------------

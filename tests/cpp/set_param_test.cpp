@@ -63,7 +63,6 @@ rulemonkey::Result run_with(const std::string& xml,
                             const std::vector<std::pair<std::string, double>>& overrides,
                             double t_end, int n_points, std::uint64_t seed) {
   rulemonkey::RuleMonkeySimulator sim(xml);
-  sim.set_block_same_complex_binding(true);
   for (auto& [k, v] : overrides)
     sim.set_param(k, v);
   return sim.run({0.0, t_end, n_points}, seed);
@@ -112,18 +111,12 @@ void test_clear_param_overrides(const std::string& xml) {
   // Override A_tot, clear, run: should match the no-override default
   // (A_1(t=0) == 1000).
   rulemonkey::RuleMonkeySimulator sim(xml);
-  sim.set_block_same_complex_binding(true);
   sim.set_param("A_tot", 0.0);
   sim.clear_param_overrides();
   auto r = sim.run({0.0, 10.0, 11}, /*seed=*/1);
   check(initial_value(r, "A_1") == 1000, "clear_param_overrides should restore A_tot=1000 default");
 }
 
-// Verifies that all four configuration mutators reject calls made
-// while a session is active.  This locks in the symmetric "no
-// mid-session mutation" contract — historically
-// set_block_same_complex_binding silently mutated the underlying
-// model whereas the others threw.
 // Mid-session add_molecules: the BNGsim integration pattern is
 // initialize → step_to (equilibrate) → add_molecules → simulate.  This
 // test exercises that flow end-to-end and verifies mass conservation
@@ -171,6 +164,8 @@ void test_add_molecules_session(const std::string& xml) {
   sim.destroy_session();
 }
 
+// The configuration mutators reject calls made while a session is active, and
+// take them again once it is destroyed.
 void test_session_active_throws(const std::string& xml) {
   rulemonkey::RuleMonkeySimulator sim(xml);
   sim.initialize(/*seed=*/1);
@@ -190,15 +185,13 @@ void test_session_active_throws(const std::string& xml) {
         "clear_param_overrides should throw during active session");
   check(throws([&] { sim.set_molecule_limit(10000); }),
         "set_molecule_limit should throw during active session");
-  check(throws([&] { sim.set_block_same_complex_binding(false); }),
-        "set_block_same_complex_binding should throw during active session");
 
   // After destroying the session the mutators must be callable again.
   sim.destroy_session();
   check(!throws([&] { sim.set_param("kp", 0.5); }),
         "set_param should succeed after destroy_session");
-  check(!throws([&] { sim.set_block_same_complex_binding(false); }),
-        "set_block_same_complex_binding should succeed after destroy_session");
+  check(!throws([&] { sim.set_molecule_limit(10000); }),
+        "set_molecule_limit should succeed after destroy_session");
 }
 
 void test_setparam_to_default_is_noop(const std::string& xml) {
@@ -276,7 +269,6 @@ void test_derived_parameter_cascade(const std::string& xml) {
   // Overriding a base parameter must recompute the derived parameter that
   // references it AND propagate to the engine on the next run.
   rulemonkey::RuleMonkeySimulator sim(xml);
-  sim.set_block_same_complex_binding(true);
   sim.set_param("A_base", 200.0); // A_tot should become 200*5 = 1000
   check(sim.get_parameter("A_tot") == 1000.0,
         "set_param(A_base, 200) should cascade to A_tot=1000 in get_parameter");
@@ -299,7 +291,6 @@ void test_derived_parameter_cascade(const std::string& xml) {
   // Cascade through the rate-constant chain: set_param(kp_base, 0) zeros
   // the forward propensity and the dimer count must remain 0 forever.
   rulemonkey::RuleMonkeySimulator sim3(xml);
-  sim3.set_block_same_complex_binding(true);
   sim3.set_param("kp_base", 0.0);
   check(sim3.get_parameter("kp") == 0.0, "set_param(kp_base, 0) should cascade to kp=0");
   auto r_zero_kp = sim3.run({0.0, 10.0, 11}, /*seed=*/1);
@@ -492,7 +483,6 @@ void test_bng2_expr_derived_seed(const std::string& xml) {
 // restored value while the engine kept simulating the cleared override.
 void test_clear_override_restores_after_run(const std::string& xml) {
   rulemonkey::RuleMonkeySimulator sim(xml);
-  sim.set_block_same_complex_binding(true);
 
   auto r_default = sim.run({0.0, 1.0, 2}, /*seed=*/1);
   check(initial_value(r_default, "A_1") == 500.0, "fixture sanity: default A_tot seeds 500");
@@ -512,7 +502,6 @@ void test_clear_override_restores_after_run(const std::string& xml) {
   // kp_base=0 cascades to kp=0, so no dimer can form; after the clear the
   // forward reaction must come back to life.
   rulemonkey::RuleMonkeySimulator rate_sim(xml);
-  rate_sim.set_block_same_complex_binding(true);
   rate_sim.set_param("kp_base", 0.0);
   auto r_dead = rate_sim.run({0.0, 20.0, 21}, /*seed=*/1);
   check(final_value(r_dead, "AA_1") == 0.0, "kp_base=0 run should produce no dimers");

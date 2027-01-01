@@ -8,11 +8,9 @@
 //         --print-functions)
 // Stderr: CPU time in seconds
 //
-// RuleMonkey applies BNGL's `+` as BNG2.pl's network does
-// (block_same_complex_binding=true).  -no-bscb, which drops those checks
-// and runs NFsim's loose mode without complex bookkeeping, is deprecated
-// and goes in 4.0 (issue #139); the library prints the deprecation
-// warning.  -bscb, the default, is accepted.
+// RuleMonkey always applies BNGL's `+` as BNG2.pl's network does.  -bscb,
+// NFsim's flag for it, is accepted and has no effect.  -no-bscb, which ran
+// NFsim's loose mode without complex bookkeeping, is refused (issue #139).
 //
 // Pass --ignore-unsupported to suppress errors for unsupported BNGL features
 // in the XML (warnings are always printed).
@@ -138,7 +136,6 @@ int main(int argc, char* argv[]) {
       return 1;
     }
     uint64_t seed = 42;
-    bool bscb = true; // strict BNGL semantics by default
     bool ignore_unsupported = false;
     bool print_functions = false; // opt-in; matches BNGL `print_functions=>1`
     bool seed_set = false;
@@ -158,11 +155,15 @@ int main(int argc, char* argv[]) {
     // A `-` followed by a digit or `.` is a number, not a flag: it goes to
     // the seed parser, which refuses it as a negative seed (`-0` is 0).
     for (int i = 4; i < argc; ++i) {
-      if (std::strcmp(argv[i], "-no-bscb") == 0) { // deprecated (issue #139)
-        bscb = false;
-      } else if (std::strcmp(argv[i], "-bscb") == 0) {
-        bscb = true;
-      } else if (std::strcmp(argv[i], "--ignore-unsupported") == 0) {
+      if (std::strcmp(argv[i], "-no-bscb") == 0) {
+        std::cerr << "rm_driver: -no-bscb was removed in RuleMonkey 3.17.0 (issue #139).  It ran\n"
+                     "       NFsim's loose mode, which BNGL does not define; to reproduce such a\n"
+                     "       run, run NFsim.\n";
+        return 1;
+      }
+      if (std::strcmp(argv[i], "-bscb") == 0)
+        continue; // what every run does
+      if (std::strcmp(argv[i], "--ignore-unsupported") == 0) {
         ignore_unsupported = true;
       } else if (std::strcmp(argv[i], "--print-functions") == 0) {
         print_functions = true;
@@ -245,7 +246,6 @@ int main(int argc, char* argv[]) {
     }
 
     rulemonkey::RuleMonkeySimulator sim(xml_path);
-    sim.set_block_same_complex_binding(bscb);
 
     // Check for unsupported BNGL features
     bool has_errors = false;

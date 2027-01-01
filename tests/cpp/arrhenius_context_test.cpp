@@ -16,9 +16,9 @@
 //   refused_shapes    a state change, two bonds at once, a homodimer, a ring
 //                     closure, and exclude constraints, one rule each
 //   scaffold_ring     a binding rule on the exact path whose only pair sits
-//                     in one complex: it never fires, under -no-bscb too,
-//                     since a rule with two reactant patterns joins two
-//                     complexes, as BNG2 applies it
+//                     in one complex: it never fires, since a rule with two
+//                     reactant patterns joins two complexes, as BNG2 applies
+//                     it
 //   bivalent          a binding rule on the exact path, run again with its
 //                     AddBond's two sites named the other way round: the
 //                     run must be the same, bit for bit
@@ -106,9 +106,8 @@ void expect_refusals(const std::string& label, const std::string& xml,
 
 // The observables of one run.
 std::vector<std::vector<double>> run_observables(const std::string& xml, double t_end,
-                                                 std::uint64_t seed, bool bscb) {
+                                                 std::uint64_t seed) {
   rulemonkey::RuleMonkeySimulator sim(xml);
-  sim.set_block_same_complex_binding(bscb);
   return sim.run(rulemonkey::TimeSpec{0.0, t_end, 4}, seed).observable_data;
 }
 
@@ -156,7 +155,7 @@ int main(int argc, char** argv) {
     double sum2 = 0;
     int const n = 40;
     for (std::uint64_t seed = 1; seed <= static_cast<std::uint64_t>(n); ++seed) {
-      auto const obs = run_observables(dir + "ep_disconnected_apart.xml", 1.0, seed, true);
+      auto const obs = run_observables(dir + "ep_disconnected_apart.xml", 1.0, seed);
       double const v = obs.empty() ? 0 : obs[0].back();
       sum += v;
       sum2 += v * v;
@@ -177,7 +176,7 @@ int main(int argc, char** argv) {
     double sum2 = 0;
     int const n = 20;
     for (std::uint64_t seed = 1; seed <= static_cast<std::uint64_t>(n); ++seed) {
-      auto const obs = run_observables(dir + "no_energy_patterns.xml", 1.0, seed, true);
+      auto const obs = run_observables(dir + "no_energy_patterns.xml", 1.0, seed);
       check(obs.size() == 2 && obs[1].back() == 1000.0,
             "no energy patterns: an A(s~0).B unbound, seed " + std::to_string(seed));
       double const v = obs.empty() ? 0 : obs[0].back();
@@ -194,19 +193,15 @@ int main(int argc, char** argv) {
 
   // The scaffold's A and B are in one complex, so the A-B bond never forms.
   for (std::uint64_t seed = 1; seed <= 20; ++seed) {
-    for (bool const bscb : {true, false}) {
-      auto const obs = run_observables(dir + "scaffold_ring.xml", 10.0, seed, bscb);
-      check(!obs.empty() && obs[0].back() == 0.0,
-            std::string("scaffold_ring: an A-B pair in one complex bound") +
-                (bscb ? "" : " under -no-bscb") + ", seed " + std::to_string(seed));
-    }
+    auto const obs = run_observables(dir + "scaffold_ring.xml", 10.0, seed);
+    check(!obs.empty() && obs[0].back() == 0.0,
+          "scaffold_ring: an A-B pair in one complex bound, seed " + std::to_string(seed));
   }
 
   // The bivalent run is the same whichever order its AddBond names its sites.
   std::string const swapped = with_addbond_swapped(dir + "bivalent.xml");
   for (std::uint64_t seed = 1; seed <= 3; ++seed)
-    check(run_observables(dir + "bivalent.xml", 5.0, seed, true) ==
-              run_observables(swapped, 5.0, seed, true),
+    check(run_observables(dir + "bivalent.xml", 5.0, seed) == run_observables(swapped, 5.0, seed),
           "bivalent: swapping the AddBond's sites changed the run, seed " + std::to_string(seed));
   std::remove(swapped.c_str());
 

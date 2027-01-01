@@ -68,9 +68,8 @@ LHS (e.g. `A(x).B(y) -> A(x!1).B(y!1)`); ring-opening is the reverse and
 uses `.` on the product side, so the product-molecularity check must not
 reject it.
 
-RuleMonkey enforces the same semantics by default
-(`block_same_complex_binding=true`), so RM and this reference are directly
-comparable without flag gymnastics.
+RuleMonkey always enforces the same semantics, so RM and this reference are
+directly comparable without flag gymnastics.
 
 Per-model flags from `sim_params.tsv` (e.g. `-utl 5` for rings models) are
 applied on top of `-bscb`; `dev/regenerate_nfsim_reference.py` deduplicates

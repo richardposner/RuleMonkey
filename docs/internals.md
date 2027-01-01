@@ -660,9 +660,8 @@ A change meant to leave results alone is checked against RuleMonkey
 itself, built at the branch's merge-base with `main`, by
 `harness/refactor_equivalence.py` (#124, #125). Rebase onto current
 `main` first, so that the reference is `main` as it stands. The script
-runs five suites: the corpus, basicmodels, feature_coverage, bng_oracle,
-and `no_bscb`, which is the corpus and feature_coverage again under
-`-no-bscb`. Both drivers get identical arguments, taken from the code
+runs four suites: the corpus, basicmodels, feature_coverage and
+bng_oracle. Both drivers get identical arguments, taken from the code
 the other harnesses already use.
 
 ```bash

@@ -4,7 +4,7 @@
 The efficiency work in issue #124 must not change what RuleMonkey
 computes.  The oracle for a PR is RuleMonkey itself, built at the PR's
 merge-base with `main`.  This script builds that reference `rm_driver`
-and compares the PR's own driver against it over five suites.  NFsim
+and compares the PR's own driver against it over four suites.  NFsim
 plays no part.
 
   --build-ref    git worktree the merge-base (or --ref-commit) into a
@@ -42,9 +42,6 @@ Suites, and where each takes its models and run parameters from:
   feature_coverage  tests/models/feature_coverage extract_sim_params() and
                                                   rm_flags_for()
   bng_oracle        tests/bng_oracle              MODELS in tests/bng_oracle/check.py
-  no_bscb           corpus and feature_coverage again, with -no-bscb in place
-                    of -bscb: the only suite that draws both reactants of a
-                    bimolecular rule from one complex
 
 Usage:
   python3 harness/refactor_equivalence.py --build-ref
@@ -109,7 +106,7 @@ def _load_bng_oracle():
 
 bng_oracle = _load_bng_oracle()
 
-SUITES = ("corpus", "basicmodels", "feature_coverage", "bng_oracle", "no_bscb")
+SUITES = ("corpus", "basicmodels", "feature_coverage", "bng_oracle")
 DEFAULT_SEEDS = (1, 2)
 DEFAULT_STAT_REPS = 20
 STAT_Z_FAIL = 5.0
@@ -208,31 +205,11 @@ def bng_oracle_cases() -> list[Case]:
     ]
 
 
-def no_bscb_cases() -> list[Case]:
-    """corpus and feature_coverage, run with -no-bscb.
-
-    rm_driver takes the last of -bscb / -no-bscb, so dropping -bscb is not
-    needed for the effect; it keeps the command line unambiguous.
-    """
-    cases = []
-    seen = {}
-    for c in corpus_cases() + feature_coverage_cases():
-        if c.model in seen:
-            raise SystemExit(
-                f"no_bscb: model name {c.model!r} is in both {seen[c.model]} and {c.suite}"
-            )
-        seen[c.model] = c.suite
-        flags = tuple(f for f in c.flags if f != "-bscb") + ("-no-bscb",)
-        cases.append(Case("no_bscb", c.model, c.xml, c.t_end, c.n_steps, flags))
-    return cases
-
-
 SUITE_LOADERS = {
     "corpus": corpus_cases,
     "basicmodels": basicmodels_cases,
     "feature_coverage": feature_coverage_cases,
     "bng_oracle": bng_oracle_cases,
-    "no_bscb": no_bscb_cases,
 }
 
 

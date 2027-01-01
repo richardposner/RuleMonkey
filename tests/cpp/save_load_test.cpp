@@ -58,7 +58,6 @@ void test_round_trip(const std::string& xml) {
 
   // In process: 0..t_mid, then t_mid..t_end on the same session.
   rulemonkey::RuleMonkeySimulator in_process(xml);
-  in_process.set_block_same_complex_binding(true);
   in_process.initialize(seed);
   in_process.simulate(0.0, t_mid, 6);
   rulemonkey::Result const tail_a = in_process.simulate(t_mid, t_end, 6);
@@ -67,7 +66,6 @@ void test_round_trip(const std::string& xml) {
   auto tmp = std::filesystem::temp_directory_path() / "rm_save_load_test.bin";
   {
     rulemonkey::RuleMonkeySimulator s1(xml);
-    s1.set_block_same_complex_binding(true);
     s1.initialize(seed);
     s1.simulate(0.0, t_mid, 6);
     s1.save_state(tmp.string());
@@ -75,7 +73,6 @@ void test_round_trip(const std::string& xml) {
   }
 
   rulemonkey::RuleMonkeySimulator s2(xml);
-  s2.set_block_same_complex_binding(true);
   s2.load_state(tmp.string());
   rulemonkey::Result const tail_b = s2.simulate(t_mid, t_end, 6);
   std::filesystem::remove(tmp);
@@ -103,7 +100,6 @@ void test_fingerprint_mismatch(const std::string& xml_a, const std::string& xml_
   // Save against XML A.
   {
     rulemonkey::RuleMonkeySimulator sa(xml_a);
-    sa.set_block_same_complex_binding(true);
     sa.initialize(/*seed=*/3);
     sa.simulate(0.0, 1.0, 2);
     sa.save_state(tmp.string());
@@ -115,7 +111,6 @@ void test_fingerprint_mismatch(const std::string& xml_a, const std::string& xml_
   std::string what;
   try {
     rulemonkey::RuleMonkeySimulator sb(xml_b);
-    sb.set_block_same_complex_binding(true);
     sb.load_state(tmp.string());
   } catch (const std::runtime_error& e) {
     threw = true;

@@ -2623,9 +2623,9 @@ struct PerMolRuleAux {
 //
 // exactly — the standard inflated-propensity/null-event trick the
 // bimolecular sampler already uses for same-molecule and same-complex
-// draws.  The cost is wasted SSA cycles in proportion to how often the
-// patterns actually overlap, which is rare (and rarer still under
-// `-bscb`, which rejects same-complex seed pairs before this point).
+// draws.  The sampler rejects any draw whose seeds share a complex, and two
+// slots can share a molecule only there.  The cost is wasted SSA cycles in
+// proportion to how often that happens, which is rare.
 // Deflating `D` to `D_inj` exactly would mean expanding over which
 // *pattern molecules* coincide rather than which slots — combinatorially
 // far worse, for a correction that changes nothing statistically.
@@ -2728,7 +2728,6 @@ struct NaryState {
   std::vector<char> slot_multi;                 // span > 1: a `.`-joined complex
   std::vector<char> slot_walk;                  // context with a choice of sites (#236)
   std::vector<PatternAdj> slot_adj;             // bond adjacency, multi-molecule slots
-  bool any_multi = false;                       // any slot spans > 1 molecule
   std::vector<int> slot_type_index;             // molecule type of the seed, per slot
   std::vector<SlotCenter> center;               // per-slot reaction center
   std::vector<std::vector<int>> reacting_local; // per-slot reacting components on the seed
@@ -3246,9 +3245,9 @@ struct RuleState {
   std::vector<int> reacting_local_b;
   bool seed_in_center_a = false;
   bool seed_in_center_b = false;
-  // The rule's products can never be what it writes (Rule::products_never_join,
-  // and Rule::products_never_split under -bscb), so BNG2 generates no
-  // reaction for it and its propensity is held at zero (issue #105).
+  // The rule's products can never be what it writes (Rule::products_never_join
+  // and Rule::products_never_split), so BNG2 generates no reaction for it and
+  // its propensity is held at zero (issue #105).
   bool never_fires = false;
   // Rounding in local_propensity_total / _b_total and in percx_a / percx_b's
   // rate_sum, by slot: what settle_local_sum goes by, and the recount audit.
@@ -4013,7 +4012,7 @@ private:
 struct Engine::Impl {
   // Owned snapshot of the parsed model. Copied at Engine construction so
   // a running session is insulated from subsequent mutations on the
-  // simulator side (parameter overrides, bscb toggles, etc.) — those
+  // simulator side (parameter overrides, molecule limit, etc.) — those
   // take effect on the next initialize()/run(), not retroactively on
   // the active session.
   Model model;
@@ -5840,8 +5839,7 @@ struct Engine::Impl {
     // Before any propensity is set: set_rule_propensity reads it.
     for (int ri = 0; ri < n_rules; ++ri) {
       auto const& rule = model.rules[ri];
-      rule_states[ri].never_fires = rule.products_never_join ||
-                                    (rule.products_never_split && model.block_same_complex_binding);
+      rule_states[ri].never_fires = rule.products_never_join || rule.products_never_split;
     }
 
     // Precompute local_obs_indices: the observable slots that any local
@@ -6415,7 +6413,6 @@ struct Engine::Impl {
       ns.slot_end[slot] = (slot + 1 < n) ? rule.reactant_pattern_starts[slot + 1] : n_mols;
       if (ns.slot_end[slot] - ns.slot_start[slot] > 1) {
         ns.slot_multi[slot] = 1;
-        ns.any_multi = true;
         // Bond adjacency for the slot's own sub-range, as the two-slot path
         // builds pat_adj_a/_b.  Drives both count_multi_mol_fast and the
         // sampler's resolve_pattern_context.  (The 2-mol-1-bond FastMatchSlot
@@ -9665,7 +9662,7 @@ struct Engine::Impl {
   // (issue #109): with probability its own rate, counted on the complexes it
   // joins or parts, over the weights it was drawn against.  A binding rule
   // joins two complexes, as BNG2 applies a rule with two reactant patterns,
-  // so a pair already in one complex never fires, under -no-bscb too.
+  // so a pair already in one complex never fires.
   bool arrhenius_accepts(int ri, const ReactionMatch& match) {
     const Rule& rule = model.rules[ri];
     const ArrheniusExact& ax = *rule.rate_law.arrhenius;
@@ -10894,16 +10891,20 @@ struct Engine::Impl {
         return match;
       }
 
-      // -bscb: bimolecular rules only fire across complexes.  Applied
-      // pairwise here, as a null event, matching the two-slot behaviour.
-      if (model.block_same_complex_binding) {
-        for (int i = 0; i < ns.n_slots; ++i)
-          for (int j = i + 1; j < ns.n_slots; ++j)
-            if (pool.complex_of(chosen[i]) == pool.complex_of(chosen[j])) {
-              sr_finish(SrProfile::kPathNary, /*outcome=*/1);
-              return match;
-            }
-      }
+      // BNGL's `+`: the reactants come from different complexes.  Applied
+      // pairwise, as a null event, matching the two-slot behaviour.  This is
+      // also what keeps a firing from consuming one molecule twice (issue
+      // #26): the distinctness above is over the n seeds only, and a slot
+      // that spans several molecules may hold one that another slot can
+      // match, but both slots' molecules are then in one complex.  The
+      // propensity counts those draws, so rejecting them here realizes the
+      // injective count exactly (see the NaryState comment).
+      for (int i = 0; i < ns.n_slots; ++i)
+        for (int j = i + 1; j < ns.n_slots; ++j)
+          if (pool.complex_of(chosen[i]) == pool.complex_of(chosen[j])) {
+            sr_finish(SrProfile::kPathNary, /*outcome=*/1);
+            return match;
+          }
 
       // Pick one embedding per slot and lay the components out flat.  Slot i
       // is seeded at pattern molecule ns.slot_seed[i]; a slot that spans
@@ -10941,23 +10942,19 @@ struct Engine::Impl {
 
         // A context slot with a choice of sites (issue #236): drawn over the
         // complete embeddings its count came from.  Any of them fires the
-        // same reaction, so the first will do, unless two slots may share a
-        // complex, where one may use a molecule another slot holds.
+        // same reaction, so the first will do.
         if (ns.slot_walk[slot] != 0) {
           SlotInstances& si = slot_instances_a_;
           collect_slot_instances(si, pool, chosen[slot], rule.reactant_pattern, model,
                                  ns.slot_start[slot], ns.slot_end[slot], pat_mi, ns.slot_adj[slot],
-                                 ns.center[slot],
-                                 /*first_only=*/model.block_same_complex_binding);
+                                 ns.center[slot], /*first_only=*/true);
           if (si.n_embs() == 0) {
             match.mol_ids.clear();
             sr_finish(SrProfile::kPathNary, /*outcome=*/1);
             return match;
           }
-          int const n = si.n_embs();
-          int const pick = n > 1 ? std::min(static_cast<int>(uniform() * n), n - 1) : 0;
           apply_slot_embedding(pool, rule.reactant_pattern, ns.slot_start[slot], ns.slot_end[slot],
-                               si, pick, match);
+                               si, 0, match);
           continue;
         }
 
@@ -11021,28 +11018,6 @@ struct Engine::Impl {
         if (pick >= static_cast<int>(extending.size()))
           pick = static_cast<int>(extending.size()) - 1;
         apply_emb(extending[pick], match);
-      }
-
-      // Full-assignment injectivity (issue #26).  The distinctness enforced
-      // above is over the n seeds only.  A molecule drawn into one slot's
-      // complex may also be another slot's seed, or sit inside another
-      // slot's complex — firing on such a draw would consume one molecule
-      // twice, and a DeleteMolecules rule would try to delete it twice.  The
-      // propensity counts those draws, so rejecting them here as null events
-      // realizes the injective count exactly rather than approximately (see
-      // the NaryState comment).  A rule of single-molecule slots can never
-      // trip this; the loop is skipped outright for one.
-      if (ns.any_multi) {
-        int const n_pat_mols = static_cast<int>(match.mol_ids.size());
-        for (int i = 0; i < n_pat_mols; ++i) {
-          for (int j = i + 1; j < n_pat_mols; ++j) {
-            if (match.mol_ids[i] >= 0 && match.mol_ids[i] == match.mol_ids[j]) {
-              match.mol_ids.clear();
-              sr_finish(SrProfile::kPathNary, /*outcome=*/1);
-              return match;
-            }
-          }
-        }
       }
 
       sr_finish(SrProfile::kPathNary, /*outcome=*/2);
@@ -11252,11 +11227,15 @@ struct Engine::Impl {
         }
       }
 
-      // When block_same_complex_binding is set (NFsim's -bscb flag),
-      // bimolecular rules only fire between molecules in DIFFERENT
-      // complexes.  Otherwise intra-complex binding is allowed (NFsim
-      // default: rings can form via bimolecular rules).
-      if (model.block_same_complex_binding && pool.complex_of(mol_a) == pool.complex_of(mol_b)) {
+      // BNGL's `+`: the two reactants come from different complexes, as in
+      // BNG2's network, so a ring closes only through a rule written with a
+      // `.`.  This is also what keeps a firing from consuming one molecule
+      // twice: a molecule pulled in through one pattern's bonds can be the
+      // other pattern's match as well (`A(s,d!1).A(s,d!1) + A(s)` can draw
+      // the dimer's second A for slot B), but then both are in one complex.
+      // The propensity counts those draws, so rejecting them here as null
+      // events realizes the injective count exactly.
+      if (pool.complex_of(mol_a) == pool.complex_of(mol_b)) {
         if constexpr (kSelectReactantsProfile)
           sr_profile_.bimol_same_cx_rejects++;
         sr_finish(SrProfile::kPathBimol, /*outcome=*/1);
@@ -11283,14 +11262,9 @@ struct Engine::Impl {
       // counted them.  apply_slot below walks bonds out of the seed and never
       // reaches those pieces, so every draw of such a rule used to be a null
       // event (issue #216).  The rule changes nothing the pattern matched, so
-      // any embedding fires the same reaction and the walk stops at the first
-      // -- unless the other reactant sits in the same complex (possible only
-      // without -bscb), where an embedding through its molecules would use
-      // one molecule twice: the walk then collects all of those at the seed,
-      // and the draw takes the first that avoids the other reactant (below).
+      // any embedding fires the same reaction and the walk stops at the first.
       bool const walk_a = rs.ctx_walk_a;
       bool const walk_b = rs.ctx_walk_b;
-      bool const walk_first = pool.complex_of(mol_a) != pool.complex_of(mol_b);
 
       // Sample embeddings (deduped by reacting-component targets so that
       // the uniform pick below selects among physically distinct reactions).
@@ -11301,12 +11275,12 @@ struct Engine::Impl {
       si_b.clear();
       if (inst_a || walk_a)
         collect_slot_instances(si_a, pool, mol_a, rule.reactant_pattern, model, begin_a, end_a,
-                               seed_a, rs.pat_adj_a, rs.center_a, walk_a && walk_first);
+                               seed_a, rs.pat_adj_a, rs.center_a, /*first_only=*/walk_a);
       else
         count_embeddings_single(pool, mol_a, pm_a, model, &embs_a, rs.seed_dedup_a());
       if (inst_b || walk_b)
         collect_slot_instances(si_b, pool, mol_b, rule.reactant_pattern, model, begin_b, end_b,
-                               seed_b, rs.pat_adj_b, rs.center_b, walk_b && walk_first);
+                               seed_b, rs.pat_adj_b, rs.center_b, /*first_only=*/walk_b);
       else
         count_embeddings_single(pool, mol_b, pm_b, model, &embs_b, rs.seed_dedup_b());
       // What the uniform pick below ranges over: instances, complete
@@ -11438,80 +11412,6 @@ struct Engine::Impl {
           sr_profile_.bimol_resolve_failures++;
         sr_finish(SrProfile::kPathBimol, /*outcome=*/1);
         return match;
-      }
-
-      // Both reactants in one complex, a walked slot among them: the pair is
-      // one reaction, priced once, and it fires when some embedding of the
-      // walked slot avoids the other reactant's molecules.  Lay down the
-      // first at the drawn seed that does (the first pair, when both slots
-      // are walked); a null event only when none does.  Picking one at random
-      // and rejecting it on overlap would fire such a pair at a fraction of
-      // its rate.  The search stays at the drawn seed -- for a per-complex
-      // slot, the complex's representative -- so a pair whose only
-      // injective embedding is seeded elsewhere in the complex, or whose
-      // other reactant is the representative itself, is still a null event.
-      if (!walk_first && (walk_a || walk_b)) {
-        auto avoids = [&](const SlotInstances& si, int e, int pb, int pe, int ob, int oe) {
-          for (int p = pb; p < pe; ++p)
-            for (int q = ob; q < oe; ++q)
-              if (si.mol(e, p) == match.mol_ids[q])
-                return false;
-          return true;
-        };
-        // Lay down the first embedding of the walked slot [pb, pe) that
-        // avoids the molecules placed for [ob, oe).
-        auto place_avoiding = [&](const SlotInstances& si, int pb, int pe, int ob, int oe) {
-          for (int e = 0; e < si.n_embs(); ++e) {
-            if (avoids(si, e, pb, pe, ob, oe)) {
-              apply_slot_embedding(pool, rule.reactant_pattern, pb, pe, si, e, match);
-              return true;
-            }
-          }
-          return false;
-        };
-        bool found = false;
-        if (walk_a && walk_b) {
-          for (int ea = 0; ea < si_a.n_embs() && !found; ++ea) {
-            apply_slot_embedding(pool, rule.reactant_pattern, begin_a, end_a, si_a, ea, match);
-            found = place_avoiding(si_b, begin_b, end_b, begin_a, end_a);
-          }
-        } else if (walk_a) {
-          found = place_avoiding(si_a, begin_a, end_a, begin_b, end_b);
-        } else {
-          found = place_avoiding(si_b, begin_b, end_b, begin_a, end_a);
-        }
-        if (!found) {
-          match.mol_ids.clear();
-          if constexpr (kSelectReactantsProfile)
-            sr_profile_.bimol_same_mol_rejects++;
-          sr_finish(SrProfile::kPathBimol, /*outcome=*/1);
-          return match;
-        }
-      }
-
-      // Injectivity across the two patterns.  `mol_a != mol_b` above only
-      // separates the seeds; a molecule pulled into one pattern's complex
-      // can be the other pattern's match as well — `A(s,d!1).A(s,d!1) +
-      // A(s)` can draw the dimer's second A for slot B — and firing on that
-      // consumes one molecule twice, which a DeleteMolecules rule turns into
-      // a double delete and a broken mass balance.  The propensity counts
-      // those draws, so rejecting them here as null events realizes the
-      // injective count exactly, the same way the n-ary path does.  Only
-      // multi-molecule patterns can trip it; under `-bscb` the same-complex
-      // check has already rejected the draw.  (Ordering note: this consumes
-      // no uniform(), so a rule that cannot trip it keeps its draw stream.)
-      if (multi_a || multi_b) {
-        for (int i = 0; i < n_pat_mols; ++i) {
-          for (int j = i + 1; j < n_pat_mols; ++j) {
-            if (match.mol_ids[i] >= 0 && match.mol_ids[i] == match.mol_ids[j]) {
-              match.mol_ids.clear();
-              if constexpr (kSelectReactantsProfile)
-                sr_profile_.bimol_same_mol_rejects++;
-              sr_finish(SrProfile::kPathBimol, /*outcome=*/1);
-              return match;
-            }
-          }
-        }
       }
 
       sr_finish(SrProfile::kPathBimol, /*outcome=*/2);
@@ -12570,9 +12470,7 @@ struct Engine::Impl {
   // names carries the product pattern its map sends it to.  A piece holding
   // two product patterns breaks a `+`; a product pattern in two pieces
   // breaks a `.`; a piece holding none is a species the rule does not write,
-  // which only DeleteMolecules allows (issue #104).  The `+` is tested under
-  // -bscb, which enforces it, and always for a delete without the keyword:
-  // NFsim refuses that rule, so it has no loose reading to keep.
+  // which only DeleteMolecules allows (issue #104).
   bool products_split_as_written(const Rule& rule, const ReactionMatch& match) const {
     std::unordered_set<int> deleted;
     bool counts_extra_pieces = false;
@@ -12591,7 +12489,6 @@ struct Engine::Impl {
         deleted.insert(mid);
       }
     }
-    bool const tests_plus = model.block_same_complex_binding || counts_extra_pieces;
 
     // Nodes: the surviving molecules of every complex the match touches, then
     // one per added molecule.
@@ -12686,7 +12583,7 @@ struct Engine::Impl {
       int const root = find(i);
       if (piece_pattern[root] < 0)
         piece_pattern[root] = p;
-      else if (piece_pattern[root] != p && tests_plus)
+      else if (piece_pattern[root] != p)
         return false; // a `+` holds together
       if (pattern_piece[p] < 0)
         pattern_piece[p] = root;
@@ -12706,8 +12603,8 @@ struct Engine::Impl {
   // bond it breaks, every bond it makes, every molecule it deletes.  BNG2
   // rejects a reaction that leaves such molecules connected
   // (SpeciesGraph::splitConnectedComponents), whatever the rule's
-  // molecularity (issue #102).  Under -bscb a rule's reactant patterns sit
-  // in different complexes and a bond the rule makes joins molecules of one
+  // molecularity (issue #102).  A rule's reactant patterns sit in different
+  // complexes and a bond the rule makes joins molecules of one
   // product pattern, so two molecules mapped apart can only stay connected
   // through the complex the deleted bond was in.  Checking each such bond is
   // enough for a reactant pattern its own bonds hold together and its
@@ -14474,14 +14371,10 @@ struct Engine::Impl {
       // by bond, and on every deleted bond of a rule with several product
       // patterns, mapped apart or not.
       //
-      // This enforces the RHS-`+` half of strict BNGL semantics.  It is
-      // gated on `block_same_complex_binding` so that both halves of the
-      // `+` check (LHS binding and RHS unbinding) toggle together; off is
-      // the deprecated loose mode (issue #139).  NFsim's `-bscb` blocks
-      // same-complex binding but does not always make this test
-      // (RuleWorld/nfsim#61).
-      if (model.block_same_complex_binding &&
-          !products_stay_apart(model.rules[selected], match, selected)) {
+      // This enforces the RHS-`+` half of strict BNGL semantics.  NFsim's
+      // `-bscb` blocks same-complex binding but does not always make this
+      // test (RuleWorld/nfsim#61).
+      if (!products_stay_apart(model.rules[selected], match, selected)) {
         timing_sample += std::chrono::duration<double>(t1 - t0).count();
         ++null_event_count;
         continue;

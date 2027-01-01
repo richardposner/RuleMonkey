@@ -33,8 +33,8 @@
 // pattern pulled in through its bonds can be the other slot's match as well.
 // `A(s,d!1).A(s,d!1) + A(s) -> P()` with DeleteMolecules can draw the
 // dimer's second A for slot B, delete it twice, and leave the books short.
-// `-bscb` hides it — the two seeds are in one complex, so the same-complex
-// check rejects the draw first — so the fixture runs with it off.
+// The two seeds are then in one complex, so the same-complex check, which
+// enforces the rule's `+`, is what rejects the draw.
 
 #include "rulemonkey/simulator.hpp"
 
@@ -103,13 +103,11 @@ void test_deadend_seed_embeddings(const std::string& xml) {
 // from the same ten molecules the dimer pattern spans and the collision is
 // frequent (~1 in 10 draws) rather than a tail event; every firing takes
 // three A, so the books have to close at A_tot + 3·P_made == 10 exactly.
-// Run with `-bscb` off — with it on, the same-complex check rejects the
-// collision before injectivity is ever consulted.
+// The same-complex check is all that rejects the collision.
 void test_overlap_conserves_mass(const std::string& xml) {
   int fired = 0;
   for (int seed = 1; seed <= 40; ++seed) {
     rulemonkey::RuleMonkeySimulator sim(xml);
-    sim.set_block_same_complex_binding(false);
     auto r = sim.run({0.0, 2000.0, 2}, static_cast<std::uint64_t>(seed));
 
     double const a_tot = final_value(r, "A_tot");

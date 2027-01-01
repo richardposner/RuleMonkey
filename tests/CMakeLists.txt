@@ -598,7 +598,7 @@ set_tests_properties(state_file_validation_test PROPERTIES TIMEOUT 300)
 # methods that aren't otherwise exercised by the parity tests.  Pins down
 # step_to / has_session / get_observable_values / parameter_names /
 # observable_names / xml_path / method / unsupported_features and the
-# behavioral effect of set_block_same_complex_binding / set_molecule_limit.
+# behavioral effect of set_molecule_limit.
 add_executable(api_coverage_test cpp/api_coverage_test.cpp)
 target_link_libraries(api_coverage_test PRIVATE rulemonkey)
 
@@ -1300,8 +1300,8 @@ add_test(
 # bng_oracle models context_dot_joined and context_dot_joined_b, whose rates
 # that suite scores against BNG2, and requires that none of their rules makes
 # a null event -- which a count left stale by an event elsewhere in the
-# complex also makes; then the issue's own model, and a pair in one complex
-# under -no-bscb, against their closed forms.  The bng_oracle model
+# complex also makes; then the issue's own model against its closed form, and
+# a pair in one complex, which never fires.  The bng_oracle model
 # context_site_choice (issue #236) is held to the same: context patterns
 # bonded together through a molecule with a choice of sites, whose rules
 # never fired when the match was not through the first.
@@ -1351,9 +1351,8 @@ add_test(
 )
 
 # A rule whose products can never be what it writes (issue #105, and its
-# mirror image): reported as a Warn rather than refused, never fired, and the
-# mirror case left to the `+` setting, block_same_complex_binding.  The counts
-# are pinned against BNG2 by the same model in the BNG2-oracle suite.
+# mirror image): reported as a Warn rather than refused, and never fired.  The
+# counts are pinned against BNG2 by the same model in the BNG2-oracle suite.
 add_executable(products_never_form_test cpp/products_never_form_test.cpp)
 target_link_libraries(products_never_form_test PRIVATE rulemonkey)
 
@@ -1403,22 +1402,6 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/local_two_tags_scratch.xml
 )
 set_tests_properties(local_two_tags_test PROPERTIES TIMEOUT 300)
-
-# block_same_complex_binding = false (CLI -no-bscb) is deprecated and goes in
-# 4.0 (issue #139).  Until then this pins the mode on one dimer whose free
-# sites can join only inside the complex: BNG2's network never closes that
-# ring, and the loose mode closes it at kf and opens it at kr, as NFsim does
-# with neither -cb nor -bscb.  Also pins the deprecation warning, printed
-# once per process, so the test captures its own stderr.
-add_executable(no_bscb_deprecation_test cpp/no_bscb_deprecation_test.cpp)
-target_link_libraries(no_bscb_deprecation_test PRIVATE rulemonkey)
-
-add_test(
-    NAME no_bscb_deprecation_test
-    COMMAND no_bscb_deprecation_test
-        ${_rulemonkey_test_dir}/cpp/no_bscb_ring_dimer_model.xml
-        ${CMAKE_CURRENT_BINARY_DIR}/no_bscb_deprecation_stderr.txt
-)
 
 # Which Arrhenius rules run and which are refused (issue #109): an energy
 # pattern joined only by `.`, and shapes neither the load-time expansion nor
@@ -1547,26 +1530,27 @@ if(TARGET rm_driver)
     set_tests_properties(rm_driver_reps_sd_out_unwritable PROPERTIES
         PASS_REGULAR_EXPRESSION "cannot open --sd-out path")
 
-    # -no-bscb still runs, deprecated (issue #139): the library prints the
-    # warning, so the flag must reach it, and the run must still write its
-    # output.  A PASS regex overrides the exit code, so it needs both, in
-    # either order (stderr and stdout are separate streams).  -bscb, the
-    # default, stays accepted and prints no warning.
+    # -bscb names what every run does, so it is accepted and changes nothing;
+    # -no-bscb, which turned it off, is refused by name (issue #139).  A PASS
+    # regex ignores the exit code, so the exit code has a test of its own.
     add_test(
-        NAME rm_driver_no_bscb_deprecated
-        COMMAND rm_driver ${_rulemonkey_test_dir}/cpp/no_bscb_ring_dimer_model.xml 10 5 7 -no-bscb
+        NAME rm_driver_bscb_accepted
+        COMMAND rm_driver ${_rulemonkey_test_dir}/reference/nfsim/xml/A_plus_A.xml 1 2 7 -bscb
     )
-    set_tests_properties(rm_driver_no_bscb_deprecated PROPERTIES
-        PASS_REGULAR_EXPRESSION
-            "removed in RuleMonkey 4\\.0.*# time\tClosed|# time\tClosed.*removed in RuleMonkey 4\\.0")
 
     add_test(
-        NAME rm_driver_bscb_silent
-        COMMAND rm_driver ${_rulemonkey_test_dir}/cpp/no_bscb_ring_dimer_model.xml 10 5 7 -bscb
+        NAME rm_driver_no_bscb_refused
+        COMMAND rm_driver ${_rulemonkey_test_dir}/reference/nfsim/xml/A_plus_A.xml 1 2 7 -no-bscb
     )
-    set_tests_properties(rm_driver_bscb_silent PROPERTIES
-        PASS_REGULAR_EXPRESSION "# time\tClosed"
-        FAIL_REGULAR_EXPRESSION "deprecated")
+    set_tests_properties(rm_driver_no_bscb_refused PROPERTIES
+        PASS_REGULAR_EXPRESSION "rm_driver: -no-bscb was removed"
+        FAIL_REGULAR_EXPRESSION "# time")
+
+    add_test(
+        NAME rm_driver_no_bscb_exit_code
+        COMMAND rm_driver ${_rulemonkey_test_dir}/reference/nfsim/xml/A_plus_A.xml 1 2 7 -no-bscb
+    )
+    set_tests_properties(rm_driver_no_bscb_exit_code PROPERTIES WILL_FAIL TRUE)
 
     # A parameter whose value cannot be resolved stops rm_driver with a
     # non-zero exit and the loader's message (it used to warn and run with
@@ -1800,16 +1784,28 @@ if(TARGET rm_scan)
     set_tests_properties(rm_scan_bifurcate PROPERTIES
         PASS_REGULAR_EXPRESSION "A_1_fwd\tA_1_bwd")
 
-    # -no-bscb is deprecated (issue #139): the library's warning must show,
-    # and the scan must still write its output (see rm_driver_no_bscb_deprecated).
+    # As for rm_driver: -bscb is accepted, -no-bscb refused (issue #139).
     add_test(
-        NAME rm_scan_no_bscb_deprecated
-        COMMAND rm_scan ${_rulemonkey_test_dir}/cpp/no_bscb_ring_dimer_model.xml
-            --param kf --values 1,3 --t-end 10 -no-bscb
+        NAME rm_scan_bscb_accepted
+        COMMAND rm_scan ${_rulemonkey_test_dir}/reference/nfsim/xml/A_plus_A.xml
+            --param kp --values 0.001,0.002 --t-end 1 -bscb
     )
-    set_tests_properties(rm_scan_no_bscb_deprecated PROPERTIES
-        PASS_REGULAR_EXPRESSION
-            "removed in RuleMonkey 4\\.0.*# kf\tClosed|# kf\tClosed.*removed in RuleMonkey 4\\.0")
+
+    add_test(
+        NAME rm_scan_no_bscb_refused
+        COMMAND rm_scan ${_rulemonkey_test_dir}/reference/nfsim/xml/A_plus_A.xml
+            --param kp --values 0.001,0.002 --t-end 1 -no-bscb
+    )
+    set_tests_properties(rm_scan_no_bscb_refused PROPERTIES
+        PASS_REGULAR_EXPRESSION "rm_scan: -no-bscb was removed"
+        FAIL_REGULAR_EXPRESSION "# kp")
+
+    add_test(
+        NAME rm_scan_no_bscb_exit_code
+        COMMAND rm_scan ${_rulemonkey_test_dir}/reference/nfsim/xml/A_plus_A.xml
+            --param kp --values 0.001,0.002 --t-end 1 -no-bscb
+    )
+    set_tests_properties(rm_scan_no_bscb_exit_code PROPERTIES WILL_FAIL TRUE)
 
     # An invalid spec (n_points == 1 with distinct bounds) exits non-zero.
     add_test(

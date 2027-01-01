@@ -1,12 +1,11 @@
 # The `+` between product patterns on rings the rule cannot part, beside
-# linear complexes it can, under RuleMonkey's default strict BNGL `+`.
+# linear complexes it can.
 #
 # BioNetGen applies all of a rule's operations, then splits the result into
 # connected components. A component holding molecules the rule maps into two
 # product patterns breaks the `+`, and BNG2 generates no reaction. These
-# channels come from PR #137 (issue #123), which ran them under -no-bscb and
-# was closed unmerged; that flag is deprecated and goes in 4.0 (issue #139).
-# Here they check the default mode against BNG2's own network.
+# channels come from PR #137 (issue #123), which ran them under -no-bscb, a
+# flag since removed (issue #139), and was closed unmerged.
 #
 # The rings have four members, so breaking one bond leaves its two ends
 # joined the long way round, through the other two molecules.
