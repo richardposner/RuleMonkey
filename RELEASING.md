@@ -20,7 +20,7 @@ Ask, in order:
 
 | | Test | Precedent |
 |---|---|---|
-| **MAJOR** | A public header changes signature — something an embedder compiles against. | None yet in 3.x. |
+| **MAJOR** | A public header changes signature — something an embedder compiles against. | None yet in 3.x. 3.17.0 met this test and stayed a minor (see below). |
 | **MINOR** | Anything an embedder or a model can observe moves: a new Tier-0 refusal, a changed vector an embedder indexes positionally, a new engine capability. | 3.8.0 (new Tier-0 refusals), 3.10.0 (Added block + a `function_names()` vector that got shorter). |
 | **PATCH** | Nothing observable moves. Fixes, performance, build, harness, CI, vendoring. | 3.10.1 (two performance fixes), 3.8.1 (ASan instrumentation + a harness script), 3.6.1 (a vendoring re-pin + a CI drift-guard). |
 
@@ -28,6 +28,11 @@ A new Tier-0 refusal is a **minor**, not a major — 3.8.0 set that precedent an
 3.10.0 followed it. A model that loaded under the previous version and now stops
 at load is a real break for whoever runs it, but the C++ surface is unchanged,
 so an embedder still compiles and links untouched.
+
+3.17.0 is the one exception to the major rule so far. It removed
+`set_block_same_complex_binding` (issue #139), so a program that called it
+stops compiling, and we chose to stay on 3.x. The method had been deprecated
+since 3.13.0, and its `false` setting ran a mode BNGL does not define.
 
 The evidence for a patch is worth gathering explicitly, because it is cheap and
 it is what the commit message has to argue:

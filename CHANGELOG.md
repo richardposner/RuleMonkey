@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.17.0] — 2027-01-01
+
 ### Removed
 
 - **`set_block_same_complex_binding` and the `-no-bscb` flag** (issue #139),
@@ -5360,7 +5362,8 @@ The legacy implementation, RuleMonkey 2.0.25, was introduced in:
 > RG. *RuleMonkey: software for stochastic simulation of rule-based
 > models.* BMC Bioinformatics 11:404 (2010). PMID: 20673321.
 
-[Unreleased]: https://github.com/richardposner/RuleMonkey/compare/v3.16.0...HEAD
+[Unreleased]: https://github.com/richardposner/RuleMonkey/compare/v3.17.0...HEAD
+[3.17.0]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.17.0
 [3.16.0]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.16.0
 [3.15.1]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.15.1
 [3.15.0]: https://github.com/richardposner/RuleMonkey/releases/tag/v3.15.0
